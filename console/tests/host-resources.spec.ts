@@ -19,6 +19,17 @@ async function mockHosts(page:Page){
       {monitor_id:'node-legacy',host_ref:null,observed_at:null,current:false}],
       latest:name==='node-b'||name==='node-legacy'?null:sample,points:name==='node-legacy'?[]:[{...sample,host_ref:name==='node-b'?hostB:hostA}],start:new Date(Date.now()-3600000).toISOString(),end:ts(),step_minutes:1}})
   })
+  const nicA='e'.repeat(64),nicB='f'.repeat(64)
+  await page.route('**/api/admin/inference/host-network?*',r=>{
+    const params=new URL(r.request().url()).searchParams, name=params.get('monitor_id')
+    const legacy=name==='node-legacy', stale=name==='node-b', selected=params.get('interface_ref')===nicB?nicB:nicA
+    const stamp=new Date(), bucket=new Date(Math.floor(stamp.getTime()/60000)*60000).toISOString()
+    const iface={interface_ref:selected,name:selected===nicA?'eth0':'eth1'}
+    return r.fulfill({json:{interfaces:legacy?[]:[{interface_ref:nicA,name:'eth0'},{interface_ref:nicB,name:'eth1'}],
+      selected_interface_ref:legacy?null:selected,latest:legacy||stale?null:{...iface,sampled_at:stamp.toISOString(),rx_mbps:selected===nicA?5.89:1.2,tx_mbps:selected===nicA?5.45:0},
+      truncated:false,start:new Date(stamp.getTime()-3600000).toISOString(),end:new Date(stamp.getTime()+60000).toISOString(),step_minutes:1,
+      points:legacy?[]:[{...iface,bucket,sampled_at:stamp.toISOString(),rx_peak_mbps:8.1,tx_peak_mbps:7.2}]}})
+  })
   const gpuRequests:string[]=[]
   await page.route('**/api/admin/inference/gpu-history?*',r=>{
     const id=new URL(r.request().url()).searchParams.get('monitor_id')!
@@ -117,4 +128,33 @@ test('从非首实例进入GPU历史：保持原别名、宿主去重和缺测',
   await expect(gpu).toContainText('监控实例 node-legacy ·')
   await expect(gpu.getByRole('region',{name:'显存占用',exact:true})).toContainText('12 GiB')
   await expect(page.getByText('宿主机未上报',{exact:true})).toBeVisible()
+})
+
+test('宿主机网络独立RX/TX、网卡切换、旧Agent缺测与主题窄屏',async({page})=>{
+  await mockHosts(page)
+  await page.goto('/services/cascade/resources')
+  const network=page.getByRole('region',{name:'网络 I/O',exact:true})
+  const host=page.getByRole('region',{name:'宿主机资源',exact:true})
+  await expect(network).toContainText('5.89 Mbps')
+  await expect(network).toContainText('5.45 Mbps')
+  await expect(network).toContainText('线路限速未知')
+  await expect(network.getByRole('region',{name:'网络收发吞吐（每分钟峰值）'})).toBeVisible()
+  const iface=network.getByRole('combobox',{name:'选择网卡'})
+  await iface.press('ArrowDown')
+  await page.getByRole('option',{name:'eth1',exact:true}).click()
+  await expect(network).toContainText('1.2 Mbps')
+  await expect(network).toContainText('0 Mbps')
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:844})
+    for(let i=0;i<2;i++){
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+      await page.getByRole('button',{name:'切换主题'}).click()
+    }
+  }
+  const select=page.getByRole('combobox',{name:'选择宿主机'})
+  await select.press('ArrowDown')
+  await page.getByRole('option',{name:'node-legacy',exact:true}).click()
+  await expect(network).toContainText('暂无网络历史采样')
+  await expect(host).toContainText('—')
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
 })

@@ -220,6 +220,26 @@ class HostResourceSample(Base):
     metrics: Mapped[dict] = mapped_column(JSONB)
 
 
+class HostNetworkLatest(Base):
+    __tablename__ = "host_network_latest"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    host_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sampled_at: Mapped[datetime]
+    interfaces: Mapped[dict] = mapped_column(JSONB)
+
+
+class HostNetworkSample(Base):
+    __tablename__ = "host_network_samples"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    host_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    interface_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    bucket: Mapped[datetime] = mapped_column(primary_key=True,index=True)
+    sampled_at: Mapped[datetime]
+    name: Mapped[str] = mapped_column(String(15))
+    rx_peak_mbps: Mapped[float]
+    tx_peak_mbps: Mapped[float]
+
+
 class HostMonitorBinding(Base):
     __tablename__ = "host_monitor_bindings"
     issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)

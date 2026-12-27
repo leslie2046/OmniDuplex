@@ -43,6 +43,7 @@ async function mock(page:Page,role='admin'){
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:'running',last_success:timestamp(),observations:15,checked_at:timestamp(),stale_after_seconds:180},active:[{service:service.id,subject:service.id,rule:'upstream_unreachable',severity:'critical',last_evaluation:timestamp()}],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:timestamp(),step_minutes:60,buckets:[]}}))
   await page.route('**/api/admin/inference/host-resources?*',r=>r.fulfill({json:{bindings:[],latest:null,start:new Date(Date.now()-3600000).toISOString(),end:timestamp(),step_minutes:1,points:[]}}))
+  await page.route('**/api/admin/inference/host-network?*',r=>r.fulfill({json:{interfaces:[],selected_interface_ref:null,latest:null,truncated:false,start:new Date(Date.now()-3600000).toISOString(),end:new Date().toISOString(),step_minutes:1,points:[]}}))
   await page.route('**/api/admin/inference/gpu-history?*',r=>r.fulfill({json:{enabled:true,retention_days:7,start:new Date(Date.now()-3600000).toISOString(),end:timestamp(),step_minutes:1,devices:[],selected_device_ref:null,points:[]}}))
   return ()=>saved
 }
