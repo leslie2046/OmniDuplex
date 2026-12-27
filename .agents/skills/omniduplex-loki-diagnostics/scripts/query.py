@@ -320,9 +320,13 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
                     "append_end_ms", "wire_text_start_ms", "wire_text_sent_ms", "first_pcm_ms",
                     "total_ms", "resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
                     "resolver_config_ms", "resolver_lookup_ms",
+                    "resolver_http_start_ms", "resolver_tcp_start_ms", "resolver_tcp_end_ms", "resolver_tls_start_ms",
+                    "resolver_tls_end_ms", "resolver_request_sent_ms", "resolver_headers_ms", "resolver_body_ms",
+                    "resolver_json_ms", "resolver_validated_ms", "resolver_server_input_ms", "resolver_server_return_ms",
+                    "resolver_server_encode_ms", "resolver_server_handler_ms", "resolver_body_bytes",
             ):
                 key = "omniduplex_tts_" + field
-                n = bounded_number(fields.get(key), 0, 86_400_000)
+                n = bounded_number(fields.get(key), 0, 2**20 if field == "resolver_body_bytes" else 86_400_000)
                 if n is not None:
                     safe[key] = n
         if event in ("stage.error", "runtime.error") and fields.get("omniduplex_source") in ("vllm", "vllm_omni"):

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import wave
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -30,6 +31,47 @@ from tests.test_managed_api_routes import SIGNING, settings, TTS_TOKEN
 
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
+
+
+def test_private_resolver_http_timing_only_after_authorized_tts_lookup():
+    from app.api_llm_resolver import resolver_router
+    service = FastAPI()
+    engine = create_engine("sqlite://")
+    cfg = SimpleNamespace(cascade_managed_upstream="fixture")
+    token = "fixture-test"
+    samples = []
+    def tts_lookup(db, cfg, descriptor, *, timings):
+        samples.append(descriptor)
+        timings["resolver_config_ms"] = 5
+        return {"env": {}, "voices": ["fixture"]}
+    def llm_lookup(db, cfg, descriptor):
+        return {"model": "fixture"}
+    service.include_router(resolver_router(cfg, engine, path="/tts", lookup_config=tts_lookup,
+                                           token=token, tts_timing=True))
+    service.include_router(resolver_router(cfg, engine, path="/llm", lookup_config=llm_lookup,
+                                           token=token))
+    try:
+        with TestClient(service) as client:
+            denied = client.post("/tts", json={"model": "fixture"})
+            assert denied.status_code == 401
+            assert "X-OD-Resolver-Encode-Ms" not in denied.headers
+            assert not samples
+            auth = {"Authorization": "Bearer " + token}
+            result = client.post("/tts", json={"model": "fixture"}, headers=auth)
+            assert result.is_success
+            assert result.headers["Cache-Control"] == "no-store"
+            assert result.json()["timings"]["resolver_config_ms"] == 5
+            for field in ("resolver_queue_ms", "resolver_lookup_ms",
+                          "resolver_server_input_ms", "resolver_server_return_ms"):
+                assert type(result.json()["timings"][field]) is int
+                assert result.json()["timings"][field] >= 0
+            for field in ("X-OD-Resolver-Encode-Ms", "X-OD-Resolver-Handler-Ms"):
+                assert int(result.headers[field]) >= 0
+            other = client.post("/llm", json={"model": "fixture"}, headers=auth)
+            assert other.json() == {"descriptor": {"model": "fixture"}, "config": {"model": "fixture"}}
+            assert "X-OD-Resolver-Encode-Ms" not in other.headers
+    finally:
+        engine.dispose()
 
 
 def test_tts_presets_are_visible_before_setup_and_seeded_without_overwriting_existing_models(setup):
@@ -313,8 +355,11 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         assert custom["id"] in resolved.json()["config"]["voices"]
         timings = resolved.json()["timings"]
         assert set(timings) == {"resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
-                                "resolver_config_ms", "resolver_lookup_ms"}
+                                "resolver_config_ms", "resolver_lookup_ms",
+                                "resolver_server_input_ms", "resolver_server_return_ms"}
         assert all(type(v) is int and v >= 0 for v in timings.values())
+        assert int(resolved.headers["X-OD-Resolver-Encode-Ms"]) >= 0
+        assert int(resolved.headers["X-OD-Resolver-Handler-Ms"]) >= int(resolved.headers["X-OD-Resolver-Encode-Ms"])
         assert "account-test" not in resolved.json()["config"]["voices"]
 
         if shared:

@@ -24,12 +24,14 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
         with Session(engine) as db:
             result = (lookup_config(db, cfg, descriptor, timings=timings) if tts_timing
                       else lookup_config(db, cfg, descriptor))
+        finished = monotonic()
         if tts_timing:
-            timings["resolver_lookup_ms"] = round((monotonic() - started) * 1000)
-        return result
+            timings["resolver_lookup_ms"] = round((finished - started) * 1000)
+        return result, finished
 
     @api.post(path, include_in_schema=False)
     async def resolve_route(request: Request):
+        entered = monotonic()
         if not cfg.cascade_managed_upstream:
             return Response(status_code=404)
         expected = cfg.api_llm_resolve_token.get_secret_value() if token is None else token
@@ -49,13 +51,25 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
         except (ValueError, TypeError, RecursionError):
             return Response(status_code=400)
         timings = {}
-        config = await run_in_threadpool(lookup, descriptor, monotonic(), timings)
+        queued = monotonic()
+        if tts_timing:
+            timings["resolver_server_input_ms"] = round((queued - entered) * 1000)
+        config, finished = await run_in_threadpool(lookup, descriptor, queued, timings)
+        if tts_timing:
+            timings["resolver_server_return_ms"] = round((monotonic() - finished) * 1000)
         if config is None:
             return Response(status_code=409)
         result = {"descriptor": descriptor, "config": config}
         if tts_timing:
             result["timings"] = timings
-        return JSONResponse(result,
-                            headers={"Cache-Control": "no-store"})
+        encoding = monotonic()
+        response = JSONResponse(result, headers={"Cache-Control": "no-store"})
+        if tts_timing:
+            encoded = monotonic()
+            # The JSON was encoded exactly once. Measure its construction and
+            # complete route handler locally; avoid recoding credentials/body.
+            response.headers["X-OD-Resolver-Encode-Ms"] = str(round((encoded - encoding) * 1000))
+            response.headers["X-OD-Resolver-Handler-Ms"] = str(round((encoded - entered) * 1000))
+        return response
 
     return api

@@ -20,6 +20,39 @@ class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
             with self.subTest(code=code):
                 await asyncio.wait_for(self.exercise(code), 3)
 
+    async def test_tts_authorization_summary_keeps_revocation(self):
+        cfg = settings()
+        grant = gateway.Grant("private-session", 1, "private-app", 1, "cascade",
+                              cfg.cascade_managed_upstream, None, "private-browser",
+                              tts_binding=object())
+        pending = asyncio.Event()
+        async def receive():
+            await pending.wait()
+        class Upstream:
+            async def __aiter__(self):
+                await pending.wait()
+                yield "{}"
+        socket = Box(receive=receive, send_json=AsyncMock(), send_text=AsyncMock())
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
+        with (patch.object(gateway, "TraceWriter", return_value=trace),
+              patch.object(gateway, "still_authorized", side_effect=[True, False]) as check,
+              patch.object(gateway, "CHECK_INTERVAL", 0.005),
+              patch.object(gateway, "RENEW_SECONDS", 60),
+              self.assertLogs("uvicorn.error", "INFO") as capture):
+            result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant), 2)
+        self.assertEqual(result, ("revoked", 1008))
+        self.assertEqual(check.call_count, 2)
+        rows = [v.split("API TTS gateway authorization timing ", 1)[1] for v in capture.output
+                if "API TTS gateway authorization timing " in v]
+        self.assertEqual(len(rows), 1)
+        row = json.loads(rows[0])
+        self.assertEqual(row["checks_started"], 2)
+        self.assertEqual(row["checks_completed"], 2)
+        for phase in ("wake_lag", "run", "queue", "return"):
+            self.assertGreaterEqual(row[phase + "_total_ms"], row[phase + "_max_ms"])
+            self.assertGreaterEqual(row[phase + "_max_ms"], 0)
+        self.assertNotIn("private-", str(row))
+
     async def test_failed_tool_continuation_does_not_replay_a_completed_tool(self):
         transport = Box(send=AsyncMock())
         relay = McpRelay(None, settings(), Box(key_id=None), transport, Box())
