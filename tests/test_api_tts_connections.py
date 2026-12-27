@@ -2,7 +2,8 @@
 import asyncio
 import base64
 import json
-from threading import Event
+from threading import Event, Thread
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
@@ -240,6 +241,60 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.points["resolver_choice_ms"], 27)
         self.assertIsNone(t.points["resolver_lookup_ms"])
         self.assertIsNone(t.points["resolver_config_ms"])
+
+    async def test_real_http_resolver_connection_reuse_and_boundaries(self):
+        env = env_for("vllm")
+        # Real loopback HTTP/1.1 only, without any upstream or credential.
+        body = json.dumps({"descriptor": ROUTE, "config": {"env": env,
+                         "voices": ["fixture-voice"] + ["fixture-%d" % n for n in range(3050)]},
+                          "timings": {"resolver_server_input_ms": 1, "resolver_server_return_ms": 2}}).encode()
+        arrivals = []
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_):
+                pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                arrivals.append(self.client_address)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-OD-Resolver-Encode-Ms", "3")
+                self.send_header("X-OD-Resolver-Handler-Ms", "PRIVATE")
+                self.end_headers()
+                self.wfile.write(body)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        resolver = TTSResolver("http://127.0.0.1:%d%s" % (server.server_port, PATH), "a"*32)
+        try:
+            cold, warm = TTSTiming(), TTSTiming()
+            async with httpx.AsyncClient(trust_env=False) as client:
+                for timing in (cold, warm):
+                    await resolver.select(ROUTE, client, timing=timing)
+        finally:
+            await asyncio.to_thread(server.shutdown)
+            server.server_close()
+            thread.join()
+        self.assertEqual(len(arrivals), 2)
+        self.assertEqual(arrivals[0], arrivals[1])
+        self.assertIsNotNone(cold.points["resolver_tcp_start_ms"])
+        self.assertIsNotNone(cold.points["resolver_tcp_end_ms"])
+        self.assertIsNone(warm.points["resolver_tcp_start_ms"])
+        self.assertIsNone(warm.points["resolver_tcp_end_ms"])
+        for timing in (cold, warm):
+            points = timing.points
+            sequence = [points[p] for p in ("resolver_http_start_ms", "resolver_request_sent_ms",
+                        "resolver_headers_ms", "resolver_body_ms", "resolver_json_ms", "resolver_validated_ms")]
+            self.assertEqual(sequence, sorted(sequence))
+            self.assertEqual(points["resolver_body_bytes"], len(body))
+            self.assertEqual(points["resolver_server_input_ms"], 1)
+            self.assertEqual(points["resolver_server_return_ms"], 2)
+            self.assertEqual(points["resolver_server_encode_ms"], 3)
+            self.assertIsNone(points["resolver_server_handler_ms"])
+            self.assertIsNone(points["resolver_tls_start_ms"])
+            self.assertNotIn("fixture-voice", str(points))
+            self.assertNotIn("mock-key", str(points))
+            self.assertNotIn("PRIVATE", str(points))
 
     async def test_seed3_and_vllm_reuse_complete_boundaries_and_fresh_preview(self):
         for provider in ("vllm", "volcengine_seed3"):

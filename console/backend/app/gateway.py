@@ -1,6 +1,7 @@
 import asyncio
 from time import monotonic
 import json
+import logging
 from contextlib import suppress
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
@@ -47,6 +48,7 @@ from .wire_profile import WireProfile, RETIRED_EVENTS
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
+logger = logging.getLogger("uvicorn.error")
 # Expose only stable Gateway-owned categories to authenticated Playground
 # connections. Never surface exceptions, provider text or addressing details.
 BROWSER_CLOSE_REASONS = frozenset({
@@ -545,24 +547,58 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     async def monitor():
         loop = asyncio.get_running_loop()
         next_renewal = loop.time() + RENEW_SECONDS
-        while True:
-            await asyncio.sleep(CHECK_INTERVAL)
-            try:
-                if not await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT):
-                    return "revoked", 1008
-                if loop.time() >= next_renewal:
-                    if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
-                        return "lease_expired", 1013
-                    next_renewal = loop.time() + RENEW_SECONDS
-                    if mcp:
-                        try:
-                            await asyncio.wait_for(mcp.refresh_permissions(), AUTH_TIMEOUT)
-                        except (TimeoutError, SQLAlchemyError):
-                            # A failed tool-authorization refresh cannot authorize
-                            # or keep cached credentials, but needn't terminate voice.
-                            mcp.sessions.invalidate_all()
-            except (TimeoutError, SQLAlchemyError):
-                return "authorization_error", 1011
+        # One bounded summary per active API TTS session, with no session/app,
+        # model or credential identifiers. Never change authorization cadence.
+        observe = getattr(grant, "tts_binding", None) is not None
+        stats = {"checks_completed": 0, "checks_started": 0}
+        def record(name, ms):
+            ms = max(0, round(ms))
+            stats[name + "_total_ms"] = stats.get(name + "_total_ms", 0) + ms
+            stats[name + "_max_ms"] = max(stats.get(name + "_max_ms", 0), ms)
+
+        def timed_check(queued):
+            began = monotonic()
+            result = still_authorized(engine, cfg, grant)
+            finished = monotonic()
+            return result, began - queued, finished - began, finished
+
+        try:
+            while True:
+                wake = loop.time() + CHECK_INTERVAL
+                await asyncio.sleep(CHECK_INTERVAL)
+                try:
+                    if observe:
+                        record("wake_lag", (loop.time() - wake) * 1000)
+                        stats["checks_started"] += 1
+                        queued = monotonic()
+                        authorized, queue, run, finished = await asyncio.wait_for(
+                            asyncio.to_thread(timed_check, queued), AUTH_TIMEOUT)
+                        record("queue", queue * 1000)
+                        record("run", run * 1000)
+                        record("return", (monotonic() - finished) * 1000)
+                        stats["checks_completed"] += 1
+                    else:
+                        authorized = await asyncio.wait_for(
+                            asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
+                    if not authorized:
+                        return "revoked", 1008
+                    if loop.time() >= next_renewal:
+                        if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+                            return "lease_expired", 1013
+                        next_renewal = loop.time() + RENEW_SECONDS
+                        if mcp:
+                            try:
+                                await asyncio.wait_for(mcp.refresh_permissions(), AUTH_TIMEOUT)
+                            except (TimeoutError, SQLAlchemyError):
+                                # A failed tool-authorization refresh cannot authorize
+                                # or keep cached credentials, but needn't terminate voice.
+                                mcp.sessions.invalidate_all()
+                except (TimeoutError, SQLAlchemyError):
+                    return "authorization_error", 1011
+        finally:
+            if observe and stats["checks_started"]:
+                logger.info("API TTS gateway authorization timing %s",
+                            json.dumps(stats, separators=(",", ":")))
 
     async def tool_failure():
         await mcp.failed.wait()

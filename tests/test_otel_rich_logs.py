@@ -102,7 +102,9 @@ class RichWireTest(unittest.TestCase):
                                           request_ref="provider_"+"b"*16, connection_id="b"*32,
                                           outcome="success", timing={"accepted_ms": 0, "resolver_choice_ms": 56,
                                           "provider_ready_ms": None, "ws_open_end_ms": -1,
-                                          "first_pcm_ms": 94, "private_text": "PRIVATE"})
+                                          "first_pcm_ms": 94, "resolver_body_bytes": 40000,
+                                          "resolver_server_handler_ms": 91, "resolver_tcp_end_ms": None,
+                                          "private_text": "PRIVATE"})
                     otel_logs.emit_detail("tts", "provider.error", error_code="internal_error", http_status=500,
                                           message="Provider synthesis returned internal error",
                                           provider_request_id="a"*32, connection_id="b"*32)
@@ -170,6 +172,9 @@ class RichWireTest(unittest.TestCase):
         self.assertEqual(timing["omniduplex.tts_accepted_ms"], 0)
         self.assertEqual(timing["omniduplex.tts_resolver_choice_ms"], 56)
         self.assertEqual(timing["omniduplex.tts_first_pcm_ms"], 94)
+        self.assertEqual(timing["omniduplex.tts_resolver_body_bytes"], 40000)
+        self.assertEqual(timing["omniduplex.tts_resolver_server_handler_ms"], 91)
+        self.assertNotIn("omniduplex.tts_resolver_tcp_end_ms", timing)
         self.assertNotIn("omniduplex.tts_provider_ready_ms", timing)
         self.assertNotIn("omniduplex.tts_ws_open_end_ms", timing)
         self.assertNotIn("PRIVATE", str(timing))

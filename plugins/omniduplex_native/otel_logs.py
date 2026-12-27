@@ -61,6 +61,11 @@ TTS_TIMING_FIELDS = (
     "append_start_ms", "append_end_ms", "wire_text_start_ms", "wire_text_sent_ms",
     "first_pcm_ms", "total_ms", "resolver_queue_ms", "resolver_available_ms",
     "resolver_choice_ms", "resolver_config_ms", "resolver_lookup_ms",
+    "resolver_http_start_ms", "resolver_tcp_start_ms", "resolver_tcp_end_ms",
+    "resolver_tls_start_ms", "resolver_tls_end_ms", "resolver_request_sent_ms",
+    "resolver_headers_ms", "resolver_body_ms", "resolver_json_ms", "resolver_validated_ms",
+    "resolver_server_input_ms", "resolver_server_return_ms", "resolver_server_encode_ms",
+    "resolver_server_handler_ms", "resolver_body_bytes",
 )
 RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
 _MAX_TEXT, _MAX_MESSAGE = 2048, 512
@@ -547,7 +552,7 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
         if event == "provider.request.timing.finished" and component == "tts" and type(timing) is dict:
             for key in TTS_TIMING_FIELDS:
                 value = timing.get(key)
-                if type(value) is int and 0 <= value <= 86_400_000:
+                if type(value) is int and 0 <= value <= (2**20 if key == "resolver_body_bytes" else 86_400_000):
                     attrs["omniduplex.tts_" + key] = value
         if event in ("stage.error", "runtime.error") and source in ("vllm", "vllm_omni"):
             attrs["omniduplex.source"] = source

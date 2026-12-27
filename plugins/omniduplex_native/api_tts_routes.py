@@ -58,17 +58,50 @@ class TTSResolver:
         self.endpoint, self.token = endpoint, token
 
     async def select(self, value, http, *, timing=None):
+        # httpcore trace events carry transport metadata. Map only fixed
+        # lifecycle names; never inspect or log the trace info object.
+        trace_marks = {
+            "connection.connect_tcp.started": "resolver_tcp_start_ms",
+            "connection.connect_tcp.complete": "resolver_tcp_end_ms",
+            "connection.start_tls.started": "resolver_tls_start_ms",
+            "connection.start_tls.complete": "resolver_tls_end_ms",
+            "http11.send_request_body.complete": "resolver_request_sent_ms",
+            "http2.send_request_body.complete": "resolver_request_sent_ms",
+        }
+
+        async def trace(name, _info):
+            phase = trace_marks.get(name)
+            if phase is not None:
+                timing.mark(phase)
+
         try:
             route = descriptor(value)
+            if timing is not None:
+                timing.mark("resolver_http_start_ms")
             async with asyncio.timeout(3), http.stream("POST", self.endpoint, json=route,
-                    headers={"Authorization":"Bearer " + self.token}) as response:
+                    headers={"Authorization":"Bearer " + self.token},
+                    extensions={"trace": trace} if timing is not None else None) as response:
+                if timing is not None:
+                    timing.mark("resolver_headers_ms")
                 response.raise_for_status()
                 raw = bytearray()
                 async for chunk in response.aiter_bytes(chunk_size=8192):
                     if len(raw) + len(chunk) > 2**20:
                         raise ValueError("TTS directory too large")
                     raw.extend(chunk)
+                if timing is not None:
+                    timing.mark("resolver_body_ms")
+                    timing.points["resolver_body_bytes"] = len(raw)
+                    # Server timings are durations, not client-clock offsets.
+                    server_headers = {}
+                    for name in ("encode", "handler"):
+                        value = response.headers.get("X-OD-Resolver-" + name + "-Ms", "")
+                        if re.fullmatch(r"[0-9]{1,8}", value):
+                            server_headers["resolver_server_" + name + "_ms"] = int(value)
+                    timing.resolver(server_headers)
             result = json.loads(raw)
+            if timing is not None:
+                timing.mark("resolver_json_ms")
             config = result["config"]
             env, voices = config["env"], config["voices"]
             if (result["descriptor"] != route or env["OMNI_TTS_API_MODEL"] != route["model_id"]
@@ -77,6 +110,7 @@ class TTSResolver:
             selected = settings_from_config(env)
             if timing is not None:
                 timing.resolver(result.get("timings"))
+                timing.mark("resolver_validated_ms")
             return selected, env, voices
         except (httpx.HTTPError, TimeoutError, TypeError, KeyError, ValueError, AttributeError, RecursionError):
             raise TTSError("TTS model unavailable or stale") from None

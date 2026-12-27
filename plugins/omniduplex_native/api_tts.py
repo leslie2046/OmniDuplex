@@ -240,7 +240,8 @@ class TTSTiming:
         # Untrusted private response: accept only bounded numeric durations.
         if type(values) is dict:
             for key in ("resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
-                        "resolver_config_ms", "resolver_lookup_ms"):
+                        "resolver_config_ms", "resolver_lookup_ms", "resolver_server_input_ms",
+                        "resolver_server_return_ms", "resolver_server_encode_ms", "resolver_server_handler_ms"):
                 value = values.get(key)
                 if type(value) is int and 0 <= value <= 86_400_000:
                     self.points[key] = value

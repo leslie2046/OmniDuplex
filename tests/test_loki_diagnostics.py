@@ -33,10 +33,13 @@ class QueryTests(unittest.TestCase):
                       omniduplex_event="provider.request.timing.finished",
                       omniduplex_request_ref="provider_"+"a"*16,
                       omniduplex_tts_accepted_ms="0", omniduplex_tts_first_pcm_ms="99",
-                      omniduplex_tts_provider_ready_ms="-1", omniduplex_tts_private="PRIVATE")
+                      omniduplex_tts_provider_ready_ms="-1", omniduplex_tts_private="PRIVATE",
+                      omniduplex_tts_resolver_body_bytes="40000", omniduplex_tts_resolver_headers_ms="61")
         safe = query.selected_fields(fields, None, trusted_event=True)
         self.assertEqual(safe["omniduplex_tts_accepted_ms"], 0)
         self.assertEqual(safe["omniduplex_tts_first_pcm_ms"], 99)
+        self.assertEqual(safe["omniduplex_tts_resolver_body_bytes"], 40000)
+        self.assertEqual(safe["omniduplex_tts_resolver_headers_ms"], 61)
         self.assertNotIn("omniduplex_tts_provider_ready_ms", safe)
         self.assertNotIn("PRIVATE", str(safe))
         self.assertNotIn("omniduplex_tts_first_pcm_ms", query.selected_fields(fields, None))
