@@ -90,6 +90,19 @@ def resolve(db, cfg, app):
     return next(available(db, cfg, app.provider_model_id), None) if app.provider_model_id else None
 
 
+def binding_is_current(db, cfg, binding, kind):
+    """Fresh scalar read, not an ORM identity-map hit or directory rebuild."""
+    return db.scalar(
+        select(ProviderModel.id).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
+        .where(ModelProvider.issuer == cfg.oidc_issuer,
+               ModelProvider.id == binding.provider_id, ModelProvider.enabled,
+               ModelProvider.version == binding.provider_version, ModelProvider.connection_ref.is_(None),
+               ProviderModel.id == binding.id, ProviderModel.enabled,
+               ProviderModel.version == binding.model_version, ProviderModel.kind == kind,
+               ProviderModel.model_id == binding.model_id)
+    ) is not None
+
+
 def managed_route_config(db, cfg, descriptor):
     """Re-resolve the exact provider and model versions attached to the session."""
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
