@@ -53,7 +53,7 @@ def managed_binding(cfg, m, p):
                    cfg.cascade_managed_upstream, MANAGED_REF + m.id, identity)
 
 
-def available(db, cfg, model_id=None):
+def _llm_rows(db, cfg, model_id=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider)
@@ -62,7 +62,11 @@ def available(db, cfg, model_id=None):
                     ProviderModel.enabled, ProviderModel.kind == "llm"))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
-    for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
+    yield from db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id))
+
+
+def available(db, cfg, model_id=None):
+    for m, p in _llm_rows(db, cfg, model_id):
         binding = managed_binding(cfg, m, p)
         if binding is not None:
             yield binding
@@ -156,19 +160,14 @@ def managed_route_config(db, cfg, descriptor):
     model_id = descriptor["connection_ref"][len(MANAGED_REF):]
     if not 1 <= len(model_id) <= 36:
         return None
-    binding = next(available(db, cfg, model_id), None)
+    rows = next(_llm_rows(db, cfg, model_id), None)
+    if rows is None:
+        return None
+    model, provider = rows
+    binding = managed_binding(cfg, model, provider)
     if (binding is None or binding.worker_route != descriptor["route"]
             or binding.connection_ref != descriptor["connection_ref"]
             or binding.model_id != descriptor["model_id"]):
-        return None
-    provider = db.get(ModelProvider, binding.provider_id)
-    if (provider is None or provider.issuer != cfg.oidc_issuer
-            or not provider.enabled or provider.version != binding.provider_version):
-        return None
-    model = db.get(ProviderModel, binding.id)
-    if (model is None or model.provider_id != provider.id or not model.enabled
-            or model.version != binding.model_version or model.kind != "llm"
-            or model.model_id != binding.model_id):
         return None
     try:
         if model.credential_ciphertext:
@@ -179,4 +178,7 @@ def managed_route_config(db, cfg, descriptor):
     except CredentialError:
         # Never fall back to the provider when an explicit override cannot be decrypted.
         return None
-    return managed_config(provider, model, key)
+    result = managed_config(provider, model, key)
+    # The original row pair came from the same authorized query. Check current
+    # issuer/enable/version before returning, not an ORM identity-map lookup.
+    return result if binding_is_current(db, cfg, binding, "llm") else None

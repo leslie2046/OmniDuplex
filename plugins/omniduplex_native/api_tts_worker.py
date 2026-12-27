@@ -22,6 +22,7 @@ from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSEr
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
 from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
+from omniduplex_native.api_resolver_http import resolver_http_client
 
 INTERNAL_URL = "http://tts-api"
 MAX_MESSAGE = MAX_TEXT * 6 + 1024
@@ -76,8 +77,9 @@ def create_app(resolver, *, max_concurrent=4):
             otel_logs.emit("tts", "runtime.started")
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5),
-                                         trust_env=False, follow_redirects=False) as http:
+                                         trust_env=False, follow_redirects=False) as http, resolver_http_client() as resolver_http:
                 app.state.http = http
+                app.state.resolver_http = resolver_http
                 sweep = asyncio.create_task(sweep_idle())
                 try:
                     yield
@@ -137,8 +139,10 @@ def create_app(resolver, *, max_concurrent=4):
                 return
             lease = connections.begin(session)
             closing = asyncio.create_task(lease.closing.wait())
+            if "voice" in overrides and not isinstance(overrides["voice"], str):
+                raise ValueError("Invalid TTS voice")
             diagnostic.mark("resolver_start_ms")
-            resolution = asyncio.create_task(resolver.select(route, http, timing=diagnostic))
+            resolution = asyncio.create_task(resolver.select(route, ws.app.state.resolver_http, timing=diagnostic, compact=True, requested_voice=overrides.get("voice")))
             await asyncio.wait((resolution, closing), return_when=asyncio.FIRST_COMPLETED)
             if closing.done():
                 outcome = "cancelled"

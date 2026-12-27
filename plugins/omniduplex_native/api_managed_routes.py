@@ -1,12 +1,15 @@
 """Version-pinned lookup through a deployment-owned Console endpoint."""
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from contextlib import asynccontextmanager
 import json
 import os
 import re
 from urllib.parse import urlsplit
 
 import httpx
+
+from omniduplex_native.api_resolver_http import request_client
 
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError, ApiLLMTimeout
 from omniduplex_native.api_routes import route_descriptor
@@ -29,6 +32,7 @@ class ManagedResolver:
     timeout: float = 60
     include_usage: bool = True
     transport: object = field(default=None, repr=False, compare=False)
+    http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         url = urlsplit(self.endpoint)
@@ -39,14 +43,18 @@ class ManagedResolver:
                 or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", self.token)):
             raise ValueError("Invalid managed API resolver")
 
+    @asynccontextmanager
+    async def lifespan(self):
+        async with request_client(transport=self.transport) as client:
+            yield replace(self, http_client=client)
+
     async def select(self, descriptor):
         try:
             descriptor = route_descriptor(descriptor)
             if not managed_route(descriptor) or not descriptor["connection_ref"].startswith("model:"):
                 raise ValueError
             async with asyncio.timeout(RESOLVE_TIMEOUT):
-                async with httpx.AsyncClient(timeout=RESOLVE_TIMEOUT, trust_env=False,
-                        follow_redirects=False, transport=self.transport) as client:
+                async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
                             headers={"Authorization": "Bearer " + self.token,
                                      "Accept": "application/json"}) as response:

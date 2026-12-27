@@ -1,6 +1,7 @@
 """ASR authorization uses an ASR-only descriptor and private resolver token."""
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import os
@@ -8,6 +9,8 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
+
+from omniduplex_native.api_resolver_http import request_client
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
 
@@ -73,6 +76,7 @@ class ASRResolver:
     endpoint: str = field(repr=False)
     token: str = field(repr=False)
     transport: object = field(default=None, repr=False, compare=False)
+    http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         u = urlsplit(self.endpoint)
@@ -82,12 +86,16 @@ class ASRResolver:
                 or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", self.token)):
             raise ValueError("Invalid ASR resolver configuration")
 
+    @asynccontextmanager
+    async def lifespan(self):
+        async with request_client(transport=self.transport) as client:
+            yield replace(self, http_client=client)
+
     async def select(self, descriptor):
         try:
             descriptor = asr_descriptor(descriptor)
             async with asyncio.timeout(3):
-                async with httpx.AsyncClient(timeout=3, trust_env=False,
-                        follow_redirects=False, transport=self.transport) as client:
+                async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
                             headers={"Authorization": "Bearer " + self.token,
                                      "Accept": "application/json"}) as response:

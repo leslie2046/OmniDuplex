@@ -176,6 +176,44 @@ def voice_directory(db, model, provider, adapter):
     return voices, default
 
 
+def voice_selection(db, model, provider, adapter, requested):
+    """Resolve default + requested membership without building UI voice objects.
+
+    Stored catalog entries originate in VoiceView.model_dump(). If an older or
+    unexpected representation needs Pydantic coercion, retain the original
+    directory path instead of guessing membership or changing availability.
+    """
+    profile = voice_profile(adapter, model.model_id)
+    snapshot = voice_snapshot(provider, model)
+    synced = {}
+    if snapshot:
+        for voice in snapshot["voices"]:
+            if (not isinstance(voice, dict) or type(voice.get("id")) is not str
+                    or type(voice.get("name")) is not str or type(voice.get("preset")) is not bool
+                    or type(voice.get("default", False)) is not bool
+                    or type(voice.get("references", 0)) is not int
+                    or voice.get("source") not in (None, "system", "clone", "account", "manual")):
+                voices, default = voice_directory(db, model, provider, adapter)
+                chosen = default if requested is None else requested
+                return default, chosen if any(v.id == chosen for v in voices) else None
+            synced[voice["id"]] = voice.get("source")
+    replace_system = snapshot and (adapter == "minimax" or (
+        adapter == "volcengine_seed3" and "system" in synced.values()))
+    ids = dict.fromkeys(() if replace_system else profile.get("voices", ()))
+    ids.update(synced)
+    for voice_id, hidden in db.execute(select(ProviderVoice.voice_id, ProviderVoice.hidden)
+            .where(ProviderVoice.model_id == model.id)
+            .order_by(ProviderVoice.created_at, ProviderVoice.voice_id)):
+        if hidden:
+            ids.pop(voice_id, None)
+        elif voice_id not in ids:
+            ids[voice_id] = None
+    preferred = (snapshot.get("default") if snapshot else None) or profile.get("default_voice")
+    default = preferred if isinstance(preferred, str) and preferred in ids else next(iter(ids), None)
+    chosen = default if requested is None else requested
+    return default, chosen if chosen in ids else None
+
+
 def choice(db, m, p):
     adapter = adapter_for(p.preset_id, m.model_id)
     voices, default = voice_directory(db, m, p, adapter)
@@ -198,7 +236,7 @@ class _TTSCandidate:
     checked_key: str | None = field(default=None, repr=False)
 
 
-def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None, observe_validation=None):
+def _tts_rows(db, cfg, model_id=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
@@ -206,7 +244,11 @@ def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None,
                     ProviderModel.kind == "tts", ProviderModel.enabled))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
-    for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias)):
+    yield from db.execute(query.order_by(ModelProvider.name, ProviderModel.alias))
+
+
+def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None, observe_validation=None):
+    for m, p in _tts_rows(db, cfg, model_id):
         if model_id is None and m.id != existing_model_id and not listed_tts_model(p.preset_id, m.model_id):
             continue
         adapter = adapter_for(p.preset_id, m.model_id)
@@ -333,11 +375,15 @@ def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None):
     return env
 
 
-def managed_tts_config(db, cfg, descriptor, *, timings=None):
+def managed_tts_config(db, cfg, descriptor, *, timings=None, compact=False, requested_voice=None):
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
             or not ROUTE.fullmatch(descriptor["route"]) or not descriptor["connection_ref"].startswith(REF)):
         return None
+    if compact:
+        if requested_voice is not None and (not isinstance(requested_voice, str) or not 1 <= len(requested_voice) <= 1000):
+            return None
+        return compact_tts_config(db, cfg, descriptor, requested_voice, timings)
     started = monotonic()
     selected = next(_available_tts_candidates(db, cfg, descriptor["connection_ref"][len(REF):]), None)
     if timings is not None:
@@ -371,3 +417,40 @@ def managed_tts_config(db, cfg, descriptor, *, timings=None):
     if timings is not None:
         timings["resolver_config_ms"] = round((monotonic() - started) * 1000)
     return result
+
+
+def compact_tts_config(db, cfg, descriptor, requested_voice, timings):
+    started = monotonic()
+    rows = next(_tts_rows(db, cfg, descriptor["connection_ref"][len(REF):]), None)
+    if rows is None:
+        return None
+    m, p = rows
+    binding = binding_for(cfg, m, p)
+    if (binding.worker_route, binding.model_id) != (descriptor["route"], descriptor["model_id"]):
+        return None
+    adapter = adapter_for(p.preset_id, m.model_id)
+    if not adapter or not configured(p, m):
+        return None
+    if timings is not None:
+        timings["resolver_available_ms"] = round((monotonic() - started) * 1000)
+    started = monotonic()
+    default, chosen = voice_selection(db, m, p, adapter, requested_voice)
+    if not default or not chosen:
+        return None
+    if timings is not None:
+        timings["resolver_choice_ms"] = round((monotonic() - started) * 1000)
+    started = monotonic()
+    try:
+        # Preserve the original default's parameter baseline; the Worker
+        # validates overrides against the independently confirmed chosen voice.
+        env = _upstream_env(cfg, m, p, adapter, default)
+        if adapter == "volcengine_seed3" and not env["OMNI_TTS_API_KEY"]:
+            return None
+        settings_from_config(env)
+    except (ValueError, CredentialError, TypeError):
+        return None
+    if not binding_is_current(db, cfg, binding, "tts"):
+        return None
+    if timings is not None:
+        timings["resolver_config_ms"] = round((monotonic() - started) * 1000)
+    return {"env": env, "voice": chosen}

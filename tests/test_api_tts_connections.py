@@ -368,7 +368,7 @@ class WorkerRPC(unittest.TestCase):
         route = {**ROUTE, "model_id": env["OMNI_TTS_API_MODEL"]}
         waiting = Event()
         selects = []
-        async def select(value, http, *, timing):
+        async def select(value, http, *, timing, compact=False, requested_voice=None):
             selects.append(1)
             if len(selects) == 4:
                 waiting.set()
