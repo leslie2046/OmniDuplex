@@ -260,6 +260,7 @@ class WebSocketTTS:
         self._otel = None
         self._timing = None
         self.reused = False
+        self.preconnected_mode = None
         self.managed = managed
         self.reuse_meta = {} if reuse_meta is None else reuse_meta
         self.reuse_enabled = profile.session_reuse
@@ -281,7 +282,8 @@ class WebSocketTTS:
         self.mark("provider_init_sent_ms")
 
     async def open(self, endpoint=None, headers=None):
-        if self.reuse_enabled:
+        self.preconnected_mode = None
+        if self.reuse_enabled or self.reuse_meta.get("preconnected") is True:
             ws = self.connection.pop(self.profile.name, None)
             if ws is not None and ws.state is State.OPEN and self.reuse_meta.get("preconnected") is True:
                 # READY-only sockets have never accepted text. An unsolicited
@@ -301,11 +303,12 @@ class WebSocketTTS:
                     self.ws = ws = None
                 if ws is None:
                     logging.getLogger("uvicorn.error").info(
-                        "API TTS preconnect provider=volcengine_seed3 outcome=stale_frame")
+                        "API TTS preconnect provider=%s outcome=stale_frame", self.profile.name)
             if ws is not None and ws.state is State.OPEN:
                 self.ws = ws
                 self.reused = True
                 preconnected = self.reuse_meta.pop("preconnected", False) is True
+                self.preconnected_mode = self.reuse_meta.pop("preconnected_mode", None) if preconnected else None
                 self.reuse_meta.pop("preconnected_at", None)
                 if self._timing is not None:
                     self._timing.preconnected = preconnected
@@ -386,6 +389,14 @@ class WebSocketTTS:
     async def close_idle(ws):
         await ws.close()
 
+    async def preconnect_transport(self):
+        """Adapter override separates connection handshake from synthesis task."""
+        raise NotImplementedError
+
+    def detach_preconnected(self):
+        if self.ws is not None and self.ws.state is State.OPEN and not self.connection:
+            self.connection[self.profile.name], self.ws = self.ws, None
+
     async def release(self):
         if self.reuse_enabled and self.ws is not None and self.ws.state is State.OPEN and self.profile.name not in self.connection:
             self.reuse_meta["close"] = type(self).close_idle
@@ -405,15 +416,18 @@ class WebSocketTTS:
 class VllmTTS(WebSocketTTS):
     done = "session.done"
 
+    async def preconnect_transport(self):
+        headers = self.bearer() if self.env.get("OMNI_TTS_API_KEY") else None
+        return await self.open(headers=headers)
+
     async def start(self):
         self.audio_started = False
         self.audio_finished = False
         self.audio_bytes = 0
         self.modern = None
-        headers = self.bearer() if self.env.get("OMNI_TTS_API_KEY") else None
-        reused = await self.open(headers=headers)
+        reused = await self.preconnect_transport()
         self.utterance = self.reuse_meta.get("utterance", 0)
-        if not reused:
+        if not reused or self.preconnected_mode == "transport":
             await self.init_wire(self.send, type="session.config", model=self.profile.model, voice=self.voice.lower(),
                             language=self.language, task_type="CustomVoice", model_input_mode="incremental",
                             text_input_mode="commitment", split_granularity="none", stream_audio=True,
@@ -486,11 +500,16 @@ class QwenRealtimeTTS(WebSocketTTS):
     async def event(self, kind, **fields):
         await self.send(type=kind, event_id=uuid4().hex, **fields)
 
+    async def preconnect_transport(self):
+        reused = await self.open(self.profile.endpoint + "?" + urlencode({"model": self.profile.model}),
+                                 self.bearer())
+        if not reused:
+            await self.started("session.created")
+            self.mark("provider_connected_ms")
+        return reused
+
     async def start(self):
-        await self.open(self.profile.endpoint + "?" + urlencode({"model": self.profile.model}),
-                        self.bearer())
-        await self.started("session.created")
-        self.mark("provider_connected_ms")
+        await self.preconnect_transport()
         await self.init_wire(self.event, "session.update", session={"voice": self.voice,
                          "mode": "server_commit", "language_type": self.language,
                          "response_format": "pcm", "sample_rate": RATE,
@@ -523,9 +542,12 @@ class DashScopeDuplexTTS(WebSocketTTS):
         await self.send(header={"action": action, "task_id": self.task_id, "streaming": "duplex"},
                         payload=payload)
 
+    async def preconnect_transport(self):
+        return await self.open(headers=self.bearer())
+
     async def start(self):
         self.task_id = uuid4().hex
-        await self.open(headers=self.bearer())
+        await self.preconnect_transport()
         parameters = provider_fields(self.profile, self.voice, ("rate", "pitch", "volume", "markdown"))
         if self.language:
             parameters["language_hints"] = [self.language]
@@ -558,11 +580,16 @@ class DashScopeDuplexTTS(WebSocketTTS):
 class MiniMaxTTS(WebSocketTTS):
     done = "task_finished"
 
+    async def preconnect_transport(self):
+        reused = await self.open(headers=self.bearer())
+        if not reused:
+            await self.started("connected_success")
+            self.mark("provider_connected_ms")
+        return reused
+
     async def start(self):
         self.segment_done = asyncio.Event()
-        await self.open(headers=self.bearer())
-        await self.started("connected_success")
-        self.mark("provider_connected_ms")
+        await self.preconnect_transport()
         voice_settings = provider_fields(self.profile, self.voice, ("rate", "pitch", "volume", "emotion"))
         await self.init_wire(self.send, event="task_start", model=self.profile.model,
                         **provider_fields(self.profile, self.voice, ("language",)),
@@ -597,11 +624,7 @@ class XfyunCloneTTS(WebSocketTTS):
     languages = ("Chinese", "English", "Japanese", "Korean", "Russian", "French", "Arabic", "Spanish", "Cantonese")
     max_encoded_text = 8000
 
-    async def start(self):
-        self.seq = 0
-        self.sid = None
-        self.pending = []
-        self.pending_bytes = 0
+    async def preconnect_transport(self):
         endpoint = urlsplit(self.profile.endpoint)
         date = formatdate(usegmt=True)
         request = f"host: {endpoint.netloc}\ndate: {date}\nGET {endpoint.path} HTTP/1.1"
@@ -609,7 +632,14 @@ class XfyunCloneTTS(WebSocketTTS):
         signature = b64(hmac.digest(secret.encode(), request.encode(), "sha256"))
         authorization = f'api_key="{key}", algorithm="hmac-sha256", headers="host date request-line", signature="{signature}"'
         query = urlencode({"host": endpoint.netloc, "date": date, "authorization": b64(authorization.encode())})
-        await self.open(self.profile.endpoint + "?" + query)
+        return await self.open(self.profile.endpoint + "?" + query)
+
+    async def start(self):
+        self.seq = 0
+        self.sid = None
+        self.pending = []
+        self.pending_bytes = 0
+        await self.preconnect_transport()
 
     async def frame(self, status, text):
         encoded = b64(text.encode("utf-8"))
@@ -675,9 +705,10 @@ class VolcengineTTS(WebSocketTTS):
             packet += struct.pack(">I", len(self.session_id)) + self.session_id
         await self.ws.send(packet + struct.pack(">I", len(data)) + data)
 
-    async def start(self):
-        self.session_id = uuid4().hex.encode()
+    async def preconnect_transport(self):
         self.active = False
+        if not hasattr(self, "session_id"):
+            self.session_id = b""
         key, app_id = self.env["OMNI_TTS_API_KEY"], self.env.get("OMNI_TTS_API_APP_ID")
         auth = {"X-Api-App-Id": app_id, "X-Api-Access-Key": key} if app_id else {"X-Api-Key": key}
         reused = await self.open(headers={**auth, "X-Api-Resource-Id": self.profile.model,
@@ -686,6 +717,11 @@ class VolcengineTTS(WebSocketTTS):
             await self.frame(1, session=False)
             await self.started(self.connection_started)
             self.mark("provider_connected_ms")
+        return reused
+
+    async def start(self):
+        self.session_id = uuid4().hex.encode()
+        await self.preconnect_transport()
         audio = provider_fields(self.profile, self.voice, ("rate", "volume"))
         request = {"speaker": self.voice, "audio_params": {"format": "pcm", "sample_rate": RATE, **audio}}
         additions = provider_fields(self.profile, self.voice, ("language", "dialect"))

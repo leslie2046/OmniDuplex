@@ -25,14 +25,26 @@
 - **单轮容错及可观测性。** 一次上游超时、断开、握手/协议失败或供应商拒绝，只失败本轮并释放异常连接，不能直接中断整个 Realtime 会话；下一合法任务重新鉴权并按需建连。不因复用失败自动重复提交可能已执行或计费的音频/文本，不重放已有音频，不隐式切换未授权模型。日志保留可复查的脱敏 phase、连接命中/回收原因、已尝试首次发送/首音、HTTP/WS 状态和文档允许的错误码；禁止输出真实密钥、原始输入、音频、对话、供应商原始响应或未经约束的字段。
 - **放行测试。** 对照官方协议使用独立 mock 及可行的已授权实机，覆盖新建、正常同会话多轮复用、首音早于 LLM 结束（仅流式模型）、短文本/尾部 flush、异常及下一轮恢复、输出途中取消、迟到帧、空闲回收和总龄轮换、远端关闭、路由/密钥/参数变化、并发/跨会话隔离、结束会话和释放容量。验证真实音质、首音/尾部延迟、计费和资源限制需注明条件、样本与未测项；不得用模拟或局部成功替代真实供应商验收。
 
-## Seed3 实验性会话预连
+## Realtime 会话 API TTS 预连接
 
-[官方 JSON WS 协议](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket?lang=zh) 将握手、init、ready 与实际增量 text/flush 分开，支持同一初始化会话中的串行批次。官方[计费说明](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)也列明字符用量及并发配额（实际额度以账号控制台为准），但没有确认仅 ready 未提交文本占用配额的时间、免费保证或空闲期限。因此只对 YAML 声明 `ready_only_preconnect` 的 Seed TTS3.0 提供有界预连选项，默认开启，不应用到其他模型。可通过服务端环境变量显式关闭。
+`.env.pipeline` 中 `OMNI_TTS_PRECONNECT` 默认 `1`，显式 `0`（或空值、非 1）关闭全部预连。原 `OMNI_TTS_SEED3_PRECONNECT` 保留默认 `1`，作为 Seed3 独立关闭开关；任一适用开关为 0 即关闭。Head 与 TTS Worker 应同配置。不得在容器启动时连接所有 Provider：仅在已鉴权、已确认音频输出且绑定单一 API TTS 模型的 Realtime 会话完成配置后，异步请求 Worker，**不阻塞 session ready**。实际配置经权威 Resolver 解析后，由 YAML 声明与对应 adapter 决定是否以及如何预连。
 
-- `.env.pipeline` 中 `OMNI_TTS_SEED3_PRECONNECT` 默认值为 `1`（未设置也开启），显式 `0` 可关闭；空值及其他非 `1` 值也不启用。开启时，Head 在已鉴权、已确认音频输出且绑定该模型的 Realtime 会话完成配置后，后台通过私有 UDS 请求 Worker，**不阻塞 session ready**。不在容器启动时连接 Provider，不访问其他会话，不发合成 text/flush 或音频。初始化包含选定音色及合法的音色参数。
-- 独立 Head 最多6个在途提示；Worker 预连上限6且不超过 Worker 配置容量，已有正常在途需求时让出投机机会。无额外队列或重试，完成 ready 的未使用连接最多保留10秒（本地策略、扫除间隔2秒），未使用关闭直接断开，不发送空合成/flush/close 事件。正常合成成功后仍遵循原30秒闲置及总龄策略。
-- 每次实际请求仍通过权威 Resolver 确认路由及凭据版本。只在完整会话、模型、凭据和有效音色参数 scope 一致时借出。前台任务来得早于 ready 时取消正在进行的预连，不额外等待其初始化；清理完成后按需建立真实连接。配置／撤权／关闭或输出切为纯文本时取消或退休未使用连接；实际上一轮已经开始的正常任务仍遵循原终态和取消策略。任何预连失败不影响会话与后续按需合成。现有 gateway 周期授权与任务 Resolver 不变。
-- 真实第一次从 READY-only 空闲池借出的 Stage5 观测 `omni_api_tts_ws_preconnected=true`，后续已完成过正常任务的 `reused` 与本次真正新建的 `fresh` 分开；无证据为 unknown。Worker 日志固定类目 `API TTS preconnect ... outcome=attempt/ready/skipped/unsupported/stale/cancelled/failed`，不含密钥或内容。实际账单及额度仍未验证。若部署不允许未确认的供应商连接开销，应在升级前显式设置 `OMNI_TTS_SEED3_PRECONNECT=0`，不依赖省略该变量。Head 与 TTS Worker 必须使用一致配置；已显式设置的 0 在升级后仍关闭。
+| API TTS 适配器 | 预连接做到的阶段 | 留给实际合成请求 |
+| --- | --- | --- |
+| 豆包 Seed TTS 3.0 | [JSON WS](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket?lang=zh) init 后确认 ready | text、flush |
+| 豆包 Seed ICL 2.0 | [V3 WS](https://docs.volcengine.com/docs/doubao-voice/websocket-bidirectional-streaming-v3?lang=en) StartConnection → ConnectionStarted | StartSession、真实文本及任务终止 |
+| Qwen3-TTS Realtime | [WS 建连](https://help.aliyun.com/en/model-studio/qwen-tts-realtime-client-events)及 session.created | session.update、真实文本及 session.finish |
+| Qwen-Audio-TTS、CosyVoice | [Qwen WS](https://help.aliyun.com/en/model-studio/qwen-audio-tts-websocket-api)、[CosyVoice WS](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-client-events)握手 | run-task、continue-task 真文本、finish-task |
+| MiniMax | [WS](https://platform.minimax.io/docs/api-reference/speech-t2a-websocket) connected_success | task_start、真实文本、task_finish |
+| 讯飞 x5 / x6 | [标准版](https://www.xfyun.cn/doc/spark/reproduction.html)及[多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html)签名 WebSocket 握手 | 首个带实际请求数据的合成帧；x6 仍完整文本 |
+| vLLM-Omni WS | [固定源码](https://github.com/vllm-project/vllm-omni/blob/01f5a2e29a4b5ee3717a152122e33ae645950a97/vllm_omni/entrypoints/openai/serving_speech_stream.py)接受 WS | session.config 与真实 utterance |
+
+上述连接级步骤不提交文字、音频、空任务、flush 或推理请求。只有 Seed3 完成合成参数初始化；其它 Provider 保留正式任务启动给实际调用，可省上传输握手及相应连接确认，但不能省去正式任务初始化。不宣称供应商握手或空闲连接免费：[Seed3 计费说明](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)及其它实际账号的连接费用、配额和空闲规则需分别实测。不能接受未确认开销的部署应显式关掉开关，旧 Seed3 显式 0 仍有效。HTTP TTS adapter/fallback 已退役，不发送 HTTP 空合成；本地 Talker/Code2Wav 无外部 TTS 连接，未来 HTTP adapter 未经单独协议确认不做投机请求。
+
+- 已选 API TTS 连接才预热，Head 最多 6 个在途提示；Worker 最多 6 个预连接且不超实际容量，正常请求优先，无投机排队、重试或保活。Seed3 未用 ready 连接最多保留 10 秒，其他未配置/未启动真实任务的连接从握手开始最多保留 5 秒（尤其 vLLM 初始配置 10 秒及讯飞上行超时约 10 秒；本地策略、扫除间隔 2 秒，借用时同步检查）。即使上游提前关，也按需新建；未使用直接断开原始 transport，不发空合成/结束任务命令。
+- 实际请求仍逐任务核对权威 Resolver、凭据版本及路由。预连接以完整会话、供应商、模型、端点、凭据、音色及参数快照隔离。首次借用仅限当前未使用连接，校验 OPEN、期限、范围及是否存在异常未消费帧；若不匹配、超时或迟到数据则丢弃，按需新建。任务先于投机握手完成时取消投机，只等其清理后按需新建，不等 ready、不并行制造重复连接。
+- 凭据/应用/音色变化、关闭或纯文本切换取消/退休未用连接；已开始的任务仍遵循正常结束策略，不改变跨轮复用能力。Qwen3 Realtime、MiniMax、讯飞即使首次命中预连，实际合成结束也关闭 WS。正常 Seed3/Qwen Audio/CosyVoice/Seed ICL/vLLM 已成功完成任务后的连接仍遵循原有复用和闲置策略。
+- Stage5 `omni_api_tts_ws_preconnected=true` 指首次实际使用预连接的 socket（不同供应商省去的阶段见上表）；`reused` 为曾成功完成真实合成后的跨轮复用，`fresh` 为实际新建，缺证据为 unknown。固定日志 `API TTS preconnect ... outcome=attempt/ready/skipped/unsupported/stale/cancelled/failed` 与 pool 退役原因记录真实结果，不记录密钥、内容或音频。真实供应商验证需分别比较首次、复用、回退和未使用连接开销。
 
 ## 配置与运行
 
@@ -94,15 +106,15 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 | Provider | 当前新绑定可选模型/资源 ID | 合成协议与文本输入方式 | LLM 完成前可送文本合成 | 流式音频输出 | 同一 Realtime 会话跨回复复用 WS | Realtime 建连时预连 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `qwen_audio` | `qwen-audio-3.1-tts-flash` | 双向 WebSocket，持续追加文本，服务端断句 | 是 | 是 | 是 | 否 |
-| `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，`server_commit`；`session.finish` 刷新尾部 | 是 | 是 | 否 | 否 |
-| `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | 双向 WebSocket，持续追加文本，完整句触发合成 | 是 | 是 | 是 | 否 |
-| `volcengine` | `seed-icl-2.0` | 旧二进制双向 WebSocket，增量文本 | 是 | 是 | 是 | 否 |
+| `qwen_audio` | `qwen-audio-3.1-tts-flash` | 双向 WebSocket，持续追加文本，服务端断句 | 是 | 是 | 是 | 默认开启，可禁用：仅连接级 |
+| `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，`server_commit`；`session.finish` 刷新尾部 | 是 | 是 | 否 | 默认开启，可禁用：仅连接级 |
+| `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | 双向 WebSocket，持续追加文本，完整句触发合成 | 是 | 是 | 是 | 默认开启，可禁用：仅连接级 |
+| `volcengine` | `seed-icl-2.0` | 旧二进制双向 WebSocket，增量文本 | 是 | 是 | 是 | 默认开启，可禁用：仅连接级 |
 | `volcengine_seed3` | `doubao-seed-tts-3.0` | JSON 双向 WebSocket：init/ready、增量 text、flush 后 FLUSHED（逐批次）；独立试听 close 后 CLOSED | 是 | 是 | 是（初始化参数不变） | 默认开启，可禁用：仅 init/ready |
-| `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | WebSocket，客户端默认断句、`task_continue` 逐段提交，逐段音频，不是同一合成段内追加 token | 是（有完整分段时） | 是 | 否 | 否 |
-| `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，`status=0/1/2`、递增 `seq` | 是 | 是 | 否 | 否 |
-| `xfyun_clone` | `x6_clone` 多风格版 | 完整文本后发一帧 WebSocket，头部和文本均 `status=2`、`seq=0`；Base64 编码后最多 8000 字节 | 否 | 是 | 否 | 否 |
-| `vllm` | 兼容增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` WebSocket，`model_input_mode=incremental`；Console 服务地址以 `/v1` 结尾 | 是 | 是 | 是（明确 utterance 边界） | 否 |
+| `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | WebSocket，客户端默认断句、`task_continue` 逐段提交，逐段音频，不是同一合成段内追加 token | 是（有完整分段时） | 是 | 否 | 默认开启，可禁用：仅连接级 |
+| `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，`status=0/1/2`、递增 `seq` | 是 | 是 | 否 | 默认开启，可禁用：仅连接级 |
+| `xfyun_clone` | `x6_clone` 多风格版 | 完整文本后发一帧 WebSocket，头部和文本均 `status=2`、`seq=0`；Base64 编码后最多 8000 字节 | 否 | 是 | 否 | 默认开启，可禁用：仅连接级 |
+| `vllm` | 兼容增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` WebSocket，`model_input_mode=incremental`；Console 服务地址以 `/v1` 结尾 | 是 | 是 | 是（明确 utterance 边界） | 默认开启，可禁用：仅连接级 |
 
 表中「是」表示客户端可在 LLM 文本 EOF 前发送增量文本，不保证任意短文本一定已产出首音；首音、听感、增量和取消时延须实机验证。MiniMax 默认以标点断句。讯飞两版使用训练音色、请求时限 55 秒，取消时关闭连接。
 
@@ -132,7 +144,7 @@ printf '%s\n' '## 出行提醒' '|城市|天气|' '|---|---|' '|北京|雨|' '<p
 
 ### 会话内连接管理与供应商限制
 
-一个 Realtime 会话可连续多轮共用供应商 WebSocket，但不等于复用一次推理任务。除上述受支持 Seed TTS 3.0 READY-only 预连路径外，Worker 首次收到该回复的有效文本后才建立合成连接；不发送占位文本或语音保活。每次真实合成重新验证授权路由，连接按 Realtime session、路由、供应商端点/模型和有效凭据隔离。需要固定初始化参数的 Seed TTS 3.0、vLLM 另按音色、语言和参数快照隔离。仅在收到当前回复的明确成功终止标志后归池；新任务不得同时写同一连接，重叠的旧任务不会抢占新任务的池连接。
+一个 Realtime 会话可连续多轮共用供应商 WebSocket，但不等于复用一次推理任务。除上述经授权的预连路径外，Worker 首次收到该回复的有效文本后才建立合成连接；不发送占位文本或语音保活。每次真实合成重新验证授权路由，连接按 Realtime session、路由、供应商端点/模型和有效凭据隔离。需要固定初始化参数的 Seed TTS 3.0、vLLM 另按音色、语言和参数快照隔离。仅在收到当前回复的明确成功终止标志后归池；新任务不得同时写同一连接，重叠的旧任务不会抢占新任务的池连接。
 
 | 模型或路径 | 官方空闲/任务限制（不等于单连接总寿命） | 项目策略 |
 | --- | --- | --- |

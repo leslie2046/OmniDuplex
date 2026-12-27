@@ -266,7 +266,7 @@ python scripts/realtime-tts-performance.py
 
 ### 比较首次 READY-only 预连（实验）
 
-产品 `OMNI_TTS_SEED3_PRECONNECT=0/1` 两种部署分别使用**相同**的 `OD_PERF_TTS_READY_WAIT_MS=500`、相同真实 API 专用应用、短文本和并发档位。此测试项默认0、可设0–2000；仅在全部计划会话完成准入后、第一轮发送之前等待，不计入 Speech-TTFA。其余轮次不额外等待。这是模拟用户先建立 Realtime 会话再发起任务，不是增加生产延迟。无等待的首轮可能早于预连 ready，仍按需建连，应如实记 fresh。不改已有一键默认值。真实测试可能收费，先确认专用账户及预算：
+产品 `OMNI_TTS_PRECONNECT=0/1`（Seed3 测试确保原 `OMNI_TTS_SEED3_PRECONNECT=1`）两种部署分别使用**相同**的 `OD_PERF_TTS_READY_WAIT_MS=500`、相同真实 API 专用应用、短文本和并发档位。此测试项默认0、可设0–2000；仅在全部计划会话完成准入后、第一轮发送之前等待，不计入 Speech-TTFA。其余轮次不额外等待。这是模拟用户先建立 Realtime 会话再发起任务，不是增加生产延迟。无等待的首轮可能早于预连 ready，仍按需建连，应如实记 fresh。不同供应商只提前建立协议允许的连接级步骤，只有 Seed3 则完成 init/ready；preconnected 不等于所有供应商初始化已完成。不改已有一键默认值。真实测试可能收费，先确认专用账户及预算：
 
 ```sh
 OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_PROFILE=api OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=2 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=10 OD_PERF_TTS_READY_WAIT_MS=500 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-tts-performance.py

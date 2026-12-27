@@ -174,10 +174,13 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertTrue(enabled())
         for value in ("0", "", "invalid"):
-            with patch.dict(os.environ, {"OMNI_TTS_SEED3_PRECONNECT": value}):
+            with patch.dict(os.environ, {"OMNI_TTS_PRECONNECT": value}):
                 self.assertFalse(enabled())
-        with patch.dict(os.environ, {"OMNI_TTS_SEED3_PRECONNECT": "1"}):
+                self.assertFalse(enabled("volcengine_seed3"))
+        with patch.dict(os.environ, {"OMNI_TTS_PRECONNECT": "1", "OMNI_TTS_SEED3_PRECONNECT": "0"}):
             self.assertTrue(enabled())
+            self.assertFalse(enabled("volcengine_seed3"))
+            self.assertTrue(enabled("minimax"))
 
     async def test_explicitly_disabled_unsupported_and_revoked_authority_no_ws(self):
         con=SessionConnections()
@@ -192,7 +195,7 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
         service.state.resolver_cache=None;service.state.resolver_http=None;service.state.http=None
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service),base_url="http://worker") as client:
             data={"session":"one","route":ROUTE,"parameters":{}}
-            with patch.dict(os.environ,{"OMNI_TTS_SEED3_PRECONNECT":"0"}):
+            with patch.dict(os.environ,{"OMNI_TTS_PRECONNECT":"0"}):
                 self.assertEqual((await client.post("/session/preconnect",json=data)).status_code,204)
                 resolver.select.assert_not_called()
             with patch.dict(os.environ,{},clear=True),patch("omniduplex_native.api_tts.connect",new=AsyncMock()) as connect:

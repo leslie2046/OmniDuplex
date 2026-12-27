@@ -19,16 +19,17 @@ IDLE_S = {"qwen_audio": 50, "cosyvoice": 50, "volcengine": 30,
 MAX_AGE_S = 300
 MAX_IDLE = 64
 PRECONNECTED_IDLE_S = 10
+PRECONNECTED_TRANSPORT_S = 5
 MAX_PRECONNECT = 6
 CLOSED_TTL_S = 120
 MAX_CLOSED = 256
 
 
-def connection_scope(route, profile, voice, language, instruct, env):
+def connection_scope(route, profile, voice, language, instruct, env, *, speculative=False):
     # Hash only in memory. Never emit the digest or credential values to logs.
     # These providers establish task parameters anew on each reply.
     sticky = ([voice, language, instruct, profile.parameters]
-              if profile.name in {"volcengine_seed3", "vllm"} else None)
+              if speculative or profile.name in {"volcengine_seed3", "vllm"} else None)
     authorization = [env.get("OMNI_TTS_API_" + key, "")
                      for key in ("KEY", "APP_ID", "SECRET")]
     identity = [route, profile.name, profile.endpoint, profile.model, authorization, sticky]
@@ -115,15 +116,19 @@ class SessionConnections:
         now = self.now()
         if now - entry.born >= MAX_AGE_S:
             return "age"
-        ttl = PRECONNECTED_IDLE_S if entry.meta.get("preconnected") is True else IDLE_S.get(entry.provider, 0)
-        since = entry.meta.get("preconnected_at", entry.stored) if entry.meta.get("preconnected") is True else entry.stored
+        if entry.meta.get("preconnected") is True:
+            transport_only = entry.meta.get("preconnected_mode") == "transport"
+            ttl = PRECONNECTED_TRANSPORT_S if transport_only else PRECONNECTED_IDLE_S
+            since = entry.born if transport_only else entry.meta.get("preconnected_at", entry.stored)
+        else:
+            ttl, since = IDLE_S.get(entry.provider, 0), entry.stored
         if now - since >= ttl:
             return "idle"
         if not all(ws.state is State.OPEN for ws in entry.pool.values()):
             return "remote_closed"
         return None
 
-    async def take(self, lease, provider, scope):
+    async def take(self, lease, provider, scope, *, speculative_scope=None):
         lease.provider, lease.scope = provider, scope
         if lease.pending_preconnect is not None:
             # Usually the cancellation has finished during the independent
@@ -134,7 +139,8 @@ class SessionConnections:
         # Pop synchronously before any await to avoid lending the same socket.
         entry = self.idle.pop(lease.session, None) if lease.valid else None
         if entry:
-            reason = self._expired(entry) or ("scope_changed" if entry.scope != scope else None)
+            expected = speculative_scope if entry.meta.get("preconnected_mode") == "transport" else scope
+            reason = self._expired(entry) or ("scope_changed" if entry.scope != expected else None)
             if reason:
                 await self._close(entry.pool, entry.provider, reason, entry.meta)
             else:

@@ -124,3 +124,24 @@ class PrewarmTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(actions[-1],("/session/preconnect/cancel",{"session":"seed3-ready"}))
             await close(session)
             self.assertNotIn(session.session_id,_preconnect_state)
+
+    async def test_selected_non_seed3_and_global_disable(self):
+        route={**TTS,"model_id":"custom-provider-model"}
+        session=SimpleNamespace(session_id="other-tts",config=SimpleNamespace(resolved_modalities=["audio"]),
+            runtime_config={TTS_INFO:route,TTS_PARAMETERS:{}})
+        with patch.dict("os.environ",{"OMNI_TTS_PRECONNECT":"1","OMNI_TTS_SEED3_PRECONNECT":"0"}),patch(
+                "omniduplex_native.api_resolver_prewarm._preconnect",new_callable=AsyncMock) as request,patch(
+                "omniduplex_native.api_resolver_prewarm._warm",new_callable=AsyncMock) as lookup:
+            schedule(session);schedule(session)
+            await asyncio.sleep(0)
+            request.assert_awaited_once_with({"session":"other-tts","route":route,"parameters":{}})
+            lookup.assert_not_awaited()
+            await close(session)
+        with patch.dict("os.environ",{"OMNI_TTS_PRECONNECT":"0"}),patch(
+                "omniduplex_native.api_resolver_prewarm._preconnect",new_callable=AsyncMock) as request,patch(
+                "omniduplex_native.api_resolver_prewarm._warm",new_callable=AsyncMock) as lookup:
+            schedule(session)
+            await asyncio.sleep(0)
+            request.assert_not_awaited()
+            lookup.assert_awaited_once_with("tts",{"route":route,"voice":None})
+            await close(session)

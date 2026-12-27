@@ -1,4 +1,4 @@
-"""Session-bound, READY-only Seed3 speculative upstream connection."""
+"""Session-bound speculative upstream connection, without synthesis input."""
 import asyncio
 from dataclasses import replace
 import json
@@ -10,24 +10,29 @@ from starlette.responses import Response
 
 from omniduplex_native.api_resolver_cache import ResolverCache, PREWARM_LOOKUP
 from omniduplex_native.api_tts_connections import Idle, connection_scope
-from omniduplex_native.api_tts_profile import parameter_rules, resolve_parameters, voice_profile
+from omniduplex_native.api_tts_profile import parameter_rules, resolve_parameters, voice_profile, provider_catalog
 from omniduplex_native.api_tts_routes import descriptor
 from omniduplex_native.tts_route_parameters import compact_voice_header
 
-ENV = "OMNI_TTS_SEED3_PRECONNECT"
+ENV = "OMNI_TTS_PRECONNECT"
+SEED3_ENV = "OMNI_TTS_SEED3_PRECONNECT"
 logger = logging.getLogger("uvicorn.error")
 DEADLINE = 3
 MAX_BODY = 8192
 
 
-def enabled():
-    # Server-owned default; explicit 0 disables speculative preconnection.
-    return os.environ.get(ENV, "1") == "1"
+def enabled(provider=None):
+    # Global kill switch; preserve the original Seed3-specific opt-out.
+    return (os.environ.get(ENV, "1") == "1" and
+            (provider != "volcengine_seed3" or os.environ.get(SEED3_ENV, "1") == "1"))
 
 
-def supported(profile):
-    return (profile.name == "volcengine_seed3" and profile.session_reuse is True
-            and voice_profile(profile.name, profile.model).get("ready_only_preconnect") is True)
+def preconnect_mode(profile):
+    if not enabled(profile.name) or profile.transport not in {"websocket", "websocket_binary"}:
+        return None
+    if profile.session_reuse and voice_profile(profile.name, profile.model).get("ready_only_preconnect") is True:
+        return "ready"
+    return "transport" if provider_catalog().get(profile.name, {}).get("preconnect_mode") == "transport" else None
 
 
 def parameters(selected, voices, overrides):
@@ -45,7 +50,7 @@ def parameters(selected, voices, overrides):
     return profile, voice, language, instruct, mode, fallback
 
 
-async def prepare(app, resolver, route, overrides, connections):
+async def prepare(app, resolver, route, overrides, connections, observation=None):
     # Independent speculative cache slot: never hold the foreground's
     # singleflight. Existing unexpired configuration/proof may be copied,
     # but the resolver still performs its authoritative HTTP check now.
@@ -71,7 +76,10 @@ async def prepare(app, resolver, route, overrides, connections):
         if temporary is not None:
             temporary.clear()
     profile, voice, language, instruct, *_ = parameters(selected, voices, overrides)
-    if not supported(profile):
+    if observation is not None:
+        observation["provider"] = profile.name if profile.name in provider_catalog() else "unsupported"
+    mode = preconnect_mode(profile)
+    if mode is None:
         return None
     from omniduplex_native.api_tts import ADAPTERS
     pool, meta = {}, {}
@@ -79,14 +87,19 @@ async def prepare(app, resolver, route, overrides, connections):
     adapter = ADAPTERS[profile.name](profile, voice, language, instruct, pool, env=env,
                                      http=app.state.http, managed=True, reuse_meta=meta)
     try:
-        # Adapter start sends only init and checks ready. No text/flush/close
-        # event or synthetic audio is sent. Idle retirement closes transport.
-        await adapter.start()
-        await adapter.release()
+        # Seed3 init/ready is separate from synthesis. Other adapters perform
+        # connection-only setup, deferring run-task/session.config/StartSession
+        # and every synthesis input until an independently authorized request.
+        if mode == "ready":
+            await adapter.start()
+        else:
+            await adapter.preconnect_transport()
+        adapter.detach_preconnected()
         if not pool:
             return None
-        meta.update(preconnected=True, preconnected_at=connections.now(), close=lambda ws: ws.close())
-        scope = connection_scope(route, profile, voice, language, instruct, env)
+        meta.update(preconnected=True, preconnected_mode=mode,
+                    preconnected_at=connections.now(), close=lambda ws: ws.close())
+        scope = connection_scope(route, profile, voice, language, instruct, env, speculative=mode == "transport")
         result = Idle(pool, meta, started, connections.now(), profile.name, scope)
         pool = {}
         return result
@@ -116,15 +129,14 @@ def endpoint(connections, resolver, capacity):
             if "voice" in overrides and not isinstance(overrides["voice"],str):
                 raise ValueError
             compact_voice_header(overrides.get("voice"))
-            # The actual resolver-selected adapter must also match below.
-            if voice_profile("volcengine_seed3", route["model_id"]).get("ready_only_preconnect") is not True:
-                return Response(status_code=204)
+            # Only the authoritative resolver can identify the actual adapter.
         except (ValueError,TypeError,KeyError,AttributeError,TimeoutError,ClientDisconnect):
             return Response(status_code=400)
+        observation = {"provider": "unresolved"}
         async def run():
-            logger.info("API TTS preconnect provider=volcengine_seed3 outcome=attempt")
+            logger.info("API TTS preconnect outcome=attempt")
             return await connections.preconnect(session,
-                lambda: prepare(request.app,resolver,route,overrides,connections),
+                lambda: prepare(request.app,resolver,route,overrides,connections,observation),
                 limit=capacity.limit)
         async def disconnected():
             while (await request.receive())["type"] != "http.disconnect":
@@ -145,7 +157,7 @@ def endpoint(connections, resolver, capacity):
                 if not t.done() and not t.cancelling():
                     t.cancel()
             await asyncio.gather(task,watcher,return_exceptions=True)
-            logger.info("API TTS preconnect provider=volcengine_seed3 outcome=%s",outcome)
+            logger.info("API TTS preconnect provider=%s outcome=%s",observation["provider"],outcome)
         return Response(status_code=204)
 
     async def cancel(request):
