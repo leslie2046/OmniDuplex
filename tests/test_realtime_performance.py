@@ -18,6 +18,51 @@ sys.modules[spec.name] = bench
 spec.loader.exec_module(bench)
 
 
+class VADReadbackTests(unittest.TestCase):
+    def test_application_fast_and_balanced_without_request_override(self):
+        for values in ((300,900),(500,1500),(1000,3000)):
+            turn={"type":"semantic_vad","create_response":True,"interrupt_response":False,
+                  "candidate_silence_ms":values[0],"max_silence_ms":values[1],"completion_threshold":.5}
+            for location, session in (("top_level",{"turn_detection":turn}),
+                                      ("audio_input",{"audio":{"input":{"turn_detection":turn}}}),
+                                      ("both",{"turn_detection":turn,"audio":{"input":{"turn_detection":turn}}})):
+                with self.subTest(values=values,location=location):
+                    result=bench.vad_readback(session)
+                    self.assertEqual(result["vad_readback"],"confirmed")
+                    self.assertEqual(result["vad_readback_location"],location)
+                    self.assertEqual(result["vad_effective"],turn)
+        client=bench.Client("ws://fixture","od_sk_fixture","api",SimpleNamespace(max_output_tokens=128))
+        request=client.requested_session()
+        self.assertNotIn("turn_detection",request)
+        self.assertNotIn("turn_detection",request["audio"]["input"])
+        self.assertIs(request["extra_body"]["auto_response"],False)
+
+    def test_missing_partial_or_untrusted_data_not_claimed(self):
+        self.assertEqual(bench.vad_readback({})["vad_readback"],"NOT_OBSERVED")
+        partial=bench.vad_readback({"turn_detection":{"type":"semantic_vad","eagerness":"auto",
+                                                      "create_response":True,"other":"PRIVATE"}})
+        self.assertEqual(partial["vad_readback"],"partial")
+        self.assertNotIn("PRIVATE",json.dumps(partial))
+        self.assertEqual(partial["vad_effective"],{"type":"semantic_vad","create_response":True,"eagerness":"auto"})
+        server=bench.vad_readback({"turn_detection":{"type":"server_vad","create_response":True,
+                                     "silence_duration_ms":400,"threshold":.5,"prefix_padding_ms":250}})
+        self.assertEqual(server["vad_readback"],"confirmed")
+        self.assertEqual(server["vad_effective"]["type"],"server_vad")
+
+    def test_conflict_disabled_and_malformed_block_before_audio(self):
+        fast={"type":"semantic_vad","candidate_silence_ms":300,"max_silence_ms":900,
+              "completion_threshold":.5,"create_response":True}
+        for bad in (None,False,[],{"type":"unknown"},{"type":"semantic_vad","create_response":False},
+                    {**fast,"create_response":1},{**fast,"candidate_silence_ms":8001},
+                    {**fast,"max_silence_ms":100},{**fast,"completion_threshold":True},
+                    {**fast,"completion_threshold":float("nan")}, {**fast,"completion_threshold":10**400},
+                    {**fast,"silence_duration_ms":300}):
+            self.assertEqual(bench.vad_readback({"turn_detection":bad})["vad_readback"],"blocked")
+        conflict={"turn_detection":fast,"audio":{"input":{"turn_detection":{**fast,"max_silence_ms":1500}}}}
+        self.assertEqual(bench.vad_readback(conflict)["vad_readback_reason"],"conflict")
+
+
+
 def stage_fixture(profile, *, missing=False):
     return {sid: {"omni_observed_submit_ms": 10, "omni_observed_first_ms": 20,
                   "omni_observed_finish_ms": 40,
@@ -316,10 +361,12 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("modalities", body)
             self.assertNotIn("turn_detection", body)
             self.assertNotIn("max_tokens", body)
-            self.assertEqual(body["audio"]["input"]["turn_detection"]["type"], "semantic_vad")
-            self.assertIs(body["audio"]["input"]["turn_detection"]["create_response"], True)
+            self.assertNotIn("turn_detection", body["audio"]["input"])
             self.assertIs(body["extra_body"]["auto_response"], False)
             self.assertEqual(body["playback_commit_policy"], "ack_only")
+            # Echo the adopted application choice, not the client's payload.
+            body["turn_detection"] = {"type":"semantic_vad", "create_response":True,
+                                       "candidate_silence_ms":300,"max_silence_ms":900,"completion_threshold":.5}
             for typ in ("session.created", "session.updated"):
                 await ws.send(json.dumps({"type":typ,"session":{"id":session,**body}}))
             total, round_index, replied = 0, 0, False
@@ -424,6 +471,8 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(pcm == fixture.pcm for pcm in frames.values()))
         self.assertEqual(len(rows),12)
         self.assertTrue(all(r["outcome"]=="completed" and r["metrics_status"]=="complete" for r in rows), rows)
+        self.assertTrue(all(r["vad_readback"]=="confirmed" and r["vad_effective"]["candidate_silence_ms"]==300
+                            and r["vad_readback_location"]=="top_level" for r in rows), rows)
         self.assertTrue(all(r["e2e_ttfa_estimate_ms"]>=0 and r["gateway_ttfa_ms"]==90 for r in rows))
         self.assertNotIn("private",json.dumps(rows))
         analysis=bench.analysis_summary(rows)
@@ -439,6 +488,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
     async def test_cli_dry_run_then_explicit_fake_gateway(self):
         from websockets.asyncio.server import serve
         calls = 0
+        include_vad = True
         async def handler(ws):
             nonlocal calls
             calls += 1
@@ -446,6 +496,11 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             profile = "local" if key == "Bearer od_sk_local-fixture" else "api"
             session = "private-session-"+profile
             first = json.loads(await ws.recv())["session"]
+            self.assertNotIn("turn_detection",first["audio"]["input"])
+            self.assertNotIn("turn_detection",first)
+            if include_vad:
+                first["audio"]["input"]["turn_detection"]={"type":"semantic_vad","create_response":True,
+                        "candidate_silence_ms":500,"max_silence_ms":1500,"completion_threshold":.5}
             for typ in ("session.created","session.updated"):
                 await ws.send(json.dumps({"type":typ,"session":{"id":session,**first}}))
             committed = False
@@ -491,12 +546,27 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                     stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
                 out,err=await proc.communicate()
                 self.assertEqual(proc.returncode,0,(out,err))
-            self.assertEqual(calls,2)
+                include_vad=False
+                unknown=[*cmd[:-1],str(temp/"unknown"),"--profile","api","--run","--confirm-test-target"]
+                proc=await asyncio.create_subprocess_exec(*unknown,
+                    env={**os.environ,bench.API_KEY:"od_sk_api-fixture"},
+                    stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+                uout,uerr=await proc.communicate()
+                self.assertEqual(proc.returncode,2,(uout,uerr))
+                unknown_report=json.loads((temp/"unknown"/"report.json").read_text())
+                self.assertEqual(unknown_report["status"],"partial")
+                self.assertEqual(unknown_report["rows"][0]["outcome"],"completed")
+                self.assertEqual(unknown_report["rows"][0]["vad_readback"],"NOT_OBSERVED")
+                self.assertIsNone(unknown_report["rows"][0]["vad_effective"])
+            self.assertEqual(calls,3)
             report=(temp/"report"/"report.json").read_text()
             self.assertNotIn("private",report)
             self.assertNotIn("od_sk_",report)
             self.assertEqual(json.loads(report)["status"],"complete")
             self.assertEqual(len(json.loads(report)["rows"]),2)
+            self.assertTrue(all(r["vad_readback_location"]=="audio_input" and r["vad_effective"]["max_silence_ms"]==1500
+                                for r in json.loads(report)["rows"]))
+            self.assertEqual(json.loads(report)["plan"]["vad_policy"],"application_default_not_overridden")
             self.assertEqual(json.loads(report)["performance_analysis"]["version"],1)
             self.assertTrue((temp/"report"/"analysis.csv").is_file())
             self.assertTrue((temp/"report"/"milestones.csv").is_file())
@@ -530,6 +600,36 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["admission_diagnostics"]["exposed_tools_count"],1)
         self.assertEqual(row["session_close_status"],"confirmed")
         self.assertNotIn("private",json.dumps(row))
+
+    async def test_conflicting_vad_readback_blocks_before_audio(self):
+        from websockets.asyncio.server import serve
+        seen=[]
+        async def handler(ws):
+            body=json.loads(await ws.recv())["session"]
+            fast={"type":"semantic_vad","create_response":True,"candidate_silence_ms":300,
+                  "max_silence_ms":900,"completion_threshold":.5}
+            body["turn_detection"]=fast
+            body["audio"]["input"]["turn_detection"]={**fast,"max_silence_ms":1500}
+            for typ in ("session.created","session.updated"):
+                await ws.send(json.dumps({"type":typ,"session":{"id":"fixture",**body}}))
+            async for raw in ws:
+                event=json.loads(raw);seen.append(event["type"])
+                if event["type"]=="session.close":
+                    await ws.send(json.dumps({"type":"session.closed","session_id":"fixture","reason":"client_close"}))
+                    return
+        async with serve(handler,"127.0.0.1",0) as server:
+            args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                 concurrency=[1],warmup=0,repeats=1,timeout=.5,trace_grace=.1,
+                                 max_output_tokens=128,max_output_seconds=30)
+            rows=[r for r in bench.make_rows(args) if r["profile"]=="api"]
+            fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+            self.assertTrue(await bench.run_group(args,fixture,"od_sk_test","api",1,rows))
+        self.assertEqual(seen,["session.close"])
+        self.assertEqual(rows[0]["vad_readback"],"blocked")
+        self.assertEqual(rows[0]["vad_readback_reason"],"conflict")
+        self.assertEqual(rows[0]["reason"],"vad_contract")
+        self.assertEqual(rows[0]["admitted_concurrency"],0)
+        self.assertEqual(rows[0]["session_close_status"],"confirmed")
 
     async def test_turn_based_contract_rejects_native_auto_response_before_audio(self):
         from websockets.asyncio.server import serve

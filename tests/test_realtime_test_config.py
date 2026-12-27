@@ -494,6 +494,10 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             first = json.loads(await ws.recv())["session"]
             self.assertIn("protocol=od-v2&diagnostics=performance", ws.request.path)
             self.assertEqual(first["output_modalities"], ["audio"])
+            self.assertNotIn("turn_detection", first)
+            self.assertNotIn("turn_detection", first["audio"]["input"])
+            first["turn_detection"]={"type":"server_vad","create_response":True,
+                                      "silence_duration_ms":500,"threshold":.5,"prefix_padding_ms":300}
             for kind in ("session.created", "session.updated"):
                 await ws.send(json.dumps({"type": kind, "session": {"id": session, **first}}))
             replied = False
@@ -556,6 +560,8 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(api_report["rows"]),5)
             self.assertTrue(all(r["profile"]=="api" and r["admitted_concurrency"]==5 for r in api_report["rows"]))
             self.assertEqual(api_report["status"],"complete")
+            self.assertTrue(all(r["vad_readback"]=="confirmed" and r["vad_effective"]["type"]=="server_vad"
+                                for r in api_report["rows"]))
             report = next((root/"test-results/performance").glob("run-*/report.json"))
             self.assertEqual(json.loads(report.read_text())["status"], "complete")
             self.assertEqual({p.name for p in report.parent.iterdir()},

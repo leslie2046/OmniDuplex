@@ -1,6 +1,6 @@
 # Realtime 性能对照脚本
 
-独立于功能正确性自动验收：用同一客户端、同一 WAV、同一 VAD 和并发梯度对两套
+独立于功能正确性自动验收：用同一客户端、同一 WAV、同一实测应用 VAD 配置和并发梯度对两套
 **专用测试应用**跑真实 Gateway，并读取 SDK WebSocket 已公开的 Gateway 性能事件。
 不改 Console、Head、Stage、Provider 或部署配置，不使用额外 AI 判分。
 
@@ -12,7 +12,7 @@
   - api：API ASR、Response Judge（本地）、API LLM、API TTS（Stage 5）。
 - 两套应用使用相同提示词、生成长度限制、VAD、采样、无 MCP/客户端工具/副作用能力，
   允许语音输入及纯语音输出（文字为音频转写，不另开文本回复通道）。建议提示词要求简短回答，一个明确的中文问题。
-  脚本请求 semantic_vad 均衡档 500/1500/0.5、不中断、自主回复、最多 128 输出 tokens；
+  脚本不在任一位置下发 VAD 模式、阈值或打断策略，不覆盖应用选择；应用需启用自然 VAD 自动回复，脚本仍请求 Cascade turn-based 模式、ack_only 和最多 128 输出 tokens；
   若应用锁定参数，预先把两套设置为相同值，并核查配置。公开 ACK 未上报的参数标记
   `NOT_OBSERVED`，不宣称实际模型/全部参数已独立验证。明确回读不一致则报错。
 - 只在独占或已批准的测试环境运行。每个应用各一把专用、最小权限的 SDK API Key；
@@ -68,7 +68,8 @@ Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
 脚本只连接 OD-v2，自动在已验证的配置 URL 上添加 `protocol=od-v2&diagnostics=performance`，
 无需新增环境变量，配置 URL 不能手工覆盖协商参数。`session.update` 使用 GA 形态
 `type=realtime`、`output_modalities=["audio"]`、`audio.input.format={type:"audio/pcm",rate:16000}`、
-`audio.output.format={type:"audio/pcm",rate:24000}`、`audio.input.turn_detection` 与 `max_output_tokens`；
+`audio.output.format={type:"audio/pcm",rate:24000}` 与 `max_output_tokens`；
+VAD 不下发，按应用实际配置执行；
 必须读回实际协商的会话类型、音频模态和采样格式，否则不发送 WAV。响应创建也必须确认
 音频模态；旧事件别名或独立文本输出事件视为协议错误，音频转写只读取规范的
 `response.output_audio_transcript.delta`。以已确认的会话输出采样率为准，有显式帧采样率时必须一致。
@@ -148,6 +149,18 @@ dry-run 0 仅代表计划可行，并非实机验收。较多的缺测应先检�
 不要把 null 当低延迟，或比较不同实际准入并发分组。该工具不自动关闭 #263、#246、
 #298 等其他定量放行项；仍需按各项真实测量门槛独立验收。
 
+## 应用 VAD 实际配置回读
+
+不再固定请求均衡档。测试请求不含顶层或 `audio.input` 的 `turn_detection`；Gateway/Native
+按已配置应用采用语义 VAD（更快/均衡/更耐心或合法自定义）或普通 VAD，仍禁止手动 commit 和
+response.create。每个会话从 `session.updated` 顶层及嵌套位置检查实际采用值，安全地仅记录
+`vad_effective`（模式、自动回复、合法有界阈值及时间，不保留其他回读内容）、`vad_readback_location`、
+`vad_readback_reason` 与 `vad_readback`。明确关闭 VAD、关闭自动回复、非法参数和双位置矛盾
+以 `vad_contract` 停止，关闭已建立会话，不发送音频。旧服务缺回读可保留实际自然轮次样本，但报告
+为 `partial`、退出码 2，不可称档位已验证。同组确证的多个不同配置也标 partial；summary 和终端
+列出已确认实际配置及完成样本数、各回读状态。不新增 `.env.test` 参数。比较档位时使用相同 WAV、
+标注、负载和实际回读；先在测试应用里选择并保存目标档位，而非在脚本覆盖。
+
 ## P2 / P3：按实际状态分组及延迟分解（无需额外参数）
 
 沿用同一 `.env.test` 和 `python scripts/realtime-performance.py` 单命令，无需额外测试
@@ -159,8 +172,8 @@ App、Key 或更改预算。不会为了补齐状态而自动清缓存、重启 
   每轮的 `performance_analysis` 保留本轮实际观察和原因。原 turns/stages/summary.csv
   列名和结构不改；新增 `milestones.csv`（每个原始样本的观测、状态/原因含失败）与
   `analysis.csv`（相同 profile、请求及实际准入并发内的分组）。旧报告无新增字段时
-  属于 unknown，不能重新用轮序或缺字段猜状态。既有退出码/complete 仍指原核心指标
-  完整性；新增四状态覆盖单独以 `tts_state_coverage` 给出完成样本覆盖数、未观测状态，
+  属于 unknown，不能重新用轮序或缺字段猜状态。complete 要求原核心指标和实际 VAD 回读
+  完整、同组一致；新增四状态覆盖单独以 `tts_state_coverage` 给出完成样本覆盖数、未观测状态，
   不能由旧 complete 推定四状态全覆盖。
 - P2：仅从同一已经关联到输入和回复的 Native request Stage 5 观测，严格布尔
   `omni_api_tts_config_cache_hit`（true 为经权威验证后真实缓存命中 warm；false 为实际

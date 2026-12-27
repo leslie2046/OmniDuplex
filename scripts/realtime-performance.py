@@ -121,7 +121,7 @@ ASR_MODES = ("streaming", "batch", "unknown")
 
 FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end", "unexpected_response", "foreign_response",
          "duplicate_input", "duplicate_response", "invalid_target", "auth_rejected",
-         "session_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
+         "session_contract", "vad_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
          "response_before_input", "unexpected_stage", "authorization_error",
          "service_maintenance", "no_healthy_instance", "llm_route_unconfirmed",
          "asr_route_unconfirmed", "tts_route_unconfirmed", "semantic_interrupt_unavailable",
@@ -642,6 +642,9 @@ def summarize(rows):
         rounds = {r["round"]: r["round_elapsed_ms"] for r in members
                   if num(r.get("round_elapsed_ms")) is not None}
         elapsed_s = sum(rounds.values())/1000
+        vad_groups = Counter(json.dumps(r["vad_effective"], sort_keys=True, separators=(",", ":"))
+                             for r in ok if r.get("vad_readback") == "confirmed")
+        vad_status = dict(Counter(r.get("vad_readback", "NOT_OBSERVED") for r in members))
         summaries.append({"profile": profile, "requested_concurrency": requested,
                           "admitted_concurrency": admitted, "attempts": len(members),
                           "completed": len(ok), "measured_round_wall_seconds": round(elapsed_s, 3),
@@ -649,6 +652,9 @@ def summarize(rows):
                           "outcomes": dict(Counter(r["outcome"] for r in members)),
                           "reasons": dict(Counter(r["reason"] for r in members if r.get("reason"))),
                           "trace_status": dict(Counter(r.get("metrics_status", "NOT_OBSERVED") for r in ok)),
+                          "vad_readback_counts": vad_status,
+                          "vad_effective_configs": [{"config": json.loads(k), "completed": n}
+                                                    for k, n in sorted(vad_groups.items())],
 
                           **{metric: describe([r.get(metric) for r in ok]) for metric in TURN_METRICS},
                           "stages": stage_summaries})
@@ -778,6 +784,70 @@ def classify(exc):
     return "transport_or_protocol_failure"
 
 
+# Benchmark never chooses a silence threshold. Keep only known safe observed
+# scalars; a provider/renderer may omit optional config, which is not proof.
+_VAD_FIELDS = frozenset({"type", "create_response", "interrupt_response", "eagerness",
+                        "candidate_silence_ms", "max_silence_ms", "completion_threshold",
+                        "silence_duration_ms", "threshold", "prefix_padding_ms", "min_speech_duration_ms"})
+_VAD_REQUIRED = {
+    "semantic_vad": {"type", "create_response", "candidate_silence_ms", "max_silence_ms", "completion_threshold"},
+    "server_vad": {"type", "create_response", "silence_duration_ms", "threshold", "prefix_padding_ms"},
+}
+
+
+def vad_readback(session):
+    nested = obj(obj(session.get("audio")).get("input"))
+    candidates = [(name, source["turn_detection"]) for name, source in
+                  (("top_level", session), ("audio_input", nested)) if "turn_detection" in source]
+    location = "both" if len(candidates) == 2 else candidates[0][0] if candidates else "missing"
+    def result(state, reason=None, values=None):
+        return {"vad_readback": state, "vad_readback_location": location,
+                "vad_readback_reason": reason, "vad_effective": values}
+    if not candidates:
+        return result("NOT_OBSERVED", "missing")
+    if any(value is None for _, value in candidates):
+        return result("blocked", "disabled_or_conflict")
+    if any(not isinstance(value, dict) for _, value in candidates):
+        return result("blocked", "invalid_type")
+    values = {}
+    for _, candidate in candidates:
+        for key in _VAD_FIELDS & candidate.keys():
+            value = candidate[key]
+            if key == "type":
+                valid = type(value) is str and value in _VAD_REQUIRED
+            elif key in ("create_response", "interrupt_response"):
+                valid = type(value) is bool
+            elif key == "eagerness":
+                valid = type(value) is str and value in ("low", "medium", "high", "auto")
+            elif key in ("threshold", "completion_threshold"):
+                valid = type(value) in (int, float) and 0 < value <= 1
+            elif key == "candidate_silence_ms":
+                valid = type(value) is int and 32 <= value <= 8000
+            elif key == "max_silence_ms":
+                valid = type(value) is int and 32 <= value <= 30000
+            else:
+                valid = type(value) in (int, float) and 0 <= value <= 30000
+            if not valid:
+                return result("blocked", "invalid_value")
+            if key in values and values[key] != value:
+                return result("blocked", "conflict")
+            values[key] = value
+    mode = values.get("type")
+    if values.get("create_response") is False:
+        return result("blocked", "automatic_reply_disabled")
+    if ("candidate_silence_ms" in values and "max_silence_ms" in values
+            and values["candidate_silence_ms"] > values["max_silence_ms"]):
+        return result("blocked", "invalid_silence_bounds")
+    if mode == "semantic_vad" and {"silence_duration_ms", "threshold", "prefix_padding_ms", "min_speech_duration_ms"} & values.keys():
+        return result("blocked", "mixed_modes")
+    if mode == "server_vad" and {"candidate_silence_ms", "max_silence_ms", "completion_threshold"} & values.keys():
+        return result("blocked", "mixed_modes")
+    if mode is not None and _VAD_REQUIRED[mode] <= values.keys():
+        return result("confirmed", values=values)
+    # A partial echo must not be mistaken for a confirmed application profile.
+    return result("partial", "missing_fields", values or None)
+
+
 class Client:
     def __init__(self, url, key, profile, args):
         self.url, self.key, self.profile, self.args = url, key, profile, args
@@ -788,6 +858,8 @@ class Client:
         self.output_rate = None
         self.session_id = None
         self.admission_evidence = {"phase": "connect", "received_event_counts": {}}
+        self.session_report = {"vad_readback": "NOT_OBSERVED", "vad_readback_location": "missing",
+                               "vad_readback_reason": "not_admitted", "vad_effective": None}
         self.close_status = "NOT_OBSERVED"
         self.closed = False
         self.wire_traffic = empty_wire_traffic()
@@ -837,10 +909,9 @@ class Client:
 
     def requested_session(self):
         return {"type": "realtime", "model": "cascade", "output_modalities": ["audio"], "tools": [],
-                "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE},
-                                    "turn_detection": {"type": "semantic_vad", "create_response": True,
-                                        "interrupt_response": False, "candidate_silence_ms": 500,
-                                        "max_silence_ms": 1500, "completion_threshold": .5}},
+                # Do not submit turn_detection at either wire location. The
+                # application/Native negotiated VAD settings own the benchmark.
+                "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE}},
                           "output": {"format": {"type": "audio/pcm", "rate": 24000}}},
                 # Native model auto-response does not mean natural VAD commit.
                 "playback_commit_policy": "ack_only",
@@ -886,22 +957,21 @@ class Client:
         expected_output = body["audio"]["output"]["format"]
         require(input_config.get("format") == expected_input and output.get("format") == expected_output,
                 "session_contract")
-        turn = input_config.get("turn_detection")
-        required = body["audio"]["input"]["turn_detection"]
-        observed = isinstance(turn, dict) and all(k in turn for k in required)
-        if isinstance(turn, dict):
-            require(all(k not in turn or turn[k] == v for k, v in required.items()), "session_contract")
+        self.session_report = vad_readback(updated)
+        # A contradictory/explicitly nonautomatic VAD is unsafe for this
+        # natural-turn benchmark. Missing optional ACKs retain partial evidence.
+        self.admission_evidence.update(self.session_report)
+        require(self.session_report["vad_readback"] != "blocked", "vad_contract")
         observed_auto = obj(updated.get("extra_body")).get("auto_response")
         if "auto_response" in obj(updated.get("extra_body")):
             require(observed_auto is False, "session_contract")
         if "max_output_tokens" in updated:
             require(updated["max_output_tokens"] == body["max_output_tokens"], "session_contract")
         self.output_rate = expected_output["rate"]
-        self.session_report = {"vad_readback": "confirmed" if observed else "NOT_OBSERVED",
-                               "turn_based_readback": "confirmed" if observed_auto is False else "NOT_OBSERVED",
-                               "output_cap_readback": "confirmed" if "max_output_tokens" in updated else "NOT_OBSERVED",
-                               "audio_format_readback": "confirmed",
-                               "route_identity": "operator_configured_not_verified"}
+        self.session_report.update(turn_based_readback="confirmed" if observed_auto is False else "NOT_OBSERVED",
+                                   output_cap_readback="confirmed" if "max_output_tokens" in updated else "NOT_OBSERVED",
+                                   audio_format_readback="confirmed",
+                                   route_identity="operator_configured_not_verified")
         self.admission_evidence["phase"] = "ready"
 
     async def close(self):
@@ -1205,6 +1275,7 @@ def plan(args, fixture):
             "workload": "synchronized_closed_loop_same_fixture_one_turn_per_session_per_round",
             "route_identity": "operator_configured_not_verified",
             "turn_mode": "cascade_turn_based_natural_vad",
+            "vad_policy": "application_default_not_overridden",
             "cost_boundary": "bounded stimulus count only; actual provider billing may differ; no retry"}
 
 
@@ -1250,12 +1321,12 @@ async def run_group(args, fixture, key, profile, concurrency, rows):
                 row.update(admitted_concurrency=admitted,
                            admission_ms=admission[i][1],
                            admission_diagnostics=clients[i-1].admission_evidence)
+                row.update(clients[i-1].session_report)
                 if i not in active:
                     row["reason"] = admission[i][0] if admission[i][0] != "admitted" else "prior_turn_failed"
                     row["outcome"] = ("rejected" if row["reason"] in ADMISSION_BLOCKERS and n == 1 else
                                       "failed" if admission[i][0] != "admitted" and n == 1 else "not_run")
                 elif not fatal:
-                    row.update(active[i].session_report)
                     row.update(reason="in_progress")
                     pending.append((i, asyncio.create_task(active[i].turn(fixture, row, go))))
                 else:
@@ -1439,7 +1510,9 @@ def run(argv=None):
         measured = [r for r in rows if not r["warmup"]]
         success = outcome == "finished" and all(r["outcome"] == "completed" for r in measured)
         complete_metrics = success and all(r["metrics_status"] == "complete" and
-                                           r.get("pacing_status") == "ok" for r in measured)
+                                           r.get("pacing_status") == "ok" and
+                                           r.get("vad_readback") == "confirmed" for r in measured) and all(
+            len(s["vad_effective_configs"]) == 1 for s in summaries if s["completed"])
         status = "complete" if complete_metrics else "partial" if success else "failed"
         report = {"version": VERSION, "mode": "live_test_gateway", "status": status,
                   "stop_reason": outcome, "plan": configuration, "elapsed_s": round(time.monotonic()-started, 3),
@@ -1453,6 +1526,8 @@ def run(argv=None):
                   f"completed={s['completed']}/{s['attempts']} E2E-TTFA n={latency['n']} "
                   f"P50={latency['p50_ms']}ms P95={latency['p95_ms']}ms")
             print("  outcomes:", json.dumps(s["outcomes"]), "reasons:", json.dumps(s["reasons"]))
+            print("  VAD readback:", json.dumps(s["vad_readback_counts"], sort_keys=True),
+                  "effective:", json.dumps(s["vad_effective_configs"], sort_keys=True))
             for metric in ("gateway_ttfa_ms", "gateway_ttft_ms", "gateway_endpoint_to_audio_ms"):
                 value = s[metric]
                 print(f"  {metric}: n={value['n']} P50={value['p50_ms']} P95={value['p95_ms']}")
