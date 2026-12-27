@@ -16,7 +16,6 @@ import time
 # observation allows modest scheduling margin without a repeated retry loop.
 RECOVERY_WAIT_SECONDS = 35
 MIN_RECOVERY_TIMEOUT = 45
-MAX_DECLARED_CAPACITY = 16
 
 
 async def history_isolation(runner, ev, api):
@@ -102,7 +101,7 @@ async def _slot_probe(runner, ev, api, *, capacity, known_ids, after_drop=False)
 
 def _capacity(runner, api):
     capacity = runner.args.expect_capacity
-    api.require(runner.args.mode == "staging" and type(capacity) is int and 1 <= capacity <= MAX_DECLARED_CAPACITY,
+    api.require(runner.args.mode == "staging" and type(capacity) is int and 1 <= capacity <= api.MAX_DECLARED_CAPACITY,
                 "declared_capacity_staging_required", blocked=True)
     return capacity
 

@@ -1118,6 +1118,9 @@ def extension(name):
     return importlib.import_module(name if __name__ == "__main__" else "scripts." + name)
 
 
+MAX_DECLARED_CAPACITY = 16
+
+
 def budget_arg(value):
     return "auto" if value == "auto" else int(value)
 
@@ -1138,7 +1141,7 @@ def parser():
     p.add_argument("--interrupt-negative-wav", type=Path)
     p.add_argument("--interrupt-negative-expected-asr")
     p.add_argument("--parallel", type=int, default=2)
-    p.add_argument("--expect-capacity", type=int, choices=range(1,extension("realtime_acceptance_recovery").MAX_DECLARED_CAPACITY+1))
+    p.add_argument("--expect-capacity", type=int, choices=range(1,MAX_DECLARED_CAPACITY+1))
     p.add_argument("--v04-fixture-confirmed", type=int, choices=(0,1), default=0)
     p.add_argument("--v04-fixture-port", type=int, default=18199)
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
@@ -1166,7 +1169,7 @@ def prepare(args):
     if all_cases:
         require(args.mode == "staging" or (args.dry_run and not args.mode),
                 "unified_staging_required", blocked=True)
-    capacity_range=range(1,extension("realtime_acceptance_recovery").MAX_DECLARED_CAPACITY+1)
+    capacity_range=range(1,MAX_DECLARED_CAPACITY+1)
     require(args.expect_capacity is None or args.expect_capacity in capacity_range,
             "declared_capacity_out_of_range",blocked=True)
     if not all_cases:
