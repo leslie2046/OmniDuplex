@@ -355,10 +355,10 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
           audioReceived=true
           expect(Buffer.from(event.audio,'base64')).toHaveLength(640)
           send({type:'conversation.item.input_audio_transcription.completed',item_id:'speech',transcript:'语音输入'})
-          send({type:'response.output_audio.delta',response_id:'speech-reply',audio:Buffer.alloc(960).toString('base64')})
+          send({type:'response.output_audio.delta',response_id:'speech-reply',delta:Buffer.alloc(960).toString('base64')})
           break
         case 'playback.ack':
-          send({type:'response.output_text.delta',response_id:'speech-reply',delta:'AURA 语音回复'})
+          send({type:'response.output_audio_transcript.delta',response_id:'speech-reply',delta:'AURA 语音回复'})
       }
     })
   })

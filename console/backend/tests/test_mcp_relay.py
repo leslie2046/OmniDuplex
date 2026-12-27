@@ -116,7 +116,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
         thread.start()
         try:
             with TestClient(create_app(setup)) as proxy, proxy.websocket_connect(
-                "/v1/realtime?model=" + model + "&diagnostics=mcp", headers={"authorization": "Bearer " + issued["secret"]}
+                "/v1/realtime?model=" + model + "&diagnostics=performance,mcp", headers={"authorization": "Bearer " + issued["secret"]}
             ) as ws:
                 ws.send_json({"type": "session.update", "session": {"model": model,
                     "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}})

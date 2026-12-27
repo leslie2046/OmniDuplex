@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY console/backend/alembic.ini .
 COPY console/backend/migrations migrations
 COPY console/backend/app app
-COPY plugins/omniduplex_native/asr_model_profiles.py plugins/omniduplex_native/api_tts.py plugins/omniduplex_native/api_tts_profile.py plugins/omniduplex_native/tts_route_parameters.py plugins/omniduplex_native/tts_providers.yaml plugins/omniduplex_native/provider_observation.py plugins/omniduplex_native/otel_logs.py /opt/omniduplex/plugins/omniduplex_native/
+COPY plugins/omniduplex_native/asr_model_profiles.py plugins/omniduplex_native/api_tts.py plugins/omniduplex_native/tts_text.py plugins/omniduplex_native/api_tts_profile.py plugins/omniduplex_native/tts_route_parameters.py plugins/omniduplex_native/tts_providers.yaml plugins/omniduplex_native/provider_observation.py plugins/omniduplex_native/otel_logs.py /opt/omniduplex/plugins/omniduplex_native/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 RUN mkdir -p /srv/console/keys && chown 10001:10001 /srv/console/keys && chmod 0700 /srv/console/keys
 USER 10001:10001
