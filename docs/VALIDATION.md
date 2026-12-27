@@ -170,7 +170,7 @@ python scripts/realtime-acceptance.py \
 
 ### V04 定速输出离线夹具（不调用真实 TTS）
 
-V04 的报告 `checks` 按 positive_/negative_ 分别记录 `fixture_samples`、`input_samples_sent`（客户端发送尝试）、`input_duration_ms`、`old_audio_bytes/samples/duration_ms` 和 `new_audio_bytes/samples/duration_ms`。各 control 下 `milestones_ms` 固定包含 first/last old/new audio、first uplink attempt、speech onset、first valid precommit partial、commit、cancelled/restore、old/new terminal 的客户端单调时钟相对毫秒数；未观察到为 null，不记录正文、实际 ID、音频或凭据。数值采集不修改严格断言，也不改变安全退出，最后一块解码有效但触发输出上限的 PCM 计入观察值。该计时不是 Gateway/供应商内部耗时、实际播放时长或服务实际接收确认。
+V04 的报告 `checks` 按 positive_/negative_ 分别记录 `fixture_samples`、`input_samples_sent`（客户端发送尝试）、`input_duration_ms`、`old_audio_bytes/samples/duration_ms` 和 `new_audio_bytes/samples/duration_ms`。夹具报告同时保留固定分类的 `rejection_reasons`、文本帧数与字符数（不保留文本），支持合法流式短片段且每段字符预算8192不变。各 control 下 `milestones_ms` 固定包含 first/last old/new audio、first uplink attempt、speech onset、first valid precommit partial、commit、cancelled/restore、old/new terminal 的客户端单调时钟相对毫秒数；未观察到为 null，不记录正文、实际 ID、音频或凭据。数值采集不修改严格断言，也不改变安全退出，最后一块解码有效但触发输出上限的 PCM 计入观察值。该计时不是 Gateway/供应商内部耗时、实际播放时长或服务实际接收确认。
 
 V04 真实语音测试必须观察到旧回复仍在生成，而不是客户端仍有待播放的音频。高吞吐 TTS 可能在测试语音尚未送完时就产生大量 PCM；每回复 15 秒输出预算依然是硬退出边界，不提高上限、不加速送入录音、不通过延迟 ACK 模拟仍在生成。
 

@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import struct
+from collections import Counter
 from hmac import compare_digest
 from dataclasses import dataclass, field
 
@@ -18,6 +19,12 @@ STAGING_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 STAGING_DURATION_MS = 9000
 STAGING_TTL_SECONDS = 600
 STAGING_TOKEN_PATTERN = re.compile(r"od_fixture_[0-9a-f]{64}")
+MAX_TEXT_FRAME_CHARS = 1024
+MAX_UTTERANCE_CHARS = 8192
+
+
+class FixtureRejected(ValueError):
+    """Fixed fixture-specific diagnostics; never include input or credentials."""
 
 
 def private_logger():
@@ -37,6 +44,8 @@ class Utterance:
     completed: bool = False
     cancelled: bool = False
     eof: bool = False
+    text_frames: int = 0
+    text_chars: int = 0
     proof_frame: bytes | None = field(default=None, repr=False)
 
     def pcm(self, chunk_ms):
@@ -84,6 +93,7 @@ class PacedTTSFixture:
         self.connections = 0
         self.active_connections = 0
         self.rejected = 0
+        self.rejection_reasons = Counter()
         self.server = None
 
     async def __aenter__(self):
@@ -110,7 +120,14 @@ class PacedTTSFixture:
                 "completed_utterances": sum(record.completed for record in self.utterances),
                 "cancelled_utterances": sum(record.cancelled for record in self.utterances),
                 "pcm_samples_sent": samples, "pcm_bytes_sent": samples * 2,
-                "rejected": self.rejected, "active_connections": self.active_connections}
+                "rejected": self.rejected, "active_connections": self.active_connections,
+                "accepted_text_frames": sum(record.text_frames for record in self.utterances),
+                "accepted_text_chars": sum(record.text_chars for record in self.utterances),
+                "rejection_reasons": dict(self.rejection_reasons)}
+
+    def _reject(self, reason):
+        self.rejected += 1
+        self.rejection_reasons[reason] += 1
 
     def _make_record(self, connection, index):
         frame = None
@@ -155,8 +172,11 @@ class PacedTTSFixture:
             await ws.send(json.dumps({"type": "session.done", "total_sentences": 1,
                                       "utterance_index": record.index}))
             record.completed = True
-        except (ConnectionClosed, TimeoutError):
+        except TimeoutError:
+            self._reject("eof_timeout")
             await ws.close(code=1008)
+        except ConnectionClosed:
+            pass
         finally:
             if not record.completed:
                 record.cancelled = True
@@ -173,7 +193,8 @@ class PacedTTSFixture:
         if (ws.request.path != PATH or not valid_auth
                 or self.connections >= self.max_connections
                 or self.active_connections >= self.max_active):
-            self.rejected += 1
+            self._reject("route_or_auth" if ws.request.path != PATH or not valid_auth
+                         else "connection_budget")
             await ws.close(code=1008)
             return
         self.connections += 1
@@ -187,8 +208,8 @@ class PacedTTSFixture:
                           "task_type": "CustomVoice", "model_input_mode": "incremental",
                           "text_input_mode": "commitment", "split_granularity": "none",
                           "stream_audio": True, "response_format": "pcm"}:
-                raise ValueError
-            index = text_count = total_chars = 0
+                raise FixtureRejected("invalid_session_config")
+            index = total_chars = 0
             while True:
                 event = await self._read(ws)
                 if task is not None and task.done():
@@ -196,7 +217,7 @@ class PacedTTSFixture:
                     if not record.completed:
                         return
                     task = record = eof = None
-                    text_count = total_chars = 0
+                    total_chars = 0
                     index += 1
                 kind = event.get("type")
                 if kind == "session.close" and set(event) == {"type"}:
@@ -204,19 +225,27 @@ class PacedTTSFixture:
                     return
                 if kind == "input.text" and set(event) == {"type", "text"}:
                     value = event["text"]
-                    if (not isinstance(value, str) or not 1 <= len(value) <= 1024
-                            or text_count >= 32 or total_chars + len(value) > 8192
-                            or index >= 8 or (record is not None and record.eof)):
-                        raise ValueError
-                    text_count += 1
+                    if not isinstance(value, str) or not 1 <= len(value) <= MAX_TEXT_FRAME_CHARS:
+                        raise FixtureRejected("invalid_text_frame")
+                    if total_chars + len(value) > MAX_UTTERANCE_CHARS:
+                        raise FixtureRejected("text_budget")
+                    if record is not None and record.eof:
+                        raise FixtureRejected("text_after_eof")
+                    if index >= 8:
+                        raise FixtureRejected("connection_utterance_budget")
                     total_chars += len(value)
                     if task is None:
                         if len(self.utterances) >= self.max_utterances:
-                            raise ValueError
+                            raise FixtureRejected("utterance_budget")
                         record = self._make_record(connection, index)
                         self.utterances.append(record)
                         eof = asyncio.Event()
                         task = asyncio.create_task(self._speak(ws, record, eof))
+                    # Every frame is nonempty; the cumulative character cap
+                    # already bounds the number of frames. Do not reject valid
+                    # provider fragmentation at an arbitrary 32-frame limit.
+                    record.text_frames += 1
+                    record.text_chars += len(value)
                     # Only lengths and state are retained; never synthesize/echo text.
                     del value
                 elif (kind == "input.done" and set(event) == {"type"}
@@ -224,11 +253,17 @@ class PacedTTSFixture:
                     record.eof = True
                     eof.set()
                 else:
-                    raise ValueError
+                    raise FixtureRejected("invalid_event_or_phase")
         except ConnectionClosed:
             pass
-        except (ValueError, TimeoutError, TypeError):
-            self.rejected += 1
+        except FixtureRejected as error:
+            self._reject(str(error))
+            await ws.close(code=1008)
+        except TimeoutError:
+            self._reject("read_timeout")
+            await ws.close(code=1008)
+        except (ValueError, TypeError):
+            self._reject("invalid_message")
             await ws.close(code=1008)
         finally:
             if task is not None:
