@@ -28,6 +28,19 @@ class QueryTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", str(safe))
         self.assertNotIn("omniduplex_end_command", query.selected_fields(fields, None))
 
+    def test_tts_timing_allowlisted_only(self):
+        fields = dict(service_name="omniduplex-tts-api",
+                      omniduplex_event="provider.request.timing.finished",
+                      omniduplex_request_ref="provider_"+"a"*16,
+                      omniduplex_tts_accepted_ms="0", omniduplex_tts_first_pcm_ms="99",
+                      omniduplex_tts_provider_ready_ms="-1", omniduplex_tts_private="PRIVATE")
+        safe = query.selected_fields(fields, None, trusted_event=True)
+        self.assertEqual(safe["omniduplex_tts_accepted_ms"], 0)
+        self.assertEqual(safe["omniduplex_tts_first_pcm_ms"], 99)
+        self.assertNotIn("omniduplex_tts_provider_ready_ms", safe)
+        self.assertNotIn("PRIVATE", str(safe))
+        self.assertNotIn("omniduplex_tts_first_pcm_ms", query.selected_fields(fields, None))
+
     def setUp(self):
         self.seen = []
         self.status = 200

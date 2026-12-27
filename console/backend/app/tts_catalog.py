@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Literal
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -273,22 +274,32 @@ def upstream_env(cfg, m, p, selected):
     return env
 
 
-def managed_tts_config(db, cfg, descriptor):
+def managed_tts_config(db, cfg, descriptor, *, timings=None):
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
             or not ROUTE.fullmatch(descriptor["route"]) or not descriptor["connection_ref"].startswith(REF)):
         return None
+    started = monotonic()
     selected = next(available_tts(db, cfg, descriptor["connection_ref"][len(REF):]), None)
+    if timings is not None:
+        timings["resolver_available_ms"] = round((monotonic() - started) * 1000)
     if selected is None:
         return None
     m, p = selected
     binding = binding_for(cfg, m, p)
     if (binding.worker_route, binding.model_id) != (descriptor["route"], descriptor["model_id"]):
         return None
+    started = monotonic()
     model = choice(db, m, p)
+    if timings is not None:
+        timings["resolver_choice_ms"] = round((monotonic() - started) * 1000)
+    started = monotonic()
     try:
         env = upstream_env(cfg, m, p, model)
         settings_from_config(env)
     except (ValueError, CredentialError, TypeError):
         return None
-    return {"env": env, "voices": [voice.id for voice in model.voices]}
+    result = {"env": env, "voices": [voice.id for voice in model.voices]}
+    if timings is not None:
+        timings["resolver_config_ms"] = round((monotonic() - started) * 1000)
+    return result

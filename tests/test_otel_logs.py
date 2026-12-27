@@ -38,6 +38,14 @@ class LokiDeploymentAssetsTest(unittest.TestCase):
         loki = yaml.safe_load((path / "native-logs-loki.yaml").read_text())
         self.assertEqual(loki["receivers"], original["receivers"])
         self.assertEqual(loki["processors"], original["processors"])
+        for config in (loki, original):
+            processors = config["processors"]
+            filters = processors["filter/native_logs"]["logs"]["log_record"]
+            self.assertIn('attributes["omniduplex.event"] != "provider.request.timing.finished"', filters[2])
+            self.assertIn('attributes["omniduplex.event"] == "provider.request.timing.finished" and body != "API TTS worker phase timing finished"', filters)
+            statements = processors["transform/native_logs"]["log_statements"][1]["statements"]
+            for field in otel_logs.TTS_TIMING_FIELDS:
+                self.assertIn('"omniduplex.tts_' + field + '"', statements[0])
         self.assertEqual(loki["service"]["telemetry"], original["service"]["telemetry"])
         self.assertEqual(set(loki["service"]["pipelines"]), {"logs/native"})
         pipeline = loki["service"]["pipelines"]["logs/native"]

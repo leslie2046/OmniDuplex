@@ -19,6 +19,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.protocol import State
 
+from omniduplex_native import otel_logs
 from omniduplex_native.tts_text import SpeechText
 from omniduplex_native.provider_observation import ProviderObservation, safe_code, explicit_error_message, attach_error_detail, support_id
 from omniduplex_native.api_tts_profile import (
@@ -221,6 +222,30 @@ def b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
+class TTSTiming:
+    """One bounded diagnostic per worker request; not the public stage timings."""
+
+    def __init__(self):
+        self.started = monotonic()
+        self.ref = "provider_" + uuid4().hex[:16]
+        self.points = dict.fromkeys(otel_logs.TTS_TIMING_FIELDS)
+        self.connection_id = None
+        self.reused = None
+
+    def mark(self, name):
+        if self.points[name] is None:
+            self.points[name] = round((monotonic() - self.started) * 1000)
+
+    def resolver(self, values):
+        # Untrusted private response: accept only bounded numeric durations.
+        if type(values) is dict:
+            for key in ("resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
+                        "resolver_config_ms", "resolver_lookup_ms"):
+                value = values.get(key)
+                if type(value) is int and 0 <= value <= 86_400_000:
+                    self.points[key] = value
+
+
 class WebSocketTTS:
     def __init__(self, profile, voice, language, instruct, connection, *, env, managed=False, reuse_meta=None, **_):
         self.profile = profile
@@ -229,6 +254,7 @@ class WebSocketTTS:
         self.env = env
         self.ws = None
         self._otel = None
+        self._timing = None
         self.reused = False
         self.managed = managed
         self.reuse_meta = {} if reuse_meta is None else reuse_meta
@@ -236,12 +262,29 @@ class WebSocketTTS:
         if profile.name in {"vllm", "volcengine_seed3"} and not managed:
             self.reuse_enabled = False
 
+    def mark(self, phase):
+        if self._timing is not None:
+            self._timing.mark(phase)
+
+    async def text_wire(self, send, *args, **kwargs):
+        self.mark("wire_text_start_ms")
+        await send(*args, **kwargs)
+        self.mark("wire_text_sent_ms")
+
+    async def init_wire(self, send, *args, **kwargs):
+        self.mark("provider_init_start_ms")
+        await send(*args, **kwargs)
+        self.mark("provider_init_sent_ms")
+
     async def open(self, endpoint=None, headers=None):
         if self.reuse_enabled:
             ws = self.connection.pop(self.profile.name, None)
             if ws is not None and ws.state is State.OPEN:
                 self.ws = ws
                 self.reused = True
+                if self._timing is not None:
+                    self._timing.reused = True
+                    self._timing.connection_id = self.reuse_meta.get("connection_id")
                 if self._otel is not None:
                     self._otel.connection_id = self.reuse_meta.get("connection_id")
                     self._otel.emit("provider.connection.reused", reused=True)
@@ -253,9 +296,12 @@ class WebSocketTTS:
                     previous.emit("provider.connection.closed", phase="retired")
         self.reuse_meta.clear()
         self.reused = False
-        # Seed3 only: the exact request ID in a real upgrade, never a newly
-        # generated but unsent value on pool hit.
-        connection_id = support_id((headers or {}).get("X-Request-Id")) if self.profile.name == "volcengine_seed3" else None
+        # Seed3 keeps the actual upgrade request ID. Other adapters use a
+        # synthetic local socket correlation ID, not an upstream support ID.
+        connection_id = support_id((headers or {}).get("X-Request-Id")) if self.profile.name == "volcengine_seed3" else uuid4().hex
+        if self._timing is not None:
+            self._timing.reused = False
+        self.mark("ws_open_start_ms")
         try:
             self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,
                                     open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
@@ -268,6 +314,9 @@ class WebSocketTTS:
                 self._otel.emit("provider.connection.failed", phase="handshake", error_code=type(exc).__name__,
                                 http_status=status, error_type=type(exc).__name__, message=type(exc).__name__)
             raise
+        self.mark("ws_open_end_ms")
+        if self._timing is not None:
+            self._timing.connection_id = connection_id
         if connection_id is not None:
             self.reuse_meta["connection_id"] = connection_id
         if self._otel is not None:
@@ -338,13 +387,13 @@ class VllmTTS(WebSocketTTS):
         reused = await self.open(headers=headers)
         self.utterance = self.reuse_meta.get("utterance", 0)
         if not reused:
-            await self.send(type="session.config", model=self.profile.model, voice=self.voice.lower(),
+            await self.init_wire(self.send, type="session.config", model=self.profile.model, voice=self.voice.lower(),
                             language=self.language, task_type="CustomVoice", model_input_mode="incremental",
                             text_input_mode="commitment", split_granularity="none", stream_audio=True,
                             response_format="pcm", **({"instructions": self.instruct} if self.instruct else {}))
 
     async def append_text(self, text):
-        await self.send(type="input.text", text=text)
+        await self.text_wire(self.send, type="input.text", text=text)
 
     async def finish(self):
         await self.send(type="input.done")
@@ -414,14 +463,16 @@ class QwenRealtimeTTS(WebSocketTTS):
         await self.open(self.profile.endpoint + "?" + urlencode({"model": self.profile.model}),
                         self.bearer())
         await self.started("session.created")
-        await self.event("session.update", session={"voice": self.voice,
+        self.mark("provider_connected_ms")
+        await self.init_wire(self.event, "session.update", session={"voice": self.voice,
                          "mode": "server_commit", "language_type": self.language,
                          "response_format": "pcm", "sample_rate": RATE,
                          **provider_fields(self.profile, self.voice, ("rate", "pitch", "volume"))})
         await self.started("session.updated")
+        self.mark("provider_ready_ms")
 
     async def append_text(self, text):
-        await self.event("input_text_buffer.append", text=text)
+        await self.text_wire(self.event, "input_text_buffer.append", text=text)
 
     async def finish(self):
         await self.event("session.finish")
@@ -453,15 +504,16 @@ class DashScopeDuplexTTS(WebSocketTTS):
             parameters["language_hints"] = [self.language]
         if self.instruct:
             parameters["instruction"] = self.instruct
-        await self.action("run-task", task_group="audio", task="tts", function="SpeechSynthesizer",
+        await self.init_wire(self.action, "run-task", task_group="audio", task="tts", function="SpeechSynthesizer",
                           model=self.profile.model, input={},
                           parameters={"text_type": "PlainText", "voice": self.voice,
                                       "format": "pcm", "sample_rate": RATE, "enable_ssml": False,
                                       **parameters})
         await self.started("task-started")
+        self.mark("provider_ready_ms")
 
     async def append_text(self, text):
-        await self.action("continue-task", input={"text": text})
+        await self.text_wire(self.action, "continue-task", input={"text": text})
 
     async def finish(self):
         await self.action("finish-task", input={})
@@ -483,18 +535,20 @@ class MiniMaxTTS(WebSocketTTS):
         self.segment_done = asyncio.Event()
         await self.open(headers=self.bearer())
         await self.started("connected_success")
+        self.mark("provider_connected_ms")
         voice_settings = provider_fields(self.profile, self.voice, ("rate", "pitch", "volume", "emotion"))
-        await self.send(event="task_start", model=self.profile.model,
+        await self.init_wire(self.send, event="task_start", model=self.profile.model,
                         **provider_fields(self.profile, self.voice, ("language",)),
                         voice_setting={"voice_id": self.voice, **voice_settings},
                         audio_setting={"format": "pcm", "sample_rate": RATE, "channel": 1})
         await self.started("task_started")
+        self.mark("provider_ready_ms")
 
     async def append_text(self, text):
         if not text.strip():
             return
         self.segment_done.clear()
-        await self.send(event="task_continue", text=text)
+        await self.text_wire(self.send, event="task_continue", text=text)
         await self.segment_done.wait()
 
     async def finish(self):
@@ -542,9 +596,12 @@ class XfyunCloneTTS(WebSocketTTS):
             language = parameter_rules(self.profile.name, self.profile.model, self.voice)["language"]["field"]
             first["parameter"] = {"tts": {"vcn": self.profile.model, language: self.languages.index(self.language),
                                          "audio": {"encoding": "raw", "sample_rate": RATE}, **settings}}
-        await self.send(header=header, **first, payload={"text": {
-            "encoding": "utf8", "compress": "raw", "format": "plain", "status": status,
-            "seq": self.seq, "text": encoded}})
+        payload = {"text": {"encoding": "utf8", "compress": "raw", "format": "plain", "status": status,
+                            "seq": self.seq, "text": encoded}}
+        if text:
+            await self.text_wire(self.send, header=header, **first, payload=payload)
+        else:
+            await self.send(header=header, **first, payload=payload)
         self.seq += 1
 
     async def append_text(self, text):
@@ -601,6 +658,7 @@ class VolcengineTTS(WebSocketTTS):
         if not reused:
             await self.frame(1, session=False)
             await self.started(self.connection_started)
+            self.mark("provider_connected_ms")
         audio = provider_fields(self.profile, self.voice, ("rate", "volume"))
         request = {"speaker": self.voice, "audio_params": {"format": "pcm", "sample_rate": RATE, **audio}}
         additions = provider_fields(self.profile, self.voice, ("language", "dialect"))
@@ -611,13 +669,14 @@ class VolcengineTTS(WebSocketTTS):
             additions["context_texts"] = [self.instruct]
         if additions:
             request["additions"] = json.dumps(additions, ensure_ascii=False)
-        await self.frame(100, {"event": 100, "namespace": "BidirectionalTTS",
+        await self.init_wire(self.frame, 100, {"event": 100, "namespace": "BidirectionalTTS",
                                "user": {"uid": self.session_id.decode()}, "req_params": request})
         await self.started(self.session_started)
+        self.mark("provider_ready_ms")
         self.active = True
 
     async def append_text(self, text):
-        await self.frame(200, {"event": 200, "namespace": "BidirectionalTTS", "req_params": {"text": text}})
+        await self.text_wire(self.frame, 200, {"event": 200, "namespace": "BidirectionalTTS", "req_params": {"text": text}})
 
     async def finish(self):
         await self.frame(102)
@@ -689,17 +748,18 @@ class VolcengineSeed3TTS(WebSocketTTS):
             voice_settings = provider_fields(self.profile, self.voice, ("rate", "volume", "pitch"))
             if self.instruct:
                 voice_settings["instructions"] = [self.instruct]
-            await self.send(event="init", model_id=self.profile.model,
+            await self.init_wire(self.send, event="init", model_id=self.profile.model,
                             output_format={"format": "pcm", "sample_rate": RATE},
                             voice_settings=voice_settings)
         with seed3_guard("ready"):
             await self.started("ready")
+        self.mark("provider_ready_ms")
         self.ready = True
 
     async def append_text(self, text):
         if text:
             with seed3_guard("text"):
-                await self.send(event="text", content=text)
+                await self.text_wire(self.send, event="text", content=text)
             if self._otel:
                 self.protocol["text_chunks"] += 1
                 self.protocol["text_chars"] += len(text)
@@ -796,8 +856,9 @@ ADAPTERS = {"vllm": VllmTTS,
 class ResponseTTS:
     """Feed one response, with bounded backpressure and replay before the first PCM only."""
 
-    def __init__(self, primary, fallback=None):
+    def __init__(self, primary, fallback=None, *, timing=None):
         self.primary, self.fallback = primary, fallback
+        self.timing = timing
         self.queue = asyncio.Queue(maxsize=8)
         self.text_size = 0
         self.speech = SpeechText()
@@ -849,6 +910,9 @@ class ResponseTTS:
                 return
             first += part
 
+        if self.timing is not None:
+            self.timing.mark("first_effective_text_ms")
+
         async def attempt(adapter, pending, eof, save):
             nonlocal consumed_eof, played
             finishing = False
@@ -861,6 +925,12 @@ class ResponseTTS:
                                             credentials=(env.get(key) for key in ("OMNI_TTS_API_KEY", "OMNI_TTS_API_SECRET", "OMNI_TTS_API_APP_ID")),
                                             private_inputs=(getattr(adapter, "instruct", None),))
             adapter._otel = telemetry
+            # Worker uses only the primary route; preserve independent telemetry
+            # on any standalone fallback attempt.
+            timing = self.timing if adapter is self.primary else None
+            if timing is not None:
+                telemetry.ref = timing.ref
+                adapter._timing = timing
             telemetry.start()
             outcome = "cancelled"
 
@@ -876,7 +946,11 @@ class ResponseTTS:
                         first_text = False
                     if len(text) >= 4:
                         telemetry.protect_input(text)
+                    if timing is not None:
+                        timing.mark("append_start_ms")
                     await adapter.append_text(text)
+                    if timing is not None:
+                        timing.mark("append_end_ms")
 
                 for text in pending:
                     await submit(text)
@@ -898,6 +972,8 @@ class ResponseTTS:
                             # received a frame even if the send later fails.
                             played = True
                             replay.clear()
+                            if timing is not None:
+                                timing.mark("first_pcm_ms")
                             await metric("tts_first_audio")
                             telemetry.result("audio_first", audio_bytes=end)
                         await audio(pcm[:end])
@@ -912,7 +988,11 @@ class ResponseTTS:
             sender = receiver = None
             try:
                 async with asyncio.timeout(adapter.profile.timeout):
+                    if timing is not None:
+                        timing.mark("adapter_start_ms")
                     await adapter.start()
+                    if timing is not None:
+                        timing.mark("adapter_ready_ms")
                     sender = asyncio.create_task(feed())
                     receiver = asyncio.create_task(receive())
                     await asyncio.gather(sender, receiver)

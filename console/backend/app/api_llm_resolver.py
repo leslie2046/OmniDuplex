@@ -1,6 +1,7 @@
 """Private worker configuration lookup; excluded from public Admin/Gateway schema."""
 import json
 import secrets
+from time import monotonic
 
 from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
@@ -13,12 +14,19 @@ PATH = "/internal/omniduplex/api-llm/resolve"
 MAX_BODY = 4096
 
 
-def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_config, token=None):
+def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_config, token=None, tts_timing=False):
     api = APIRouter(include_in_schema=False)
 
-    def lookup(descriptor):
+    def lookup(descriptor, queued, timings):
+        started = monotonic()
+        if tts_timing:
+            timings["resolver_queue_ms"] = round((started - queued) * 1000)
         with Session(engine) as db:
-            return lookup_config(db, cfg, descriptor)
+            result = (lookup_config(db, cfg, descriptor, timings=timings) if tts_timing
+                      else lookup_config(db, cfg, descriptor))
+        if tts_timing:
+            timings["resolver_lookup_ms"] = round((monotonic() - started) * 1000)
+        return result
 
     @api.post(path, include_in_schema=False)
     async def resolve_route(request: Request):
@@ -40,10 +48,14 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
             descriptor = json.loads(raw)
         except (ValueError, TypeError, RecursionError):
             return Response(status_code=400)
-        config = await run_in_threadpool(lookup, descriptor)
+        timings = {}
+        config = await run_in_threadpool(lookup, descriptor, monotonic(), timings)
         if config is None:
             return Response(status_code=409)
-        return JSONResponse({"descriptor": descriptor, "config": config},
+        result = {"descriptor": descriptor, "config": config}
+        if tts_timing:
+            result["timings"] = timings
+        return JSONResponse(result,
                             headers={"Cache-Control": "no-store"})
 
     return api

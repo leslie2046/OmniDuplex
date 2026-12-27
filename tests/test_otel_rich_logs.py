@@ -98,6 +98,11 @@ class RichWireTest(unittest.TestCase):
                                           protocol={"end_command": "flush", "terminal": "PRIVATE",
                                                     "text_chunks": 3, "end_sent_ms": 0,
                                                     "last_audio_ms": -1, "text": "PRIVATE"})
+                    otel_logs.emit_detail("tts", "provider.request.timing.finished", provider="volcengine_seed3",
+                                          request_ref="provider_"+"b"*16, connection_id="b"*32,
+                                          outcome="success", timing={"accepted_ms": 0, "resolver_choice_ms": 56,
+                                          "provider_ready_ms": None, "ws_open_end_ms": -1,
+                                          "first_pcm_ms": 94, "private_text": "PRIVATE"})
                     otel_logs.emit_detail("tts", "provider.error", error_code="internal_error", http_status=500,
                                           message="Provider synthesis returned internal error",
                                           provider_request_id="a"*32, connection_id="b"*32)
@@ -161,6 +166,13 @@ class RichWireTest(unittest.TestCase):
         self.assertEqual(summary["omniduplex.end_sent_ms"], 0)
         self.assertNotIn("PRIVATE", str(summary))
         self.assertNotIn("omniduplex.last_audio_ms", summary)
+        timing = next(a for a in records if a.get("omniduplex.event") == "provider.request.timing.finished")
+        self.assertEqual(timing["omniduplex.tts_accepted_ms"], 0)
+        self.assertEqual(timing["omniduplex.tts_resolver_choice_ms"], 56)
+        self.assertEqual(timing["omniduplex.tts_first_pcm_ms"], 94)
+        self.assertNotIn("omniduplex.tts_provider_ready_ms", timing)
+        self.assertNotIn("omniduplex.tts_ws_open_end_ms", timing)
+        self.assertNotIn("PRIVATE", str(timing))
         stage_errors = [a for a in records if a.get("omniduplex.event") == "stage.error"]
         self.assertTrue(all(a["omniduplex.source"] == "vllm_omni" and a["omniduplex.source_line"] > 0
                             for a in stage_errors))

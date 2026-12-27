@@ -2,9 +2,12 @@
 import asyncio
 import base64
 import json
+from threading import Event
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
+
+import httpx
 from unittest.mock import AsyncMock, patch
 
 from starlette.testclient import TestClient
@@ -14,9 +17,9 @@ from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.http11 import Response as HandshakeResponse
 from websockets.datastructures import Headers
 
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, TTSTiming, settings_from_config
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
-from omniduplex_native.api_tts_routes import TTS_INFO
+from omniduplex_native.api_tts_routes import TTS_INFO, TTSResolver, PATH
 from omniduplex_native.api_tts_transport import close_realtime_tts
 from omniduplex_native.api_tts_worker import create_app
 
@@ -219,6 +222,25 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_resolver_timing_optional_and_sanitized(self):
+        env = env_for("vllm")
+        resolver = TTSResolver("http://127.0.0.1:18145" + PATH, "a"*32)
+        def handler(request):
+            self.assertEqual(json.loads(request.content), ROUTE)
+            return httpx.Response(200, json={"descriptor": ROUTE,
+                    "config": {"env": env, "voices": ["fixture-voice"]},
+                    "timings": {"resolver_queue_ms": 0, "resolver_choice_ms": 27,
+                                "resolver_lookup_ms": -1, "resolver_config_ms": "private"}})
+        t = TTSTiming()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            selected, _, voices = await resolver.select(ROUTE, client, timing=t)
+        self.assertEqual(selected[0].name, "vllm")
+        self.assertEqual(voices, ["fixture-voice"])
+        self.assertEqual(t.points["resolver_queue_ms"], 0)
+        self.assertEqual(t.points["resolver_choice_ms"], 27)
+        self.assertIsNone(t.points["resolver_lookup_ms"])
+        self.assertIsNone(t.points["resolver_config_ms"])
+
     async def test_seed3_and_vllm_reuse_complete_boundaries_and_fresh_preview(self):
         for provider in ("vllm", "volcengine_seed3"):
             env = env_for(provider)
@@ -286,6 +308,76 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WorkerRPC(unittest.TestCase):
+    def test_phase_summary_seed3_cold_reuse_failure_and_cancel(self):
+        env = env_for("volcengine_seed3")
+        route = {**ROUTE, "model_id": env["OMNI_TTS_API_MODEL"]}
+        waiting = Event()
+        selects = []
+        async def select(value, http, *, timing):
+            selects.append(1)
+            if len(selects) == 4:
+                waiting.set()
+            timing.resolver({"resolver_queue_ms": 1, "resolver_available_ms": 20,
+                             "resolver_choice_ms": 30, "resolver_config_ms": 3,
+                             "resolver_lookup_ms": 55, "private": "fixture-key"})
+            return settings_from_config(env), env, ["fixture-voice"]
+        sockets, events = [], []
+        async def connect(*_, **__):
+            if len(sockets) == 1:
+                raise OSError("private handshake error")
+            socket = Socket("volcengine_seed3")
+            sockets.append(socket)
+            return socket
+        def capture(component, event, **fields):
+            events.append((event, fields))
+        with (patch("omniduplex_native.api_tts.connect", side_effect=connect),
+              patch("omniduplex_native.otel_logs.emit_detail", side_effect=capture),
+              self.assertLogs("uvicorn.error", level="INFO") as logs,
+              TestClient(create_app(SimpleNamespace(select=select))) as client):
+            for _ in range(2):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session": "private-session", "route": route, "text": "测试", "done": True})
+                    self.assertEqual(ws.receive_bytes(), b"\x01\x02")
+                    self.assertTrue(ws.receive_json()["done"])
+            with client.websocket_connect("/synthesize") as ws:
+                ws.send_json({"session": "other", "route": route, "text": "测试", "done": True})
+                self.assertIn("error", ws.receive_json())
+            with client.websocket_connect("/synthesize") as ws:
+                ws.send_json({"session": "private-session", "route": route, "text": " ", "done": False})
+                # Wait until the owner lease exists, then close while no effective text exists.
+                self.assertTrue(waiting.wait(2))
+                self.assertEqual(client.post("/session/close", json={"session": "private-session"}).status_code, 204)
+                with self.assertRaises(WebSocketDisconnect):
+                    ws.receive_json()
+        rows = [fields for event, fields in events if event == "provider.request.timing.finished"]
+        self.assertEqual([row["outcome"] for row in rows], ["success", "success", "failed", "cancelled"])
+        cold, reuse, failure, cancelled = rows
+        self.assertEqual(cold["connection_id"], reuse["connection_id"])
+        self.assertNotEqual(cold["request_ref"], reuse["request_ref"])
+        starts = [fields["request_ref"] for event, fields in events if event == "provider.request.started"]
+        self.assertEqual(starts, [r["request_ref"] for r in rows[:3]])
+        self.assertEqual(cold["timing"]["resolver_choice_ms"], 30)
+        self.assertTrue(reuse["reused"])
+        for point in ("ws_open_start_ms", "ws_open_end_ms", "provider_init_start_ms",
+                      "provider_init_sent_ms", "provider_ready_ms"):
+            self.assertIsNone(reuse["timing"][point])
+        ordered = ("accepted_ms", "first_frame_ms", "resolver_start_ms", "resolver_end_ms",
+                   "pool_start_ms", "pool_end_ms", "first_effective_text_ms", "adapter_start_ms",
+                   "ws_open_start_ms", "ws_open_end_ms", "provider_init_start_ms",
+                   "provider_init_sent_ms", "provider_ready_ms", "adapter_ready_ms",
+                   "append_start_ms", "wire_text_start_ms", "first_pcm_ms", "total_ms")
+        values = [cold["timing"][p] for p in ordered]
+        self.assertEqual(values, sorted(values))
+        self.assertIsNotNone(cold["timing"]["wire_text_sent_ms"])
+        self.assertIsNone(failure["timing"]["ws_open_end_ms"])
+        self.assertIsNone(failure["timing"]["first_pcm_ms"])
+        self.assertIsNone(cancelled["timing"]["first_effective_text_ms"])
+        self.assertIsNone(cancelled["timing"]["adapter_start_ms"])
+        for value in ("private-session", "fixture-key", "private handshake error", "测试"):
+            self.assertNotIn(value, str(rows))
+            self.assertNotIn(value, "\n".join(logs.output))
+        self.assertEqual(sum("API TTS timing " in line for line in logs.output), 4)
+
     def test_same_session_multiple_replies_close_and_readmission(self):
         env = env_for("vllm")
         resolver = AsyncMock()

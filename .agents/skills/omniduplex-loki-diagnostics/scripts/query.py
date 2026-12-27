@@ -26,6 +26,7 @@ EVENTS = {
     "stage.routable": "Native Head observed a routable GPU Stage",
     "provider.request.started": "Provider request started",
     "provider.request.finished": "Provider request finished",
+    "provider.request.timing.finished": "API TTS worker phase timing finished",
     "provider.connection.opened": "Provider connection opened",
     "provider.connection.reused": "Provider connection reused",
     "provider.connection.closed": "Provider connection closed",
@@ -310,6 +311,20 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
                 key = "omniduplex_" + field
                 if fields.get(key) in allowed:
                     safe[key] = fields[key]
+        if event == "provider.request.timing.finished" and safe.get("service_name") == "omniduplex-tts-api":
+            for field in (
+                    "accepted_ms", "first_frame_ms", "resolver_start_ms", "resolver_end_ms",
+                    "pool_start_ms", "pool_end_ms", "first_effective_text_ms", "adapter_start_ms",
+                    "adapter_ready_ms", "ws_open_start_ms", "ws_open_end_ms", "provider_connected_ms",
+                    "provider_init_start_ms", "provider_init_sent_ms", "provider_ready_ms", "append_start_ms",
+                    "append_end_ms", "wire_text_start_ms", "wire_text_sent_ms", "first_pcm_ms",
+                    "total_ms", "resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
+                    "resolver_config_ms", "resolver_lookup_ms",
+            ):
+                key = "omniduplex_tts_" + field
+                n = bounded_number(fields.get(key), 0, 86_400_000)
+                if n is not None:
+                    safe[key] = n
         if event in ("stage.error", "runtime.error") and fields.get("omniduplex_source") in ("vllm", "vllm_omni"):
             safe["omniduplex_source"] = fields["omniduplex_source"]
             line = bounded_number(fields.get("omniduplex_source_line"), 1, 1_000_000)

@@ -40,6 +40,7 @@ LEGACY_EVENTS = frozenset(EVENTS)
 DETAIL_EVENTS = {
     "provider.request.started": "Provider request started",
     "provider.request.finished": "Provider request finished",
+    "provider.request.timing.finished": "API TTS worker phase timing finished",
     "provider.connection.opened": "Provider connection opened",
     "provider.connection.reused": "Provider connection reused",
     "provider.connection.closed": "Provider connection closed",
@@ -50,6 +51,17 @@ DETAIL_EVENTS = {
     "runtime.error": "Native Head reported an error",
 }
 EVENTS.update(DETAIL_EVENTS)
+# TTS worker offsets use a single monotonic clock; resolver durations use
+# its own server clock. Missing observations are omitted from OTLP attributes.
+TTS_TIMING_FIELDS = (
+    "accepted_ms", "first_frame_ms", "resolver_start_ms", "resolver_end_ms",
+    "pool_start_ms", "pool_end_ms", "first_effective_text_ms",
+    "adapter_start_ms", "adapter_ready_ms", "ws_open_start_ms", "ws_open_end_ms",
+    "provider_connected_ms", "provider_init_start_ms", "provider_init_sent_ms", "provider_ready_ms",
+    "append_start_ms", "append_end_ms", "wire_text_start_ms", "wire_text_sent_ms",
+    "first_pcm_ms", "total_ms", "resolver_queue_ms", "resolver_available_ms",
+    "resolver_choice_ms", "resolver_config_ms", "resolver_lookup_ms",
+)
 RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
 _MAX_TEXT, _MAX_MESSAGE = 2048, 512
 DEFAULT_OTLP_BASE = "http://127.0.0.1:4318"
@@ -469,7 +481,7 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
                 error_type=None, message=None, text=None, result_kind=None,
                 audio_bytes=None, duration_ms=None, request_ref=None, reused=None,
                 stage=None, provider_request_id=None, connection_id=None,
-                protocol=None, source=None, source_line=None):
+                protocol=None, source=None, source_line=None, timing=None):
     """Explicit operational result/error observation, independent of inference."""
     try:
         if type(component) is not str or type(event) is not str or event not in DETAIL_EVENTS:
@@ -532,6 +544,11 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
                                  ("terminal", ("flushed", "closed", "invalid_final", "error"))):
                 if protocol.get(key) in allowed:
                     attrs["omniduplex." + key] = protocol[key]
+        if event == "provider.request.timing.finished" and component == "tts" and type(timing) is dict:
+            for key in TTS_TIMING_FIELDS:
+                value = timing.get(key)
+                if type(value) is int and 0 <= value <= 86_400_000:
+                    attrs["omniduplex.tts_" + key] = value
         if event in ("stage.error", "runtime.error") and source in ("vllm", "vllm_omni"):
             attrs["omniduplex.source"] = source
             if type(source_line) is int and 0 < source_line <= 1_000_000:
