@@ -27,8 +27,10 @@ SECRET = "not-for-report-private-supplier-details"
 
 class Fixture:
     """A test oracle, not a real Gateway or model."""
-    def __init__(self, *, fault=None, capacity=20, retain_detached=False, native_limit=False):
+    def __init__(self, *, fault=None, capacity=20, retain_detached=False, native_limit=False, full_protocol=False):
         self.fault = fault
+        self.full_protocol = full_protocol
+        self.audio_frames = 0
         self.capacity = capacity
         self.active = 0
         self.serial = 0
@@ -43,6 +45,9 @@ class Fixture:
     async def __call__(self, ws):
         self.connections += 1
         query=parse_qs(urlsplit(ws.request.path).query)
+        if self.full_protocol and query.get("protocol")==["legacy"]:
+            await ws.close(code=1008)
+            return
         assert query.get("protocol")==["od-v2"]
         diagnostics=query.get("diagnostics")==["performance"]
         if ws.request.headers.get("Authorization") != "Bearer " + KEY:
@@ -71,6 +76,7 @@ class Fixture:
         turn = 0
         held_gate = False
         explicit = False
+        silent_case = False
         async def emit(kind, **fields):
             await ws.send(json.dumps({"type": kind, **fields}, ensure_ascii=False))
         try:
@@ -78,6 +84,25 @@ class Fixture:
                 event = json.loads(frame)
                 kind = event["type"]
                 if kind == "session.update":
+                    cfg=event["session"]
+                    if self.full_protocol:
+                        if (cfg.get("type")!="realtime" or cfg.get("extra_body",{}).get("acceptance_unknown_option")
+                            or cfg.get("audio",{}).get("input",{}).get("format",{}).get("rate")==24000):
+                            await ws.close(code=1008)
+                            return
+                        if cfg["output_modalities"]==["audio"]:
+                            silent_case=True
+                            if self.fault=="capacity_p04":
+                                await emit("error",error={"code":"capacity_exhausted"})
+                                await ws.close(code=1013)
+                                return
+                            # Actual Native top-level VAD readback with an
+                            # application policy forcing create_response.
+                            session = {**cfg,"id":sid}
+                            session["turn_detection"]={**session["audio"]["input"].pop("turn_detection"),"create_response":True}
+                            await emit("session.created",session=session)
+                            await emit("session.updated",session=session)
+                            continue
                     assert event["session"]["type"]=="realtime" and event["session"]["output_modalities"]==["text"]
                     session = dict(id=sid, model="cascade", type="realtime", output_modalities=["text"])
                     await emit("session.created", session=session)
@@ -91,14 +116,19 @@ class Fixture:
                     if self.fault=="unsolicited_diagnostics":
                         await emit("console.performance.response",trace={"id":"fixture","status":"completed"})
                 elif kind == "session.close":
-                    if self.fault == "missing_close_ack":
+                    if self.fault == "missing_close_ack" or (self.fault=="unclosed_p04" and silent_case):
                         continue
                     explicit = True
                     self.active -= 1
                     self.closed_explicitly += 1
+                    if self.fault=="late_on_p04_close" and silent_case:
+                        await emit("response.created",response={"id":"unexpected-late-generation"})
                     await emit("session.closed", session_id=sid, reason="client_close")
                     await ws.close(code=1000)
                     return
+                elif kind == "input_audio_buffer.append":
+                    self.audio_frames += 1
+                    raise AssertionError("blocked case sent audio")
                 elif kind == "acceptance.unsupported_event":
                     if self.fault == "invalid_event_ignored":
                         continue
@@ -255,6 +285,22 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","full"))
 
+    def test_full_missing_batch_key_does_not_block_valid_shared_fixture(self):
+        import wave
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"probe.wav"
+            with wave.open(str(path),"wb") as wav:
+                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(16000)
+                wav.writeframes(b"\x01\x00" * 6400)
+            args=args_for("--suite","full","--voice-wav",str(path),"--voice-expected-asr","fixture phrase",
+                          "--max-turns","11","--max-connections","19")
+            instance=runner.Runner(args,KEY,voice_keys={"streaming":"od_sk_streaming_fixture"})
+            blocked=runner.full_case_preflight(instance,args,runner.SUITES["full"])
+            self.assertEqual(blocked,{"V02":"voice_route_keys_required"})
+            self.assertIsNotNone(instance.voice_fixture)
+            self.assertEqual(instance.budget.connections,0)
+            self.assertEqual(instance.budget.turns,0)
+
     def test_vad_readback_uses_actual_schema_location_and_fails_closed(self):
         expected = {"type":"server_vad", "create_response":False, "interrupt_response":False}
         for location, data in (
@@ -356,16 +402,16 @@ class ContractTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.IsolatedAsyncioTestCase):
-    async def run_fixture(self, fixture, *extra):
+    async def run_fixture(self, fixture, *extra, voice_keys=None, tool_key=None, process_request=None):
         args = args_for(*extra)
-        async with serve(fixture, "127.0.0.1", 0) as server:
+        async with serve(fixture, "127.0.0.1", 0, process_request=process_request) as server:
             port = server.sockets[0].getsockname()[1]
             args.url = f"ws://127.0.0.1:{port}/v1/realtime"
             cases, turns, connections = runner.prepare(args)
             report = runner.report_base(args, cases, turns, connections)
             # 'offline' evidence in unit tests, never claimed as a live pass.
             report["mode"] = "offline_fixture"
-            code = await runner.execute(args, KEY, report, cases)
+            code = await runner.execute(args, KEY, report, cases, voice_keys=voice_keys, tool_key=tool_key)
         self.assertEqual(fixture.active, 0)
         self.assertNotIn(KEY, json.dumps(report))
         self.assertNotIn(SECRET, json.dumps(report))
@@ -379,6 +425,81 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.connections,0)
         self.assertEqual(report["actual_connection_attempts"],0)
         self.assertEqual(report["actual_turn_send_attempts"],0)
+
+    async def test_full_continues_independent_blocked_cases_after_safe_cleanup(self):
+        fixture = Fixture(full_protocol=True)
+        code, report = await self.run_fixture(fixture,"--suite","full","--max-turns","11","--max-connections","19")
+        cases={c["id"]:c for c in report["cases"]}
+        self.assertEqual(code,2,report)
+        self.assertEqual(report["status"],"BLOCKED")
+        self.assertEqual(report["reason"],"independent_cases_blocked")
+        self.assertIsNone(report["execution_stop_reason"])
+        for cid in ("P01","P03","T01","C01","P02"):
+            self.assertEqual(cases[cid]["status"],"PASS",report)
+        self.assertEqual(cases["P04"]["reason"],"vad_unconfirmed")
+        self.assertEqual(cases["P04"]["attempts"]["graceful_close_acks"],1)
+        self.assertEqual(cases["P04"]["wire_traffic"]["upstream"].get("input_audio_buffer.append",{}).get("count",0),0)
+        self.assertEqual(cases["V01"]["reason"],"voice_fixture_required")
+        self.assertEqual(cases["V02"]["reason"],"voice_route_keys_required")
+        self.assertEqual(cases["V03"]["reason"],"audio_format_unconfirmed")
+        self.assertEqual(cases["F01"]["reason"],"tool_permission_unconfirmed")
+        for cid in ("P04","V01","V02","V03","F01"):
+            self.assertEqual(cases[cid]["blocked_scope"],"case")
+            self.assertEqual(cases[cid]["attempts"]["input_turns"],0)
+        self.assertEqual(report["actual_turn_send_attempts"],4)
+        self.assertEqual(report["actual_response_create_attempts"],4)
+        self.assertEqual(fixture.requests,4)
+        self.assertEqual(fixture.audio_frames,0)
+        self.assertLessEqual(report["actual_connection_attempts"],19)
+
+    async def test_full_missing_or_invalid_dedicated_keys_only_affect_their_cases(self):
+        fixture=Fixture(full_protocol=True)
+        code,report=await self.run_fixture(fixture,"--suite","full","--max-turns","11","--max-connections","19",
+                voice_keys={"voice":"bad-secret-not-a-key","streaming":"bad-streaming-secret","batch":"od_sk_different"},tool_key="bad-tool-secret")
+        self.assertEqual(code,2,report)
+        rows={c["id"]:c for c in report["cases"]}
+        for cid, reason in (("P04","invalid_voice_test_key"),("V01","invalid_voice_test_key"),
+                ("V02","invalid_voice_route_test_key"),("V03","invalid_voice_test_key"),("F01","invalid_tool_test_key")):
+            self.assertEqual(rows[cid]["reason"],reason)
+            self.assertEqual(rows[cid]["attempts"]["connections"],0)
+        self.assertEqual(rows["T01"]["status"],"PASS")
+        self.assertEqual(rows["C01"]["status"],"PASS")
+        self.assertEqual(rows["P02"]["status"],"PASS")
+        self.assertNotIn("bad-secret",json.dumps(report))
+        self.assertEqual(fixture.audio_frames,0)
+
+    async def test_full_rejected_distinct_voice_key_not_retried(self):
+        fixture=Fixture(full_protocol=True)
+        voice_key="od_sk_fixture_voice_denied"
+        denied=[]
+        async def process_request(connection,request):
+            if request.headers.get("Authorization")=="Bearer "+voice_key:
+                denied.append(True)
+                return Response(403,"Forbidden",Headers(),b"")
+        code,report=await self.run_fixture(fixture,"--suite","full","--max-turns","11","--max-connections","19",
+                voice_keys={"voice":voice_key},process_request=process_request)
+        self.assertEqual(code,2,report)
+        rows={c["id"]:c for c in report["cases"]}
+        self.assertEqual(rows["P04"]["reason"],"handshake_rejected")
+        self.assertEqual(rows["P04"]["blocked_scope"],"case")
+        self.assertEqual(rows["V03"]["reason"],"specialized_key_rejected")
+        self.assertEqual(rows["V03"]["attempts"]["connections"],0)
+        self.assertEqual(len(denied),1)
+        self.assertEqual(rows["P02"]["status"],"PASS")
+        self.assertNotIn(voice_key,json.dumps(report))
+
+    async def test_full_global_guards_stop_after_auth_capacity_protocol_or_cleanup_failure(self):
+        for fault,case in (("auth_accepts","P01"),("capacity_p04","P04"),("unclosed_p04","P04"),("late_on_p04_close","P04"),("wrong_answer","T01")):
+            with self.subTest(fault=fault):
+                fixture=Fixture(full_protocol=True,fault=fault)
+                code,report=await self.run_fixture(fixture,"--suite","full","--max-turns","11","--max-connections","19")
+                self.assertNotEqual(code,0,report)
+                rows={c["id"]:c for c in report["cases"]}
+                self.assertEqual(rows[case]["blocked_scope"],"global")
+                self.assertEqual(report["execution_stop_reason"],"prior_case_not_passed")
+                self.assertEqual(rows["P02"]["reason"],"prior_case_not_passed")
+                self.assertEqual(fixture.audio_frames,0)
+                if case!="T01":self.assertEqual(fixture.requests,0)
 
     async def test_protocol_parameter_and_silence_probes(self):
         class ProtocolFixture:

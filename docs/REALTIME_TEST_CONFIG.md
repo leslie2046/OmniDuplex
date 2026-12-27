@@ -43,6 +43,8 @@ python scripts/realtime-performance.py
 
 脚本从自身所在的仓库根目录查找 `.env.test`，相对 WAV 和报告路径也以仓库根目录为基准，不受当前工作目录影响。默认 dry-run 只输出计划；确保没有在未明确授权的实际目标上运行。确认计划后将两个运行开关置 1，再执行同样的命令。想再次只看计划，可在文件将 `OD_TEST_RUN=0`，也可以通过进程环境覆盖该值。
 
+完整 `full` 在全局安全和预算满足后，会独立标记仅因缺样本、专用凭据或应用前置能力而阻塞的用例，并在确认会话已关闭时继续其他无依赖用例；整套依然 BLOCKED，不自动重试，也不会吞掉真实失败。默认 smoke 及其他专项保留 fail-fast。
+
 每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 包含 report.json、turns.csv、stages.csv、summary.csv。
 
 ## 安全与高级用法

@@ -131,7 +131,7 @@ N+6；例如 N=4 计划 6 轮、10 次连接。确认独立测试环境的容量
 `OD_ACCEPTANCE_PARALLEL`。不要盲目增加预算。可先运行 `OD_TEST_RUN=0 python scripts/realtime-acceptance.py`
 检查配置计划（无真实请求），无需发送或打印 Key。
 
-默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；任何失败/阻塞后不继续后续用例、不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。默认 smoke 无音频上传；选择 protocol 或语音专项才发送固定静音或操作者授权 fixture。
+默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；默认 smoke 与独立 suite/显式 `--case` 仍遇到失败或阻塞即停止。完整 `full`（无显式 case 覆盖）只允许明确独立的前置条件 BLOCKED 后继续，详见下文；任何套件均不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。默认 smoke 无音频上传；选择 protocol 或语音专项才发送固定静音或操作者授权 fixture。
 
 例如仅验证不触发生成的单槽准入和释放：
 
@@ -162,6 +162,16 @@ python scripts/realtime-acceptance.py \
 
 
 `--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；若应用锁定或语义打断策略强制 `create_response=true`，P04 不发送任何音频并 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
+
+### Full 独立阻塞策略
+
+Full 的计划预算仍为全部选中用例（并发2时11轮19连接），不因预检缺项而降低上限、退款或自动补跑。真实请求必须具备原先的目标确认和运行授权。P01 鉴权及 P03 安全协议检查是全局门槛，任一不通过即停止。P02 强制策略断开仍放最后。
+
+- 本地语音 fixture / 双 ASR Key / 特定语音或工具 SDK Key 缺少或非法时，只将相应 P04/V01/V02/V03/F01 项标为 `BLOCKED`，不向该用例发请求；不影响无依赖的文本、并发、其余已确认的独立用例。错误/缺失不会回退到其他专用 Key。
+- P04 的 create_response=false、VAD/PCM 格式等安全读回完全保留；不匹配时仍零音频帧。对已知专用应用的明确前置能力/读回 BLOCKED，仅所有已获会话的显式 close ACK 都已确认才可执行下一项。单独专用凭据 HTTP 401/403 拒绝（未建立 WS）可阻塞同一 Key 关联的后续用例；主 Key 拒绝、其他握手、未知传输、容量耗尽、预算、未确认清理或真正 FAIL 都全局停止。
+- `execution_policy=full_independent_preconditions`，各用例 `blocked_scope=case/global`，`execution_stop_reason` 指示全局停止；部分成功仍整体 BLOCKED（exit 2），任一 FAIL 整体 FAIL（exit 1）。没有跳过后伪造 PASS，没有自动重试/替换 Key。
+- 若某专项阻塞，可调整 `.env.test` 对应用例前置条件，并把 suite 设为 `protocol`、`voice` 或 `tools` 进行针对性验证；高级显式 `--case` 保留原先独立 CLI。不要再次跑整个 full 只是为确认一个子项。
+
 
 ### 机读报告与退出码
 
