@@ -110,12 +110,12 @@ class HostSampler:
             self.stop.wait(self.interval)
 
 
-def handler_for(sampler, token):
+def handler_for(sampler, token, endpoint=ENDPOINT):
     expected=("Bearer "+token).encode()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*_):pass
         def do_GET(self):
-            if self.path!=ENDPOINT:
+            if self.path!=endpoint:
                 self.send_error(404);return
             headers=self.headers.get_all("Authorization") or []
             if len(headers)!=1 or not secrets.compare_digest(headers[0].encode(),expected):

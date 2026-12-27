@@ -367,6 +367,19 @@ Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 
 
 共享级联的 Node Agent 会分别采集 API ASR、LLM、TTS 容器。Head 就绪快照中的 API TTS 本地适配 Stage 由采集器单独校验，GPU Stage 就绪快照仍对应 ASR、Judge、LLM、Talker、Code2Wav。升级时先更新 Console API 和 Web，再执行 `sh scripts/pipeline.sh agent pull` 和 `sh scripts/pipeline.sh agent start`。可用 `sh scripts/pipeline.sh cascade verify` 检查 Head 和各个 Worker 的实际就绪情况。
 
+### 宿主机网络 I/O 部署与核对
+
+升级 Console API/Web（数据库迁移 0053，增加独立网络历史及最新快照表）后，在每台推理宿主机执行：
+
+```sh
+sh scripts/pipeline.sh agent pull
+sh scripts/pipeline.sh agent start
+```
+
+Agent Compose 新增宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mounts（不新增环境变量、不加入 host 网络、不增加 capability）；如已有外部反向代理严格限制 Monitor 路径，需按相同内部 HTTPS 鉴权策略允许 /projects/<project>/v1/monitor/host-network 的 GET。控制口与 Monitor ACL 不改变。不需要重启任何推理 Stage，升级 Agent 前须确认无正在执行的维护操作。现有 CPU/内存采集及历史保持原接口；旧 Agent 尚未升级时网络面板显示缺测。
+
+在目标 Linux 主机运行 `cat /proc/net/dev`，并比较 `sar -n DEV 1`（主机已安装 sysstat 时）的对应网卡收发速率（kB/s 转 Mbps 按工具实际单位换算）；在资源页按网卡选择观察既有业务负载，注意分钟峰值、页面约一分钟刷新和监控计量时间差。若只有虚拟网卡、首次采样或挂载不可用，显示 —；不为获得测试数据主动测速或改变公网带宽。
+
 ### 配置迁移（从旧版）
 
 - 构建配置放 .env.build（可选，按 .env.build.example；不含业务凭据）、Console 放 .env.console、推理放 .env.pipeline。构建和推理配置允许 Shell 覆盖。模型参数保留在 deploy/native 的 profile YAML。

@@ -5,6 +5,7 @@ import {currentConsoleZone,formatTime,request} from './client'
 import type {ApiResponse} from './api-contract'
 import type {Monitor} from './inference-runtime'
 import GpuHistory from './gpu-history'
+import HostNetwork from './host-network'
 
 type History=ApiResponse<'/api/admin/inference/host-resources'>
 type Sample=History['points'][number]
@@ -81,6 +82,7 @@ export default function HostResources({monitors,userId,chosen,selectMonitor,hour
       {history&&data?.points.length?<div className="inferenceHistoryCharts">{metrics.map((m,i)=><HistoryTrend key={m.name} title={m.name} unit={m.unit}
         labels={[m.name]} points={history.points[i]} range={history.range} zone={currentConsoleZone()} reading={reading} onReadingChange={setReading}
         ceiling={m.ceiling} kind="sample" empty="该指标暂无有效历史采样"/>)}</div>:<Empty description="暂无宿主机历史采样"/>}
+      <HostNetwork key={binding?.host_ref??monitor.id} monitorId={monitor.id} userId={userId} hours={hours} reading={reading} onReadingChange={setReading}/>
       <Notice>同一 Node Agent 的监控实例合并为一台宿主机；存储仅统计配置的一个真实文件系统。缺测不填零。历史保留 7 天。</Notice>
     </section>
     <GpuHistory key={monitor.id} monitorId={monitor.id} hours={hours} setHours={v=>{setReading(null);setHours(v)}} device={device} setDevice={setDevice}/>

@@ -14,3 +14,4 @@
 !plugins/omniduplex_native/inference_capacity.py
 
 !scripts/host_resources.py
+!scripts/host_network.py

@@ -16,6 +16,7 @@ import stage_control_agent as control
 from stage_release import Release
 from stage_capacity import CapacityStore
 import host_resources
+import host_network
 from pipeline_config import load_instances
 
 monitor = runpy.run_path(str(Path(__file__).with_name("inference-monitor.py")))
@@ -48,7 +49,7 @@ def router(routes):
                 self.send_error(404)
                 return
             project, path = match.groups()
-            scope = "host" if path == host_resources.ENDPOINT else "monitor" if path in ("/v1/monitor/snapshot", "/v1/monitor/snapshot?local_models=1") else "control"
+            scope = "host" if path == host_resources.ENDPOINT else "network" if path == host_network.ENDPOINT else "monitor" if path in ("/v1/monitor/snapshot", "/v1/monitor/snapshot?local_models=1") else "control"
             handler = routes.get((project, scope))
             method = getattr(handler, "do_" + self.command, None)
             if method is None or (scope == "control" and not path.startswith("/v1/control/")):
@@ -117,6 +118,8 @@ def main():
             host = None
         if host is not None:
             samplers.append(host)
+            network = host_network.HostNetworkSampler(host.host_ref)
+            samplers.append(network)
         for project, profile in projects.items():
             shared = profile == "cascade_shared"
             if shared:
@@ -128,6 +131,7 @@ def main():
             routes[project, "monitor"] = monitor["handler_for"](sampler, read)
             if host is not None:
                 routes[project, "host"] = host_resources.handler_for(host, read)
+                routes[project, "network"] = host_resources.handler_for(network, read, host_network.ENDPOINT)
             if profile not in control.control.PROFILES:
                 continue
             write = credential(ROOT, project, "control")

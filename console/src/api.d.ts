@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/host-network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View */
+        get: operations["view_api_admin_inference_host_network_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/host-resources": {
         parameters: {
             query?: never;
@@ -2302,6 +2319,22 @@ export interface components {
             /** Offset */
             offset: string;
         };
+        /** CurrentNetwork */
+        CurrentNetwork: {
+            /** Interface Ref */
+            interface_ref: string;
+            /** Name */
+            name: string;
+            /** Rx Mbps */
+            rx_mbps: number | null;
+            /**
+             * Sampled At
+             * Format: date-time
+             */
+            sampled_at: string;
+            /** Tx Mbps */
+            tx_mbps: number | null;
+        };
         /** DashboardApp */
         DashboardApp: {
             /** Id */
@@ -2875,6 +2908,13 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** Interface */
+        Interface: {
+            /** Interface Ref */
+            interface_ref: string;
+            /** Name */
+            name: string;
+        };
         /** Issued */
         Issued: {
             key: components["schemas"]["KeyView"];
@@ -3398,6 +3438,51 @@ export interface components {
             routable: number;
             /** Stage Id */
             stage_id: number;
+        };
+        /** NetworkHistory */
+        NetworkHistory: {
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Interfaces */
+            interfaces: components["schemas"]["Interface"][];
+            latest: components["schemas"]["CurrentNetwork"] | null;
+            /** Points */
+            points: components["schemas"]["NetworkPoint"][];
+            /** Selected Interface Ref */
+            selected_interface_ref: string | null;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Step Minutes */
+            step_minutes: number;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** NetworkPoint */
+        NetworkPoint: {
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /** Interface Ref */
+            interface_ref: string;
+            /** Name */
+            name: string;
+            /** Rx Peak Mbps */
+            rx_peak_mbps: number;
+            /**
+             * Sampled At
+             * Format: date-time
+             */
+            sampled_at: string;
+            /** Tx Peak Mbps */
+            tx_peak_mbps: number;
         };
         /** OperationPage */
         OperationPage: {
@@ -5051,6 +5136,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_api_admin_inference_host_network_get: {
+        parameters: {
+            query: {
+                hours?: number;
+                interface_ref?: string | null;
+                monitor_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkHistory"];
                 };
             };
             /** @description Validation Error */
