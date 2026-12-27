@@ -12,6 +12,7 @@ from starlette.datastructures import QueryParams
 
 from app import gateway, mcp_executor
 from app.mcp_relay import McpRelay
+from app.performance import TraceWriter
 from app.protocol import LLM_ACK_FIELD
 from app.wire_profile import WireProfile
 from tests.test_shared_cascade import settings
@@ -201,9 +202,12 @@ class GatewayWireTest(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_actual_gateway_relay_filters_only_public_output(self):
-        async def exercise(wire):
+        traces = {}
+        self.assertIs(gateway.TraceWriter, TraceWriter)
+
+        async def exercise(session_id, wire):
             cfg = settings()
-            grant = gateway.Grant("s",1,"app",1,"cascade",cfg.cascade_managed_upstream,"key",None)
+            grant = gateway.Grant(session_id,1,"app",1,"cascade",cfg.cascade_managed_upstream,"key",None)
             initial = asyncio.Event()
             visible, sent = [], []
             item = {"id":"i","role":"assistant","status":"in_progress"}
@@ -238,15 +242,29 @@ class GatewayWireTest(unittest.IsolatedAsyncioTestCase):
             trace = Mock(close=AsyncMock(),drain=Mock(side_effect=[[]]*7+[[{"id":"row"}]]),
                          drain_latency=Mock(side_effect=[[]]*7+[[{"type":"console.performance.first_packet"}]]),
                          live_event=Mock(return_value={"type":"console.performance.response"}))
-            with patch.object(gateway,"TraceWriter",return_value=trace):
-                result = await asyncio.wait_for(gateway.relay(socket,Upstream(),None,cfg,grant,wire),2)
+            traces[session_id] = trace
+            result = await asyncio.wait_for(gateway.relay(socket,Upstream(),None,cfg,grant,wire),2)
             self.assertEqual(result,("upstream_closed",1000))
             self.assertEqual(len(sent),1)
             self.assertEqual(trace.observe.call_count,len(incoming))
             trace.live_event.assert_called_once()  # cleanup for non-subscribers too
             return [event["type"] for event in visible],sum(len(json.dumps(event,ensure_ascii=False).encode()) for event in visible)
-        (compact,compact_bytes),(legacy,legacy_bytes),(diagnostic,diagnostic_bytes) = await asyncio.gather(
-            exercise(profile()), exercise(profile("")), exercise(profile("protocol=od-v2&diagnostics=performance")))
+        # A single lexical patch wraps all concurrent relays. Patching the
+        # global class separately in each coroutine is not stack-safe: one
+        # task can restore another task's exhausted Mock after gather ends.
+        # TaskGroup also guarantees that no relay outlives the patch if one fails.
+        with patch.object(gateway,"TraceWriter",side_effect=lambda _, session_id, **kw: traces[session_id]):
+            async with asyncio.TaskGroup() as group:
+                compact_task = group.create_task(exercise("compact",profile()))
+                legacy_task = group.create_task(exercise("legacy",profile("")))
+                diagnostic_task = group.create_task(exercise("diagnostic",profile("protocol=od-v2&diagnostics=performance")))
+            compact,compact_bytes = compact_task.result()
+            legacy,legacy_bytes = legacy_task.result()
+            diagnostic,diagnostic_bytes = diagnostic_task.result()
+        self.assertIs(gateway.TraceWriter, TraceWriter)
+        self.assertEqual(set(traces), {"compact","legacy","diagnostic"})
+        for trace in traces.values():
+            trace.close.assert_awaited_once()
         self.assertNotIn("conversation.item.created",compact)
         self.assertNotIn("response.output_audio_transcript.delta",compact)
         self.assertNotIn("console.performance.response",compact)
