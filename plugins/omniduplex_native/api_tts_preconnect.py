@@ -1,4 +1,4 @@
-"""Opt-in, session-bound, READY-only Seed3 speculative upstream connection."""
+"""Session-bound, READY-only Seed3 speculative upstream connection."""
 import asyncio
 from dataclasses import replace
 import json
@@ -21,8 +21,8 @@ MAX_BODY = 8192
 
 
 def enabled():
-    # This is not a public application/client knob. Explicit opt-in only.
-    return os.environ.get(ENV, "0") == "1"
+    # Server-owned default; explicit 0 disables speculative preconnection.
+    return os.environ.get(ENV, "1") == "1"
 
 
 def supported(profile):

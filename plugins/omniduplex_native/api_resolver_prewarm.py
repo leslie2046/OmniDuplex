@@ -1,7 +1,7 @@
 """Opportunistic configuration warmup over private Unix sockets only.
 
 The configuration-only endpoint never constructs a provider adapter. The
-separate, opt-in Seed3 READY-only endpoint is scheduled for authorized audio
+separate, configurable Seed3 READY-only endpoint is scheduled for authorized audio
 sessions. Every actual synthesis/recognition/generation still goes through its
 original fresh authoritative lookup.
 """
