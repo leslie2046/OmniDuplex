@@ -100,8 +100,11 @@ CASES = {
     "V03": ("live_modality_switch", 2, 1),
     "F01": ("function_continuation", 2, 1),
     "T01": ("arithmetic_and_history", 2, 1),
+    "T02": ("fresh_session_history", 3, 2),
     "C01": ("concurrent_distinct_answers", 2, 2),
     "C02": ("single_slot_rejection_release", 0, 3),
+    "R02": ("detached_slot_recovery", 0, 4),
+    "V04": ("streaming_semantic_interruption", 4, 2),
 }
 SUITES = {
     "protocol": ("P01", "P03", "P04", "P02"),
@@ -110,14 +113,15 @@ SUITES = {
     "capacity": ("C02",),
     "voice": ("V01", "V02", "V03"),
     "tools": ("F01",),
+    "history": ("T02",),
+    "recovery": ("R02",),
+    "interrupt": ("V04",),
     # C02 needs incompatible capacity=1 and remains independent.
     "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
 }
 PENDING = {
     "C03": "active generation cancellation and peer survival",
-    "V04": "semantic interruption positive and negative acoustic cases",
-    "R01": "provider fault injection and recovery",
-    "R02": "abnormal disconnect, expiry and resource release",
+    "R01": "live provider fault injection (isolated fixture verification only)",
     "M01": "quantitative multi-sample performance gates",
 }
 
@@ -416,7 +420,7 @@ class Runner:
             return "base"
         if case in ("P04", "V01", "V03") and key == self.voice_keys.get("voice"):
             return "voice"
-        if case == "V02":
+        if case in ("V02", "V04"):
             for role in ("streaming", "batch"):
                 if key == self.voice_keys.get(role):
                     return role
@@ -613,6 +617,15 @@ class Runner:
 
     async def live_modality_switch(self, ev):
         await extension("realtime_acceptance_voice").live_modality_switch(self, ev, require)
+
+    async def fresh_session_history(self, ev):
+        await extension("realtime_acceptance_recovery").history_isolation(self, ev, sys.modules[__name__])
+
+    async def detached_slot_recovery(self, ev):
+        await extension("realtime_acceptance_recovery").detached_slot_recovery(self, ev, sys.modules[__name__])
+
+    async def streaming_semantic_interruption(self, ev):
+        await extension("realtime_acceptance_interrupt").semantic_interruption(self, ev, require)
 
     async def function_continuation(self, ev):
         await extension("realtime_acceptance_tools").run_function_call(self, ev, sys.modules[__name__])
@@ -1052,6 +1065,10 @@ def parser():
     p.add_argument("--profile", choices=("cascade-text",), default="cascade-text")
     p.add_argument("--voice-wav", type=Path)
     p.add_argument("--voice-expected-asr")
+    p.add_argument("--interrupt-positive-wav", type=Path)
+    p.add_argument("--interrupt-positive-expected-asr")
+    p.add_argument("--interrupt-negative-wav", type=Path)
+    p.add_argument("--interrupt-negative-expected-asr")
     p.add_argument("--parallel", type=int, default=2)
     p.add_argument("--expect-capacity", type=int, choices=(1,))
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
@@ -1075,6 +1092,11 @@ def prepare(args):
     cases = tuple(args.case) if args.case else SUITES[args.suite]
     require(len(set(cases)) == len(cases), "duplicate_case", blocked=True)
     require("C02" not in cases or args.expect_capacity == 1, "single_slot_precondition_required", blocked=True)
+    if "R02" in cases:
+        require(cases == ("R02",) and args.expect_capacity == 1 and args.mode == "staging",
+                "single_slot_staging_required", blocked=True)
+        require(args.timeout >= extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
+                and args.global_timeout >= args.timeout, "recovery_timeout_required", blocked=True)
     planned_turns = sum(args.parallel if c == "C01" else CASES[c][1] for c in cases)
     planned_conn = sum(args.parallel if c == "C01" else CASES[c][2] for c in cases)
     if planned_turns > args.max_turns or planned_conn > args.max_connections:
@@ -1207,13 +1229,14 @@ def report_base(args, cases, planned_turns, planned_conn):
         "schema_version": VERSION,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "mode": args.mode, "profile": ("cascade-mixed" if "V03" in cases or
+        "mode": args.mode, "profile": ("cascade-semantic-interrupt" if "V04" in cases else
+                   "cascade-mixed" if "V03" in cases or
                    (any(c in ("P04", "V01", "V02") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
                    else "cascade-voice" if any(c in ("V01", "V02") for c in cases)
                    else "cascade-audio-control" if "P04" in cases else args.profile), "suite": args.suite,
         "selected_cases": list(cases), "planned_turns": planned_turns,
         "execution_policy": "full_independent_preconditions" if independent_full(args,cases) else "fail_fast",
-        "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27}.get(c,0) for c in cases),
+        "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27,"V04":27}.get(c,0) for c in cases),
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
         "max_connections": args.max_connections, "parallel": args.parallel,
@@ -1235,6 +1258,14 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
             blocked = full_case_preflight(runner, args, cases)
         elif any(case in ("V01", "V02", "V03") for case in cases):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
+        if "V04" in cases:
+            runner.interrupt_fixtures = extension("realtime_acceptance_interrupt").preflight(
+                args, runner.voice_keys, require)
+            report["interrupt_fixtures"] = {
+                role: {"pcm_sha256": hashlib.sha256(fixture.pcm).hexdigest(),
+                       "samples": len(fixture.pcm)//2, "sample_rate_hz":16000}
+                for role, fixture in (("positive", runner.interrupt_fixtures.positive),
+                                      ("negative", runner.interrupt_fixtures.negative))}
         if runner.voice_fixture is not None:
             report["voice_fixture"] = {"pcm_sha256": hashlib.sha256(runner.voice_fixture.pcm).hexdigest(),
                                        "samples": len(runner.voice_fixture.pcm)//2, "sample_rate_hz":16000}
@@ -1368,7 +1399,8 @@ def main(argv=None):
             if cfg.KEYS[1] in names:
                 require(key_valid(local), "missing_or_invalid_local_test_key", blocked=True)
             if cfg.KEYS[2] in names:
-                require(key_valid(api) and local != api, "voice_route_keys_required", blocked=True)
+                require(key_valid(api) and ("V02" not in cases or local != api),
+                        "voice_route_keys_required", blocked=True)
         tool_key = None  # Client Function Calling uses the base App.
         code = asyncio.run(execute(args, key, report, cases, voice_keys=voice_keys, tool_key=tool_key))
     except CheckError as exc:
