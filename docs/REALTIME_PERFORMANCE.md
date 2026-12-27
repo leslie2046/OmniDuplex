@@ -16,7 +16,7 @@
   若应用锁定参数，预先把两套设置为相同值，并核查配置。公开 ACK 未上报的参数标记
   `NOT_OBSERVED`，不宣称实际模型/全部参数已独立验证。明确回读不一致则报错。
 - 只在独占或已批准的测试环境运行。每个应用各一把专用、最小权限的 SDK API Key；
-  不使用供应商凭据、管理员令牌、浏览器票据。两把 Key 必须不同，但无法仅靠 Key
+  不使用供应商凭据、管理员令牌、浏览器票据。默认两组 Key 必须不同；单组 `OD_PERF_PROFILE=api` 或 `local` 只需所选应用 Key。但无法仅靠 Key
   证明真实路由；需在 Console 检查绑定、版本、容量及测试期间资源条件不变。
 - WAV：一轮非隐私的真实人声（同一短问句），16 kHz、单声道、PCM16、未压缩，最多
   15 秒说话。人工用波形标注最后语音采样点的**后一采样索引**，从 0 开始；
@@ -57,7 +57,7 @@ python scripts/realtime-performance.py \
 unset OD_PERF_LOCAL_KEY OD_PERF_API_KEY
 ```
 
-应用不混跑：每档并发中两套应用按交替顺序各运行一个独立组，连接一次后在组内同步
+默认 `both` 应用不混跑：每档并发中两套应用按交替顺序各运行一个独立组，连接一次后在组内同步
 开始每一轮，等本轮结束再进行下一轮（闭环负载，不是固定 QPS）；默认每会话一次预热、
 两次测量，历史和同会话连接池可继续复用。每轮实时每 20 ms 发送 PCM（末尾精确拆分
 标注边界），由真实 VAD/Smart Turn 自动提交与生成，不主动 commit / response.create。
@@ -81,6 +81,14 @@ Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
 仅凭合法 Base64 与偶数字节数不足以识别 PCM：若音频事件显式声明非 PCM16 格式，拒绝样本。
 新版 Gateway 应抑制逐静音帧通知；若仍观测到，`silence_or_noise_events` 与
 `unassociated_pre_input_listen_events` 记录实际重复数量，不静默去重，也不将其算为有效回复。
+`OD_PERF_PROFILE=api|local|both`（显式 CLI `--profile`）选择测试应用范围，预算、调度、报告仅计所选组，默认 `both` 不变。选择单组无需另一个应用的 Key；切换目标 URL 仍要求新目标的所选 Key 与明确进程环境确认。五路 API 单轮、无预热的配置：
+
+```bash
+OD_TEST_RUN=0 OD_TEST_CONFIRM_TARGET=0 OD_PERF_PROFILE=api OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=1 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=5 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-performance.py
+```
+
+预览应显示 profiles=[api]、5连接/5轮；明确确认测试目标、费用及至少五个实际空闲会话后才将 RUN 和 CONFIRM_TARGET 均设为1。API组仍使用本地 Response Judge。
+
 预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
 `--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
 若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能

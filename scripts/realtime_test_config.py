@@ -30,6 +30,7 @@ ACCEPTANCE = {
     "OD_ACCEPTANCE_MAX_CONNECTIONS": "--max-connections",
 }
 PERFORMANCE = {
+    "OD_PERF_PROFILE": "--profile",
     "OD_PERF_CONCURRENCY": "--concurrency",
     "OD_PERF_REPEATS": "--repeats",
     "OD_PERF_WARMUP": "--warmup",
@@ -130,6 +131,11 @@ def load_config(kind, *, root=ROOT, environ=None):
     run = binary(values, "OD_TEST_RUN")
     confirm = binary(values, "OD_TEST_CONFIRM_TARGET")
     require(not run or confirm, "env_test_run_requires_confirmation")
+    perf_keys = KEYS[1:]
+    if kind == "performance":
+        profile = values.get("OD_PERF_PROFILE") or "both"
+        require(profile in ("both", "local", "api"), "env_test_invalid_runner_option")
+        perf_keys = KEYS[1:] if profile == "both" else (KEYS[1] if profile == "local" else KEYS[2],)
     mode = values.get("OD_TEST_MODE", "staging")
     require(mode in ("staging", "live"), "env_test_invalid_mode")
     # Changing target in process env must not send a stored file's Key to a
@@ -141,7 +147,7 @@ def load_config(kind, *, root=ROOT, environ=None):
             key_name = "OD_REALTIME_TEST_API_KEY" if values.get("OD_REALTIME_TEST_API_KEY") else "OD_PERF_LOCAL_KEY"
             require(bool(process.get(key_name)), "env_test_endpoint_override_requires_env_key")
         else:
-            require(all(process.get(key) for key in KEYS[1:]), "env_test_endpoint_override_requires_env_key")
+            require(all(process.get(key) for key in perf_keys), "env_test_endpoint_override_requires_env_key")
     # Only build option values (not secrets) as literal single argv elements.
     # --name=value cannot be interpreted as another option, even if malformed.
     report_base = root / values.get("OD_TEST_REPORT_DIR", "test-results")
@@ -161,7 +167,7 @@ def load_config(kind, *, root=ROOT, environ=None):
         if run:
             args += ["--run", "--confirm-test-target"]
         mapping = PERFORMANCE
-        keys = {name: values.get(name, "") for name in KEYS[1:]}
+        keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":
             args.append(option + "=" + values[name])

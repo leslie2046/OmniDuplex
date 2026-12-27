@@ -16,8 +16,9 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | 配置 | 含义 |
 | --- | --- |
 | `OD_TEST_ENDPOINT` | 专用测试 Gateway 的完整 Realtime URL，如 `wss://test.example.invalid/v1/realtime`；替换为自己的已授权测试目标。 |
-| `OD_PERF_LOCAL_KEY` / `OD_PERF_API_KEY` | 两个不同的测试应用 SDK API Key，分别绑定本地和 API 模型。性能测试需要两把。 |
+| `OD_PERF_LOCAL_KEY` / `OD_PERF_API_KEY` | 两个不同的测试应用 SDK API Key，分别绑定本地和 API 模型。默认双组性能测试需要两把；`OD_PERF_PROFILE=api` / `local` 只需所选 Key。 |
 | `OD_REALTIME_TEST_API_KEY` | 功能验收使用的测试应用 Key；留空时使用 `OD_PERF_LOCAL_KEY`。只做功能验收时一把即可。 |
+| `OD_PERF_PROFILE` | 性能测试范围：`both`（默认，两组分别测试）、`local` 或 `api`（只测试所选应用）。不改验收 runner；进程环境覆盖 `.env.test`。 |
 | `OD_PERF_WAV` / `OD_PERF_SPEECH_END_SAMPLE` | 性能测试 WAV 路径、最后语音采样点的后一采样索引；按实际音频标注填写，不能猜测。16kHz mono PCM16。 |
 | `OD_TEST_RUN` / `OD_TEST_CONFIRM_TARGET` | 默认均为 0，**不发出网络请求**。确认专用应用、目标和可能费用后，同时改为 1 才实际运行。 |
 | `OD_TEST_MODE` | 功能验收报告的环境声明（staging 或 live）；仅声明，不会自动部署测试后端。 |

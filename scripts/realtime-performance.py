@@ -780,12 +780,19 @@ class Client:
                                      "ok" if "max_feed_lag_ms" in stamps else "NOT_OBSERVED")
 
 
+def selected_profiles(args):
+    profile = getattr(args, "profile", "both")
+    require(profile in ("both", "local", "api"), "invalid_profile")
+    return ("local", "api") if profile == "both" else (profile,)
+
+
 def plan(args, fixture):
-    groups = len(args.concurrency)*2
-    connections = sum(args.concurrency)*2
+    profiles = selected_profiles(args)
+    groups = len(args.concurrency)*len(profiles)
+    connections = sum(args.concurrency)*len(profiles)
     turns = connections*(args.warmup+args.repeats)
     require(turns <= args.max_turns and connections <= 64, "turn_budget_exceeded")
-    return {"groups": groups, "planned_connections": connections, "planned_turns": turns,
+    return {"profiles": list(profiles), "groups": groups, "planned_connections": connections, "planned_turns": turns,
             "max_audio_input_seconds": round(turns*fixture.frames/RATE, 3),
             "requested_max_output_tokens_per_turn": args.max_output_tokens,
             "max_received_audio_seconds_per_turn": args.max_output_seconds,
@@ -804,7 +811,7 @@ def plan(args, fixture):
 def make_rows(args):
     rows = []
     for c in args.concurrency:
-        for profile in STAGES:
+        for profile in selected_profiles(args):
             for round_index in range(args.warmup+args.repeats):
                 for client in range(c):
                     rows.append({"sample": len(rows)+1, "profile": profile, "requested_concurrency": c,
@@ -885,7 +892,9 @@ async def run_matrix(args, fixture, keys, rows):
     # Alternate which configuration runs first by concurrency level; groups
     # never overlap each other or share history.
     for index, concurrency in enumerate(args.concurrency):
-        profiles = ("local", "api") if index % 2 == 0 else ("api", "local")
+        profiles = selected_profiles(args)
+        if index % 2:
+            profiles = profiles[::-1]
         for profile in profiles:
             selected = [r for r in rows if r["profile"] == profile and r["requested_concurrency"] == concurrency]
             if await run_group(args, fixture, keys[profile], profile, concurrency, selected):
@@ -942,6 +951,8 @@ def parse(argv=None):
     parser.add_argument("--wav", required=True, type=Path)
     parser.add_argument("--speech-end-sample", required=True, type=int,
                         help="Exclusive sample index: last speech sample + 1 at 16 kHz")
+    parser.add_argument("--profile", choices=("both", "local", "api"), default="both",
+                        help="Select dedicated benchmark application(s)")
     parser.add_argument("--concurrency", default="1,2,4")
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--warmup", type=int, default=1)
@@ -955,7 +966,7 @@ def parse(argv=None):
     parser.add_argument("--report-dir", type=Path)
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--confirm-test-target", action="store_true",
-                        help="Confirm two dedicated nonproduction test apps, tools disabled and billing authorized")
+                        help="Confirm selected dedicated nonproduction test app(s), tools disabled and billing authorized")
     args = parser.parse_args(argv)
     try:
         args.concurrency = [int(v) for v in args.concurrency.split(",")]
@@ -999,8 +1010,10 @@ def run(argv=None):
             return 0
         require(args.url != "wss://YOUR_TEST_GATEWAY/v1/realtime", "invalid_target")
         secret_source = config.keys if config is not None else os.environ
-        keys = {"local": secret_source.get(LOCAL_KEY, ""), "api": secret_source.get(API_KEY, "")}
-        require(all(KEY.fullmatch(k) for k in keys.values()) and keys["local"] != keys["api"], "test_keys_required")
+        key_names = {"local": LOCAL_KEY, "api": API_KEY}
+        keys = {profile: secret_source.get(key_names[profile], "") for profile in selected_profiles(args)}
+        require(all(KEY.fullmatch(k) for k in keys.values()) and len(set(keys.values())) == len(keys),
+                "test_keys_required")
         if config is not None:
             # Every configured run gets a fresh directory; only the parent is
             # created here, and only after target / key preflight.
