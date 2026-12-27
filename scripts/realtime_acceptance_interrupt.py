@@ -239,6 +239,16 @@ async def _start_old(session, require):
 async def one_control(session, fixture, require, *, positive, now=time.monotonic):
     label = "positive" if positive else "negative"
     confirmed(session.session_readback, require)
+    started_at = now()
+    milestones = dict.fromkeys(("first_old_audio_ms", "first_uplink_attempt_ms", "speech_onset_ms",
+                                "first_valid_partial_ms", "input_commit_ms", "old_cancelled_ms",
+                                "restore_ms", "old_terminal_ms", "first_new_audio_ms", "new_terminal_ms",
+                                "last_old_audio_ms", "last_new_audio_ms"))
+
+    def observe(name, tick=None):
+        if milestones[name] is None:
+            milestones[name] = round(((now() if tick is None else tick) - started_at) * 1000, 3)
+
     iid = await _start_old(session, require)
     old = OldResponse(session, require, iid)
     inp = ControlInput(fixture.expected, positive, require)
@@ -276,6 +286,7 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
             frames_sent = end
             if cancel_sample is not None and offset < voiced_samples:
                 sent_after_cancel = True
+            observe("first_uplink_attempt_ms")
             await session.send("input_audio_buffer.append", format="pcm16", sample_rate_hz=voice.RATE,
                                duration_ms=(end-offset)/16, audio_end_ms=end/16,
                                audio=base64.b64encode(padded[offset*2:end*2]).decode("ascii"))
@@ -302,15 +313,23 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                             "interrupt_unexpected_restore")
                     require(not old.done, "interrupt_negative_restore_after_old_done", blocked=True)
                     negative_restore = True
+                    observe("restore_ms", tick)
                 continue
             # An output clear is not itself proof that generation was active.
             if kind == "output_audio_buffer.cleared":
                 require(positive and voice.response_id(e, require) == old.rid,
                         "interrupt_unexpected_output_clear")
                 continue
+            previous_precommit = inp.precommit
             if inp.event(e, old_active=(old.rid is not None and not old.done and old.audio_bytes > 0
                                         and feed_started.is_set()),
                          old_cancelled=old.status == "cancelled", fully_sent=frames_sent >= voiced_samples, now=tick):
+                if kind == "input_audio_buffer.speech_started":
+                    observe("speech_onset_ms", tick)
+                elif kind == "input_audio_buffer.committed":
+                    observe("input_commit_ms", tick)
+                elif inp.precommit > previous_precommit:
+                    observe("first_valid_partial_ms", tick)
                 continue
             rid = voice.response_id(e, require)
             if kind == "response.created" and old.rid is not None:
@@ -327,15 +346,32 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                     if kind in ("response.output_audio.delta", "response.output_audio_transcript.delta",
                                 "response.output_audio.done", "response.done"):
                         require(inp.final, "interrupt_final_before_new_audio_missing")
-                    if await new.event(e):
+                    before = new.audio_bytes
+                    try:
+                        consumed = await new.event(e)
+                    finally:
+                        if new.audio_bytes > before:
+                            observe("first_new_audio_ms", tick)
+                            milestones["last_new_audio_ms"] = round((tick - started_at) * 1000, 3)
+                    if consumed:
                         if new.done:
+                            observe("new_terminal_ms", tick)
                             new.record()
                             break
                         continue
                 require(not kind.startswith("response.") and not kind.startswith("conversation.item."),
                         "interrupt_unexpected_event")
             else:
-                if await old.event(e):
+                before = old.audio_bytes
+                try:
+                    consumed = await old.event(e)
+                finally:
+                    # The output guard counts valid decoded PCM before raising
+                    # on the cap; record the observed chunk even on failure.
+                    if old.audio_bytes > before:
+                        observe("first_old_audio_ms", tick)
+                        milestones["last_old_audio_ms"] = round((tick - started_at) * 1000, 3)
+                if consumed:
                     if old.audio_bytes and old.nonzero_audio and old.transcript and not feed_started.is_set() and not old.done:
                         require(old_input_done, "interrupt_old_input_done_missing")
                         feed_started.set()
@@ -345,6 +381,9 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                             negative_audio_after_restore = True
                     if not old.done:
                         continue
+                    observe("old_terminal_ms", tick)
+                    if old.status == "cancelled":
+                        observe("old_cancelled_ms", tick)
                     old.record()
                     require(feed_started.is_set() and inp.started and inp.precommit > 0,
                             "interrupt_overlap_not_observed", blocked=True)
@@ -394,9 +433,17 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
         await asyncio.gather(*tasks, return_exceptions=True)
         checks = session.ev.checks
         checks.update({label+"_input_samples_sent": frames_sent,
+                       label+"_fixture_samples": voiced_samples,
+                       label+"_input_duration_ms": round(frames_sent * 1000 / voice.RATE, 3),
                        label+"_precommit_partial_count": inp.precommit,
                        label+"_final_asr_observed": inp.final,
-                       label+"_old_audio_bytes": old.audio_bytes})
+                       label+"_old_audio_bytes": old.audio_bytes,
+                       label+"_old_audio_samples": old.audio_bytes // 2,
+                       label+"_old_audio_duration_ms": round(old.audio_bytes * 500 / voice.OUTPUT_RATE, 3),
+                       label+"_new_audio_bytes": new.audio_bytes if new is not None else 0,
+                       label+"_new_audio_samples": new.audio_bytes // 2 if new is not None else 0,
+                       label+"_new_audio_duration_ms": round(new.audio_bytes * 500 / voice.OUTPUT_RATE, 3) if new is not None else 0,
+                       label+"_milestones_ms": milestones})
         if positive:
             checks.update(positive_early_cancel_observed=cancel_sample is not None,
                           positive_post_cancel_fixture_sent=sent_after_cancel,

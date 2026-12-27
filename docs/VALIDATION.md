@@ -166,6 +166,22 @@ python scripts/realtime-acceptance.py \
 
 `--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03 另行开发、真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04 新增独立 history/recovery/interrupt 套件，分别预算3轮2连接、0轮4连接上限、4轮2连接；原 Full 十项及预算不变。既有 smoke 通过不覆盖语音和工具专项。
 
+### V04 定速输出离线夹具（不调用真实 TTS）
+
+V04 的报告 `checks` 按 positive_/negative_ 分别记录 `fixture_samples`、`input_samples_sent`（客户端发送尝试）、`input_duration_ms`、`old_audio_bytes/samples/duration_ms` 和 `new_audio_bytes/samples/duration_ms`。各 control 下 `milestones_ms` 固定包含 first/last old/new audio、first uplink attempt、speech onset、first valid precommit partial、commit、cancelled/restore、old/new terminal 的客户端单调时钟相对毫秒数；未观察到为 null，不记录正文、实际 ID、音频或凭据。数值采集不修改严格断言，也不改变安全退出，最后一块解码有效但触发输出上限的 PCM 计入观察值。该计时不是 Gateway/供应商内部耗时、实际播放时长或服务实际接收确认。
+
+V04 真实语音测试必须观察到旧回复仍在生成，而不是客户端仍有待播放的音频。高吞吐 TTS 可能在测试语音尚未送完时就产生大量 PCM；每回复 15 秒输出预算依然是硬退出边界，不提高上限、不加速送入录音、不通过延迟 ACK 模拟仍在生成。
+
+`scripts/realtime_paced_tts_fixture.py` 提供进程内异步 context `PacedTTSFixture`，仅监听 127.0.0.1 临时端口，向真实 vLLM TTS adapter 提供确定性的 24kHz 单声道 PCM16 测试信号而非可听懂的语音；不读取真实凭据、文本或用户 WAV、不提供部署命令。默认 8 秒流式输出，按单调时钟定速发出 PCM 分片，严格终态和 utterance 关联。实际 Worker 回归验证中途取消、停止旧数据及新请求续用；仅离线验证传输边界，不模拟或宣称通过真实 VAD、ASR、Interruption Judge、GPU 或物理播放。
+
+```sh
+# 在已安装 Native transport CI 固定依赖的独立测试 Python 环境执行
+PYTHONPATH=plugins OMNI_OTEL_ENABLED=0 python -B -m unittest discover -s tests -p 'test_api_tts_paced_fixture.py' -v
+python -B -m unittest discover -s tests -p 'test_realtime_acceptance_interrupt.py' -v
+```
+
+真实 V04 后续需要经负责人明确批准的独立 staging：受控定速 TTS route 与真实 Gateway、Native、流式 ASR 和 Judge，不改业务 App、不用真实供应商凭据发给夹具。此离线工具本身不暴露服务或更改 route，因此不视为正负对照真实验收。原 V04 断言与安全预算不变。
+
 ### R01 离线故障隔离（不向真实 Provider 注入故障）
 
 独立 `tests/test_realtime_acceptance_faults.py` 使用进程自有 loopback 与 HTTP MockTransport：
