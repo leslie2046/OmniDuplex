@@ -42,6 +42,11 @@ class Fixture:
         self.detached = 0
         self.native_limit = native_limit
         self.closed_explicitly = 0
+        self.c03_members=[]
+        self.c03_cancelled=asyncio.Event()
+        self.c03_a_finished=asyncio.Event()
+        self.c03_cancel_count=0
+        self.c03_a_response=None
 
     async def __call__(self, ws):
         self.connections += 1
@@ -86,6 +91,8 @@ class Fixture:
                 kind = event["type"]
                 if kind == "session.update":
                     cfg=event["session"]
+                    if cfg.get("max_output_tokens")==192:
+                        self.c03_members.append(sid)
                     if self.full_protocol:
                         if (cfg.get("type")!="realtime" or cfg.get("extra_body",{}).get("acceptance_unknown_option")
                             or cfg.get("audio",{}).get("input",{}).get("format",{}).get("rate")==24000):
@@ -163,6 +170,12 @@ class Fixture:
                         answer = "OK"
                     elif "如果本会话前文提供了校验码" in prompt:
                         answer = remembered or "NONE"
+                    if self.fault == "c03_recovery_wrong" and sid in self.c03_members and turn==2:
+                        answer = "wrong"
+                    if prompt.startswith("只输出以下内容，逐字复制"):
+                        answer=prompt.split("：",1)[1]
+                        await self.emit_cancel_case(ws,emit,sid,rid,item_id,answer)
+                        continue
                     if self.fault == "wrong_answer":
                         answer = "43"
                     if self.fault == "other_answer":
@@ -258,6 +271,59 @@ class Fixture:
                     self.detached += 1
 
 
+    async def emit_cancel_case(self,ws,emit,sid,rid,input_id,answer):
+        out_id="item_"+rid
+        a=sid==self.c03_members[0]
+        if a:
+            self.c03_a_response=rid
+        await emit("response.created",response={"id":rid,"status":"in_progress","output_modalities":["text"]})
+        item={"id":out_id,"type":"message","role":"assistant","content":[]}
+        await emit("conversation.item.added",item=item)
+        await emit("response.output_item.added",response_id=rid,item=item)
+        await emit("response.content_part.added",response_id=rid,item_id=out_id,part={"type":"text","text":""})
+        if not a and self.fault=="c03_serialized":
+            await self.c03_a_finished.wait()
+            await asyncio.sleep(.02)
+        prefix=answer[:8]
+        await emit("response.output_text.delta",response_id=rid,item_id=out_id,input_item_id=input_id,delta=prefix)
+        cancelled=False
+        if self.fault!="c03_serialized":
+            if a:
+                event=json.loads(await ws.recv())
+                assert event["type"]=="response.cancel" and event["response_id"]==rid
+                self.c03_cancel_count+=1
+                if self.fault=="c03_peer_finishes_early":
+                    self.c03_cancelled.set()
+                    await asyncio.sleep(.06)
+                cancelled=self.fault!="c03_cancel_ignored"
+            else:
+                await self.c03_cancelled.wait()
+                if self.fault!="c03_peer_finishes_early":
+                    await asyncio.sleep(.04)
+                cancelled=self.fault=="c03_cancel_everyone"
+        text=prefix
+        if not cancelled:
+            text=answer
+            await emit("response.output_text.delta",response_id=(self.c03_a_response if
+                       not a and self.fault=="c03_foreign_peer" else rid),item_id=out_id,delta=answer[8:])
+        status="cancelled" if cancelled else "completed"
+        await emit("response.output_text.done", response_id=rid,item_id=out_id,text=text)
+        await emit("response.content_part.done",response_id=rid,item_id=out_id,part={"type":"text","text":text})
+        item={**item,"status":("completed" if cancelled and self.fault=="c03_wrong_item_status" else status),
+              "content":[{"type":"output_text","text":text}]}
+        await emit("response.output_item.done",response_id=rid,item=item)
+        await emit("conversation.item.done",item=item)
+        details={"type":"cancelled","reason":"semantic_early_interrupt" if self.fault=="c03_wrong_reason" else "client_cancelled"} if cancelled else None
+        await emit("response.done",response={"id":rid,"status":status,"status_details":details,"output":[item]})
+        if a:
+            self.c03_cancelled.set()
+            self.c03_a_finished.set()
+            if self.fault=="c03_late_old":
+                await emit("response.output_text.delta",response_id=rid,item_id=out_id,delta="late")
+            if self.fault=="c03_late_item":
+                await emit("conversation.item.done",item=item)
+
+
 def args_for(*extra):
     return runner.parser().parse_args([
         "--url", "ws://127.0.0.1:8090/v1/realtime", "--mode", "staging",
@@ -294,8 +360,8 @@ class ContractTests(unittest.TestCase):
         args=args_for("--suite","all","--expect-capacity","5","--max-turns","auto",
                       "--max-connections","auto","--timeout","60","--global-timeout","300")
         cases,turns,conns=runner.prepare(args)
-        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(20,39,20,39))
-        self.assertEqual(cases[-3:],("P02","C03","R01"))
+        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(23,41,23,41))
+        self.assertEqual(cases[-2:],("P02","R01"))
         self.assertEqual(runner.report_base(args,cases,turns,conns)["profile"],"cascade-unified")
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","all","--expect-capacity","5",
@@ -307,13 +373,13 @@ class ContractTests(unittest.TestCase):
             runner.prepare(args_for("--suite","smoke","--max-turns","auto"))
 
     def test_unified_capacity_ten_and_hard_bounds(self):
-        for n,parallel,turns,connections in ((8,2,20,45),(10,2,20,49),(16,8,26,67)):
+        for n,parallel,turns,connections in ((8,2,23,47),(10,2,23,51),(16,8,29,69)):
             with self.subTest(n=n,parallel=parallel):
                 args=args_for("--suite","all","--expect-capacity",str(n),"--parallel",str(parallel),
                               "--max-turns","auto","--max-connections","auto")
                 self.assertEqual(runner.prepare(args)[1:],(turns,connections))
                 self.assertEqual((args.max_turns,args.max_connections),(turns,connections))
-        args=args_for("--suite","all","--expect-capacity","10","--max-turns","20","--max-connections","48")
+        args=args_for("--suite","all","--expect-capacity","10","--max-turns","23","--max-connections","50")
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args)
         for invalid in (0,17):
@@ -323,7 +389,7 @@ class ContractTests(unittest.TestCase):
                 runner.prepare(args)
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","all","--expect-capacity","16","--max-turns","auto",
-                                    "--max-connections","68"))
+                                    "--max-connections","70"))
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","smoke","--max-connections","65"))
 
@@ -542,6 +608,54 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.audio_frames,0)
         self.assertLessEqual(report["actual_connection_attempts"],19)
 
+    async def test_c03_real_loopback_cancel_isolation_and_strict_negative_mutations(self):
+        for fault,expected in ((None,"PASS"),("c03_serialized","BLOCKED"),
+                ("c03_peer_finishes_early","BLOCKED"),("c03_cancel_everyone","FAIL"),
+                ("c03_foreign_peer","FAIL"),("c03_late_old","FAIL"),
+                ("c03_late_item","FAIL"),("c03_recovery_wrong","FAIL"),
+                ("c03_wrong_reason","FAIL"),("c03_wrong_item_status","FAIL"),
+                ("c03_cancel_ignored","BLOCKED")):
+            with self.subTest(fault=fault):
+                fixture=Fixture(fault=fault)
+                code,report=await self.run_fixture(fixture,"--suite","cancel",
+                    "--max-turns","3","--max-connections","2","--timeout","4")
+                row=report["cases"][0]
+                self.assertEqual(row["status"],expected,row)
+                self.assertEqual(report["actual_connection_attempts"],2)
+                self.assertLessEqual(report["actual_turn_send_attempts"],3)
+                self.assertLessEqual(report["actual_response_create_attempts"],3)
+                if fault is None:
+                    self.assertEqual(code,0)
+                    self.assertEqual(fixture.c03_cancel_count,1)
+                    self.assertEqual(fixture.requests,3)
+                    self.assertTrue(row["checks"]["peer_output_after_cancel"])
+                    self.assertTrue(row["checks"]["cancelled_session_recovered"])
+                    self.assertEqual(row["attempts"]["graceful_close_acks"],2)
+                elif fault=="c03_serialized":
+                    self.assertEqual(fixture.c03_cancel_count,0)
+                    self.assertEqual(row["reason"],"c03_active_overlap_not_observed")
+                elif fault=="c03_peer_finishes_early":
+                    self.assertEqual(fixture.c03_cancel_count,1)
+                    self.assertFalse(row["checks"].get("peer_output_after_cancel",False))
+
+    async def test_c03_unified_evidence_gap_cleanly_continues_but_not_pass(self):
+        from scripts import realtime_acceptance_aggregate as aggregate
+        f=Fixture(full_protocol=True,capacity=3,fault="c03_serialized")
+        offline={"id":"R01","status":"PASS","tests_run":3,"real_provider_verified":False,
+                 "reason":"isolated_fixture_assertions_passed"}
+        with patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)):
+            code,report=await self.run_fixture(f,"--suite","all","--expect-capacity","3",
+                "--timeout","60","--global-timeout","120","--max-turns","auto","--max-connections","auto",
+                voice_keys={"voice":"","streaming":"","batch":"","interrupt":""})
+        rows={c["id"]:c for c in report["cases"]}
+        self.assertEqual(code,2,report)
+        self.assertEqual(rows["C03"]["status"],"BLOCKED")
+        self.assertEqual(rows["C03"]["reason"],"c03_active_overlap_not_observed")
+        self.assertEqual(rows["C03"]["blocked_scope"],"case")
+        self.assertEqual(rows["P02"]["status"],"PASS")
+        self.assertEqual(f.c03_cancel_count,0)
+        self.assertEqual(f.requests,9)
+
     async def test_unified_aggregate_capacity_and_pending_are_not_false_pass(self):
         from scripts import realtime_acceptance_aggregate as aggregate
         f=Fixture(full_protocol=True,capacity=3)
@@ -560,14 +674,14 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["R02"]["attempts"]["connections"],5) # immediate release
         self.assertEqual(rows["V04"]["attempts"]["connections"],0)
         self.assertEqual(rows["V04"]["reason"],"v04_fixture_route_unconfirmed")
-        self.assertEqual(rows["C03"]["reason"],"concurrent_cancel_not_implemented")
+        self.assertEqual(rows["C03"]["status"],"PASS")
         self.assertEqual(rows["R01"]["status"],"BLOCKED")
         self.assertEqual(report["offline_cases"],[offline])
         self.assertEqual(report["implemented_online_status"],"BLOCKED")
         self.assertFalse(report["offline_cases"][0]["real_provider_verified"])
         self.assertLessEqual(report["actual_connection_attempts"],report["planned_connections"])
         self.assertEqual(f.audio_frames,0)
-        self.assertEqual(report["actual_turn_send_attempts"],7)
+        self.assertEqual(report["actual_turn_send_attempts"],10)
 
     async def test_full_missing_or_invalid_dedicated_keys_only_affect_their_cases(self):
         fixture=Fixture(full_protocol=True)

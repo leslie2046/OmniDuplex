@@ -106,6 +106,7 @@ CASES = {
     "T02": ("fresh_session_history", 3, 2),
     "C01": ("concurrent_distinct_answers", 2, 2),
     "C02": ("single_slot_rejection_release", 0, 3),
+    "C03": ("concurrent_cancel_peer_survival", 3, 2),
     "R02": ("detached_slot_recovery", 0, 4),
     "V04": ("streaming_semantic_interruption", 4, 2),
     "V05": ("voice_playback_continuation", 2, 1),
@@ -114,6 +115,7 @@ SUITES = {
     "protocol": ("P01", "P03", "P04", "P02"),
     "smoke": ("P01", "T01", "C01", "P02"),
     "concurrency": ("C01",),
+    "cancel": ("C03",),
     "capacity": ("C02",),
     "voice": ("V01", "V02", "V03"),
     "tools": ("F01",),
@@ -125,12 +127,11 @@ SUITES = {
     # available cases, then explicit pending live coverage rows. P02 stays
     # the last actual network case because it deliberately disconnects.
     "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
-    "all": ("P01", "P03", "C02", "R02", "P04", "T01", "T02", "C01",
-            "V01", "V02", "V03", "V05", "F01", "V04", "P02", "C03", "R01"),
+    "all": ("P01", "P03", "C02", "R02", "P04", "T01", "T02", "C01", "C03",
+            "V01", "V02", "V03", "V05", "F01", "V04", "P02", "R01"),
 }
-PENDING_LIVE_NAMES = {"C03": "concurrent_cancel_peer_survival", "R01": "real_provider_fault_recovery"}
+PENDING_LIVE_NAMES = {"R01": "real_provider_fault_recovery"}
 PENDING = {
-    "C03": "active generation cancellation and peer survival",
     "R01": "live provider fault injection (isolated fixture verification only)",
     "M01": "quantitative multi-sample performance gates",
 }
@@ -242,6 +243,10 @@ def check_input_ref(event, expected):
     refs = [value for value in refs if value is not None]
     require(all(value == expected for value in refs), "foreign_input_reference")
     return bool(refs)
+
+
+def kind_is_assistant_item(event):
+    return event["type"].startswith("conversation.item.") and obj(event.get("item")).get("role")=="assistant"
 
 
 def no_tool(event):
@@ -761,6 +766,9 @@ class Runner:
         ev.checks["observed_response_overlap"] = overlapped
         require(overlapped, "response_overlap_not_observed", blocked=True)
 
+    async def concurrent_cancel_peer_survival(self, ev):
+        await extension("realtime_acceptance_cancel").run_case(self, ev, sys.modules[__name__])
+
     async def single_slot_rejection_release(self, ev):
         await extension("realtime_acceptance_recovery").capacity_rejection_release(self, ev, sys.modules[__name__])
 
@@ -824,6 +832,7 @@ class Session:
         self.events = 0
         self.phase = "session_update"
         self.policy_closed = False
+        self.strict_cancel_tail = False
 
     async def send(self, kind, **fields):
         raw=json.dumps({"type":kind,"event_id":secrets.token_hex(12),**fields},
@@ -937,6 +946,8 @@ class Session:
                         return
                     safe = (event["type"] not in AUDIO_EVENTS and not event["type"].startswith("response.")
                             and no_tool(event))
+                    if self.strict_cancel_tail and kind_is_assistant_item(event):
+                        safe=False
                     if aborting and not safe:
                         # Preserve the original failure but record any late
                         # generation during cleanup, even with a close ACK.
@@ -946,7 +957,7 @@ class Session:
         except TimeoutError:
             raise CheckError("session_close_unconfirmed", blocked=True) from None
 
-    async def observe_tail(self, duration=0.25, *, response=None):
+    async def observe_tail(self, duration=0.25, *, response=None, strict_items=False):
         # Finite observation window, not proof of infinite absence of late data.
         diagnostic_rows = 0
         try:
@@ -956,6 +967,8 @@ class Session:
                     kind = event["type"]
                     require(no_tool(event), "unexpected_tool")
                     require(kind not in AUDIO_EVENTS and not kind.startswith("response."), "late_response_event")
+                    if strict_items:
+                        require(not kind_is_assistant_item(event), "late_response_event")
                     if kind == "console.performance.response":
                         diagnostic_rows += 1
                         trace = obj(event.get("trace"))
@@ -969,10 +982,12 @@ class Session:
         if self.diagnostics:
             require(diagnostic_rows == 1,"diagnostic_response_missing_or_duplicate")
 
-    async def turn(self, prompt, expected):
+    async def turn(self, prompt, expected, *, probe=None):
         # Reserve before sending even the input item: an incorrectly configured
         # app might auto-respond. No retries and no generation without Item ACK.
         self.phase = "input_ack"
+        if probe is not None:
+            self.strict_cancel_tail=True
         self.runner.budget.generation()
         item_id = "item_" + secrets.token_hex(12)
         await self.send("conversation.item.create",item={"id":item_id,"type":"message","role":"user",
@@ -983,6 +998,8 @@ class Session:
             kind = event["type"]
             require(no_tool(event),"unexpected_tool")
             require(not kind.startswith("response.") and kind not in AUDIO_EVENTS,"response_before_input_ack")
+            if probe is not None:
+                require(not kind_is_assistant_item(event),"late_response_event")
             item = obj(event.get("item"))
             if kind in ("conversation.item.added","conversation.item.done") and item.get("role") == "user":
                 require(item.get("id") == item_id,"foreign_user_item")
@@ -997,6 +1014,7 @@ class Session:
         chunks=[]
         length=0
         final_snapshots=[]
+        terminal_item_statuses=[]
         user_done=False
         assistant_added=output_added=part_added=part_done=output_done=assistant_done=False
         while True:
@@ -1022,7 +1040,12 @@ class Session:
                     else:
                         require(assistant_added and output_done and not assistant_done,"assistant_item_out_of_order")
                         assistant_done=True
-                        require(value is not None and value.strip()==expected,"answer_mismatch")
+                        if probe is None:
+                            require(value is not None and value.strip()==expected,"answer_mismatch")
+                        else:
+                            require(value is not None,"missing_output_content")
+                            final_snapshots.append(value)
+                            terminal_item_statuses.append(item.get("status"))
                 continue
             found=response_id(event)
             if found is not None:
@@ -1066,6 +1089,8 @@ class Session:
                 chunks.append(delta)
                 if delta and first is None:
                     first=at
+                if probe is not None and delta.strip():
+                    probe.delta(rid,at)
             elif kind in TEXT_DONE:
                 require(part_added and bool(chunks) and final is None and not part_done,"duplicate_text_done")
                 value=event.get("text")
@@ -1081,6 +1106,8 @@ class Session:
                 value=message_text(item)
                 require(value is not None,"missing_output_content")
                 final_snapshots.append(value)
+                if probe is not None:
+                    terminal_item_statuses.append(item.get("status"))
                 output_done=True
             elif kind=="response.listen":
                 raise CheckError("unexpected_listen")
@@ -1092,23 +1119,40 @@ class Session:
                 visible=terminal_text(event)
                 for output in result.get("output") or []:
                     output_id=obj(output).get("id")
+                    if probe is not None:
+                        terminal_item_statuses.append(obj(output).get("status"))
                     if output_id is not None:
                         require(ident(output_id) and output_id not in self.inputs
                                 and assistant_item_id==output_id,"foreign_output_item_id")
                 candidates=[v for v in ("".join(chunks) if chunks else None,final,visible) if v is not None]
-                matched=bool(candidates) and all(v.strip()==expected for v in candidates+final_snapshots)
+                cancelled = status=="cancelled" and probe is not None and probe.cancel_requested
+                streamed="".join(chunks)
+                if cancelled:
+                    details=obj(result.get("status_details"))
+                    require(details.get("type")=="cancelled" and details.get("reason")=="client_cancelled",
+                            "c03_wrong_cancel_reason")
+                    require(terminal_item_statuses and all(v=="cancelled" for v in terminal_item_statuses),
+                            "c03_conflicting_cancel_item_status")
+                    # Native emits the same partial text across all terminal
+                    # snapshots. It must be a prefix of the intended reply.
+                    matched=(bool(streamed.strip()) and expected.startswith(streamed.lstrip())
+                             and all(v==streamed for v in candidates+final_snapshots))
+                else:
+                    matched=bool(candidates) and all(v.strip()==expected for v in candidates+final_snapshots)
+                if probe is not None:
+                    probe.terminal(status,at)
                 self.ev.turns.append({"session_ref":self.runner.anonymous(self.session_id),
                     "response_ref":self.runner.anonymous(rid),"status":status,"expected_answer_matched":matched,
                     "user_item_ack_observed":True,"input_ref_observed":refs,
                     "first_text_client_ms":round((first-sent)*1000,2) if first is not None else None,
                     "response_done_client_ms":round((at-sent)*1000,2)})
-                require(status=="completed","response_not_completed")
+                require(status=="completed" or cancelled,"response_not_completed")
                 require(bool(chunks) and first is not None,"missing_streamed_text")
                 require(assistant_added and output_added and part_added and final is not None and part_done
                         and output_done and assistant_done and visible is not None,"incomplete_response_lifecycle")
                 require(matched,"answer_mismatch")
                 self.phase="response_tail"
-                await self.observe_tail(response=rid)
+                await self.observe_tail(response=rid, strict_items=probe is not None)
                 self.phase="ready"
                 return started,at
 
@@ -1169,6 +1213,8 @@ def prepare(args):
     if all_cases:
         require(args.mode == "staging" or (args.dry_run and not args.mode),
                 "unified_staging_required", blocked=True)
+    if "C03" in cases:
+        require(args.mode=="staging" or (args.dry_run and not args.mode), "c03_staging_required",blocked=True)
     capacity_range=range(1,MAX_DECLARED_CAPACITY+1)
     require(args.expect_capacity is None or args.expect_capacity in capacity_range,
             "declared_capacity_out_of_range",blocked=True)
@@ -1198,8 +1244,8 @@ def prepare(args):
             setattr(args, attr, planned)
     for value, lo, hi in ((args.timeout, 1, 180), (args.global_timeout, 1, 600),
                           (args.release_wait, 0, 10), (args.max_turns, 0, 32),
-                          # All at N=16 and ordinary parallel limit=8 needs exactly 67 attempts.
-                          (args.max_connections, 1, 67 if all_cases else 64)):
+                          # All at N=16 and ordinary parallel limit=8 needs exactly 69 attempts with C03.
+                          (args.max_connections, 1, 69 if all_cases else 64)):
         require(isinstance(value,(int,float)) and math.isfinite(value) and lo <= value <= hi,
                 "invalid_budget", blocked=True)
     if planned_turns > args.max_turns or planned_conn > args.max_connections:
@@ -1367,13 +1413,14 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
         all_cases = unified_all(args,cases)
         if all_cases:
-            blocked.update(C03="concurrent_cancel_not_implemented",
-                           R01="real_provider_fault_not_verified")
+            blocked.update(R01="real_provider_fault_not_verified")
             n=args.expect_capacity
             if n is None:
                 blocked.update(C02="declared_capacity_required",R02="declared_capacity_required")
             elif n < args.parallel:
                 blocked["C01"]="declared_capacity_below_parallel"
+            if n is not None and n < 2:
+                blocked["C03"]="declared_capacity_below_two"
             if (args.timeout < extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
                     or args.global_timeout < args.timeout):
                 blocked["R02"]="recovery_timeout_required"
@@ -1419,6 +1466,8 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
                 if result["status"] == "PASS":
                     continue
                 if independent and (local_precondition_block(result) or
+                        (unified_all(args,cases) and case_id == "C03"
+                         and extension("realtime_acceptance_cancel").safe_independent_block(result)) or
                         (unified_all(args,cases) and case_id == "V04" and result["status"] == "BLOCKED"
                          and result["attempts"]["connections"] == 0
                          and result["attempts"]["input_turns"] == 0)):

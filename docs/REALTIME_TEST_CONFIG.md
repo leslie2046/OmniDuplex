@@ -34,7 +34,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | Local | Cascade、非流式本地 ASR、本地 Response Judge / LLM / TTS、允许客户端覆盖默认值、播放期间聆听、不绑定 MCP；支持16k语音输入及文本/音频输出。提示词：普通语音问题只用一句简短回答（建议20个汉字以内），要求原样输出时严格照做，不加标点。 |
 | API | Cascade、流式 API ASR、本地 Response Judge、API LLM/TTS；其余配置和提示词与 Local 相同。两组性能对照使用同一音频/提示词和相同客户端限制。 |
 
-仅 smoke/concurrency/capacity/tools/history/recovery 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；playback 仅需 Local；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
+仅 smoke/concurrency/capacity/tools/history/recovery/cancel 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；playback 仅需 Local；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
 
 旧 `.env.test` 迁移：将原来的 `OD_ACCEPTANCE_VOICE_API_KEY`、`OD_ACCEPTANCE_BATCH_API_KEY` 对应到 Local，`OD_ACCEPTANCE_STREAMING_API_KEY` 对应到 API，`OD_ACCEPTANCE_TOOL_API_KEY` 对应到基础 Key。确认所选 App 后删除四行及进程环境中的同名变量。为避免静默换目标，旧项留空或与对应新值相同可通过；相关旧项非空且不一致会报 `env_test_migrate_…`，在任何连接前停止，绝不自动采用旧值。只检查本次所选验收套件相关 Key；性能 runner 始终只读取所选性能 App 的新变量。不要覆盖已有文件或输出真实 Key。
 
@@ -96,7 +96,7 @@ OD_ACCEPTANCE_MAX_CONNECTIONS=auto
 OD_ACCEPTANCE_TIMEOUT=60
 OD_ACCEPTANCE_GLOBAL_TIMEOUT=300
 ```
-容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划20轮、39连接；N=10、并发2时20轮、49连接。最大 N=16、并发8时全套最多26轮、67连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
+容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划23轮、41连接；N=10、并发2时23轮、51连接。最大 N=16、并发8时全套最多29轮、69连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
 
 V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真实 TTS（V02/性能不混入夹具）。一次配置如下：
 1. 在同一测试宿主机上的 Console 中，新建专用 vLLM TTS Provider，Base URL=`http://127.0.0.1:18199/v1`，API Key 由操作者本地生成（`python3 -c 'import secrets; print("od_fixture_"+secrets.token_hex(32))'`），勿提交仓库或发送聊天。模型、voice、language 与 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 相同。TTS Worker 必须在同一宿主机且使用 host 网络；无需在 Console 调用预览/刷新探测。不要对外暴露此地址。
@@ -107,4 +107,8 @@ V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真�
 ```sh
 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
 ```
-无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 目前运行15个已实现的现场用例；C03 未合入、R01 真实供应商故障未验收，显式列 BLOCKED。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
+无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 目前运行16个已实现的现场用例；R01 真实供应商故障未验收，显式列 BLOCKED。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
+
+### C03 并发取消（已实现，待真实验收）
+
+统一 all 自动运行 C03，复用既有基础测试 App/SDK Key、仅文本及允许客户端覆盖，无额外 Key/录音/定速 TTS。必须为独占 staging、至少两路会话容量。脚本请求每轮最多192输出 token（这是客户端请求，不代表实际供应商账单上限），最多3轮/2连接、无重试。双路分别收到非空、已关联的文本增量后立即只对 A 的 response_id 发 cancel；A 必须收到实际 Native 的 client_cancelled 终态，逐个校验取消时部分文本/终态与原 response/item，B 必须在 A 取消确认后继续同一原回复的非空增量并精确答完，A 同一 WebSocket 再次精确回答新校验码。两路完整生命周期与有限迟到输出窗口、后续旧ID围栏；不声称GPU调度或物理音频播放。无实际重叠或取消后 peer 增量证据时 BLOCKED，不因已有 response.created 而 PASS；仅已确认两路关闭、没有未知错误、所有尝试均有严格终态的一般证据不足可继续后续独立 all 项。独立 suite=cancel 可调试，仍需同一授权和3轮/2连接预算。未对真实模型实际执行。

@@ -33,7 +33,7 @@ API_CASES = frozenset(("V02", "V04"))
 VOICE_CASES = LOCAL_CASES | API_CASES
 SUITE_KEYS = {
     "smoke": (KEYS[0],), "concurrency": (KEYS[0],),
-    "capacity": (KEYS[0],), "tools": (KEYS[0],),
+    "capacity": (KEYS[0],), "tools": (KEYS[0],), "cancel": (KEYS[0],),
     "history": (KEYS[0],), "recovery": (KEYS[0],), "interrupt": (KEYS[2],), "playback": (KEYS[1],),
     "protocol": KEYS[:2], "voice": KEYS[1:], "full": KEYS, "all": KEYS + (INTERRUPT_KEY,),
 }

@@ -147,6 +147,56 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(evidence.turns[0]["expected_answer_matched"])
         self.assertEqual(evidence.events["response.done"],1)
 
+        # The exact pinned item helper is required because real cancellation
+        # includes committed_ms; text parts must not be truncated by audio cursor.
+        items=runpy.run_path(str(self.root/"protocol/realtime/items.py"))
+        projector.truncate_realtime_item_content=items["truncate_realtime_item_content"]
+        # Real Native text cancellation producer -> real Gateway wire -> same
+        # C03 parser used by the concurrent socket verifier. This confirms
+        # cancelled text snapshots and status_details rather than inventing them.
+        from scripts.realtime_acceptance_cancel import Probe
+        state=projector.RealtimeProjectionState("cancel-pinned-session")
+        queue=asyncio.Queue()
+        async def send_cancel(raw):
+            event=json.loads(raw)
+            gateway.normalize_upload(event)
+            if event["type"]=="conversation.item.create":
+                item={**event["item"],"status":"completed"}
+                typed=projector.project_internal_event(state,{"type":"conversation.item.created","item":item})
+            elif event["type"]=="response.create":
+                typed=projector.project_internal_event(state,{"type":"response.created",
+                    "response_id":"cancel-pinned-response","modalities":["text"]})
+                typed+=projector.project_internal_event(state,{"type":"response.output_audio.delta",
+                    "response_id":"cancel-pinned-response","text":"hello","audio":""})
+            elif event["type"]=="response.cancel":
+                self.assertEqual(event["response_id"],"cancel-pinned-response")
+                typed=projector.project_internal_event(state,{"type":"audio.cancelled",
+                    "response_id":event["response_id"],"reason":"client_cancelled","committed_ms":0})
+            else:
+                self.fail("unexpected cancellation probe request")
+            await publish([frame.to_realtime() for frame in typed])
+        r=Box(budget=runner["Budget"](1,1),responses=set(),anonymous=lambda value:"anonymous")
+        evidence=runner["Evidence"]()
+        session=runner["Session"](r,Box(send=send_cancel,recv=queue.get),evidence)
+        session.session_id="cancel-pinned-session"
+        probe=Probe(asyncio.Event())
+        async with asyncio.timeout(2):
+            task=asyncio.create_task(session.turn("synthetic probe","hello world",probe=probe))
+            try:
+                await probe.changed.wait()
+                self.assertIsNotNone(probe.first_delta)
+                probe.cancel_requested=True
+                await session.send("response.cancel",response_id=probe.response_id)
+                await task
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task,return_exceptions=True)
+        self.assertEqual(probe.terminal_status,"cancelled")
+        self.assertEqual(evidence.turns[0]["status"],"cancelled")
+        self.assertTrue(evidence.turns[0]["expected_answer_matched"])
+        self.assertEqual(evidence.events["response.done"],1)
+
         # Actual Gateway request normalization removes nested turn_detection,
         # and the pinned Native session.created/updated typed producer retains
         # the top-level adopted VAD. Test that exact shape in Session.ready,
