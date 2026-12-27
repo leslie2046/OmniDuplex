@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -158,6 +159,10 @@ class Fixture:
                         await self.response_gate.acquire()
                         held_gate = True
                     answer = "42" if "17+25" in prompt else remembered
+                    if "请记住本会话的校验码" in prompt:
+                        answer = "OK"
+                    elif "如果本会话前文提供了校验码" in prompt:
+                        answer = remembered or "NONE"
                     if self.fault == "wrong_answer":
                         answer = "43"
                     if self.fault == "other_answer":
@@ -284,6 +289,22 @@ class ContractTests(unittest.TestCase):
             self.assertNotIn("C02",chosen)
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","full"))
+
+    def test_unified_plan_caps_and_pending_cases(self):
+        args=args_for("--suite","all","--expect-capacity","5","--max-turns","auto",
+                      "--max-connections","auto","--timeout","60","--global-timeout","300")
+        cases,turns,conns=runner.prepare(args)
+        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(20,39,20,39))
+        self.assertEqual(cases[-3:],("P02","C03","R01"))
+        self.assertEqual(runner.report_base(args,cases,turns,conns)["profile"],"cascade-unified")
+        with self.assertRaises(runner.PlanOverBudget):
+            runner.prepare(args_for("--suite","all","--expect-capacity","5",
+                                    "--max-turns","11","--max-connections","19"))
+        with self.assertRaises(runner.CheckError):
+            runner.prepare(args_for("--suite","all","--mode","live",
+                                    "--max-turns","auto","--max-connections","auto"))
+        with self.assertRaises(runner.CheckError):
+            runner.prepare(args_for("--suite","smoke","--max-turns","auto"))
 
     def test_full_missing_batch_key_does_not_block_valid_shared_fixture(self):
         import wave
@@ -451,6 +472,33 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.requests,4)
         self.assertEqual(fixture.audio_frames,0)
         self.assertLessEqual(report["actual_connection_attempts"],19)
+
+    async def test_unified_aggregate_capacity_and_pending_are_not_false_pass(self):
+        from scripts import realtime_acceptance_aggregate as aggregate
+        f=Fixture(full_protocol=True,capacity=3)
+        offline={"id":"R01","status":"PASS","tests_run":3,"real_provider_verified":False,
+                 "reason":"isolated_fixture_assertions_passed"}
+        with patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)):
+            code,report=await self.run_fixture(f,"--suite","all","--expect-capacity","3",
+                "--timeout","60","--global-timeout","120","--max-turns","auto","--max-connections","auto",
+                voice_keys={"voice":"","streaming":"","batch":"","interrupt":""})
+        rows={c["id"]:c for c in report["cases"]}
+        self.assertEqual(code,2,report)
+        self.assertEqual(report["status"],"BLOCKED")
+        for cid in ("P01","P03","C02","R02","T01","T02","C01","P02"):
+            self.assertEqual(rows[cid]["status"],"PASS",report)
+        self.assertEqual(rows["C02"]["attempts"]["connections"],5)
+        self.assertEqual(rows["R02"]["attempts"]["connections"],5) # immediate release
+        self.assertEqual(rows["V04"]["attempts"]["connections"],0)
+        self.assertEqual(rows["V04"]["reason"],"v04_fixture_route_unconfirmed")
+        self.assertEqual(rows["C03"]["reason"],"concurrent_cancel_not_implemented")
+        self.assertEqual(rows["R01"]["status"],"BLOCKED")
+        self.assertEqual(report["offline_cases"],[offline])
+        self.assertEqual(report["implemented_online_status"],"BLOCKED")
+        self.assertFalse(report["offline_cases"][0]["real_provider_verified"])
+        self.assertLessEqual(report["actual_connection_attempts"],report["planned_connections"])
+        self.assertEqual(f.audio_frames,0)
+        self.assertEqual(report["actual_turn_send_attempts"],7)
 
     async def test_full_missing_or_invalid_dedicated_keys_only_affect_their_cases(self):
         fixture=Fixture(full_protocol=True)

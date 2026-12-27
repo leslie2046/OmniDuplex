@@ -80,11 +80,11 @@ SAFE_ERRORS = {
 ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unavailable",
                       "service_maintenance", "no_healthy_instance"}
 LOCAL_ROUTE_BLOCKERS = {"llm_route_unconfirmed", "asr_route_unconfirmed", "tts_route_unconfirmed"}
-SPECIALIZED_CASES = {"P04", "V01", "V02", "V03", "F01"}
+SPECIALIZED_CASES = {"P04", "V01", "V02", "V03", "V04", "V05", "F01"}
 LOCAL_READBACK_BLOCKERS = {"vad_unconfirmed", "audio_format_unconfirmed", "manual_turn_unconfirmed",
                            "audio_modality_unconfirmed", "text_modality_unconfirmed", "voice_modality_unconfirmed",
                            "voice_pcm_unconfirmed", "tool_permission_unconfirmed", "unexpected_session_tools",
-                           "sdk_output_switch_rejected"}
+                           "sdk_output_switch_rejected", "playback_policy_unconfirmed", "semantic_interrupt_unconfirmed"}
 TERMINAL_STATUSES = {"completed", "cancelled", "failed", "incomplete"}
 SESSION_CONFIG = {
     "model": "cascade", "type": "realtime", "output_modalities": ["text"], "turn_detection": None,
@@ -118,9 +118,14 @@ SUITES = {
     "recovery": ("R02",),
     "interrupt": ("V04",),
     "playback": ("V05",),
-    # C02 needs incompatible capacity=1 and remains independent.
+    # Keep the historic ten-case Full stable; All adds the independently
+    # available cases, then explicit pending live coverage rows. P02 stays
+    # the last actual network case because it deliberately disconnects.
     "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
+    "all": ("P01", "P03", "C02", "R02", "P04", "T01", "T02", "C01",
+            "V01", "V02", "V03", "V05", "F01", "V04", "P02", "C03", "R01"),
 }
+PENDING_LIVE_NAMES = {"C03": "concurrent_cancel_peer_survival", "R01": "real_provider_fault_recovery"}
 PENDING = {
     "C03": "active generation cancellation and peer survival",
     "R01": "live provider fault injection (isolated fixture verification only)",
@@ -422,6 +427,8 @@ class Runner:
             return "base"
         if case in ("P04", "V01", "V03", "V05") and key == self.voice_keys.get("voice"):
             return "voice"
+        if case == "V04" and key == self.voice_keys.get("interrupt"):
+            return "interrupt"
         if case in ("V02", "V04"):
             for role in ("streaming", "batch"):
                 if key == self.voice_keys.get(role):
@@ -627,7 +634,21 @@ class Runner:
         await extension("realtime_acceptance_recovery").detached_slot_recovery(self, ev, sys.modules[__name__])
 
     async def streaming_semantic_interruption(self, ev):
-        await extension("realtime_acceptance_interrupt").semantic_interruption(self, ev, require)
+        module = extension("realtime_acceptance_interrupt")
+        controlled = getattr(self,"fixture_config",None)
+        if controlled is None:
+            await module.semantic_interruption(self, ev, require)
+            return
+        proof = extension("realtime_acceptance_fixture").FixtureProof(
+            controlled, require, ttl=min(self.args.global_timeout,600))
+        try:
+            async with proof:
+                self.interrupt_proof = proof
+                await module.semantic_interruption(self, ev, require)
+            proof.assert_complete()
+        finally:
+            self.interrupt_proof = None
+            ev.checks["fixture_proof"] = proof.summary()
 
     async def voice_playback_continuation(self, ev):
         await extension("realtime_acceptance_playback").voice_playback_continuation(self, ev, require)
@@ -682,28 +703,7 @@ class Runner:
         require(overlapped, "response_overlap_not_observed", blocked=True)
 
     async def single_slot_rejection_release(self, ev):
-        require(self.args.expect_capacity == 1, "single_slot_precondition_required", blocked=True)
-        async with self.session(ev):
-            async with self.open(self.key) as challenger:
-                # Admission can reject immediately after upgrade. On an
-                # incorrectly configured two-slot target, normal init will
-                # yield session.created instead of stalling awaiting input.
-                from websockets.exceptions import ConnectionClosed
-                try:
-                    raw=json.dumps({"type":"session.update","session":SESSION_CONFIG})
-                    record_wire(ev.wire_traffic,"upstream",raw,"session.update")
-                    await challenger.send(raw)
-                except ConnectionClosed:
-                    pass  # queued capacity error is still consumed below
-                event = receive_recorded(ev,await challenger.recv())
-                require(event["type"] == "error" and error_code(event) == "capacity_exhausted",
-                        "expected_capacity_rejection")
-                await challenger.wait_closed()
-                require(challenger.close_code == 1013, "unexpected_capacity_close")
-                ev.checks["capacity_rejected"] = True
-        await asyncio.sleep(self.args.release_wait)
-        async with self.session(ev):
-            ev.checks["slot_readmitted"] = True
+        await extension("realtime_acceptance_recovery").capacity_rejection_release(self, ev, sys.modules[__name__])
 
     async def case(self, case_id):
         from websockets.exceptions import InvalidStatus, ConnectionClosed, WebSocketException
@@ -1059,6 +1059,10 @@ def extension(name):
     return importlib.import_module(name if __name__ == "__main__" else "scripts." + name)
 
 
+def budget_arg(value):
+    return "auto" if value == "auto" else int(value)
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url")
@@ -1075,45 +1079,72 @@ def parser():
     p.add_argument("--interrupt-negative-wav", type=Path)
     p.add_argument("--interrupt-negative-expected-asr")
     p.add_argument("--parallel", type=int, default=2)
-    p.add_argument("--expect-capacity", type=int, choices=(1,))
+    p.add_argument("--expect-capacity", type=int, choices=range(1,9))
+    p.add_argument("--v04-fixture-confirmed", type=int, choices=(0,1), default=0)
+    p.add_argument("--v04-fixture-port", type=int, default=18199)
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
     p.add_argument("--global-timeout", type=float, default=150)
     p.add_argument("--release-wait", type=float, default=2)
-    p.add_argument("--max-turns", type=int, default=4)
-    p.add_argument("--max-connections", type=int, default=12)
+    p.add_argument("--max-turns", type=budget_arg, default=4)
+    p.add_argument("--max-connections", type=budget_arg, default=12)
     p.add_argument("--report-dir", type=Path, default=Path("acceptance-results"))
     p.add_argument("--list", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     return p
 
 
+def unified_all(args, cases):
+    return args.suite == "all" and not args.case and tuple(cases) == SUITES["all"]
+
+
 def prepare(args):
     import math
     require(type(args.parallel) is int and 2 <= args.parallel <= 8, "invalid_parallel", blocked=True)
+    cases = tuple(args.case) if args.case else SUITES[args.suite]
+    require(len(set(cases)) == len(cases), "duplicate_case", blocked=True)
+    all_cases = unified_all(args, cases)
+    require(args.suite != "all" or all_cases, "unified_suite_no_case_override", blocked=True)
+    if all_cases:
+        require(args.mode == "staging" or (args.dry_run and not args.mode),
+                "unified_staging_required", blocked=True)
+    if not all_cases:
+        require("C02" not in cases or args.expect_capacity in range(1,9),
+                "single_slot_precondition_required", blocked=True)
+        if "C02" in cases:
+            require(args.mode == "staging", "declared_capacity_staging_required", blocked=True)
+        if "R02" in cases:
+            require(cases == ("R02",) and args.expect_capacity in range(1,9) and args.mode == "staging",
+                    "single_slot_staging_required", blocked=True)
+    if not all_cases and "R02" in cases:
+        require(args.timeout >= extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
+                and args.global_timeout >= args.timeout, "recovery_timeout_required", blocked=True)
+    capacity = args.expect_capacity
+    def case_connections(c):
+        if c == "C01":
+            return args.parallel
+        if c in ("C02", "R02"):
+            return (capacity + (2 if c == "C02" else 3)) if capacity is not None else 0
+        return CASES[c][2] if c in CASES else 0
+    planned_turns = sum(args.parallel if c == "C01" else CASES[c][1] if c in CASES else 0 for c in cases)
+    planned_conn = sum(case_connections(c) for c in cases)
+    for attr, planned in (("max_turns", planned_turns), ("max_connections", planned_conn)):
+        if getattr(args, attr) == "auto":
+            require(all_cases, "auto_budget_only_unified", blocked=True)
+            setattr(args, attr, planned)
     for value, lo, hi in ((args.timeout, 1, 180), (args.global_timeout, 1, 600),
                           (args.release_wait, 0, 10), (args.max_turns, 0, 32),
                           (args.max_connections, 1, 64)):
-        require(math.isfinite(value) and lo <= value <= hi, "invalid_budget", blocked=True)
-    cases = tuple(args.case) if args.case else SUITES[args.suite]
-    require(len(set(cases)) == len(cases), "duplicate_case", blocked=True)
-    require("C02" not in cases or args.expect_capacity == 1, "single_slot_precondition_required", blocked=True)
-    if "R02" in cases:
-        require(cases == ("R02",) and args.expect_capacity == 1 and args.mode == "staging",
-                "single_slot_staging_required", blocked=True)
-        require(args.timeout >= extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
-                and args.global_timeout >= args.timeout, "recovery_timeout_required", blocked=True)
-    planned_turns = sum(args.parallel if c == "C01" else CASES[c][1] for c in cases)
-    planned_conn = sum(args.parallel if c == "C01" else CASES[c][2] for c in cases)
+        require(isinstance(value,(int,float)) and math.isfinite(value) and lo <= value <= hi,
+                "invalid_budget", blocked=True)
     if planned_turns > args.max_turns or planned_conn > args.max_connections:
         raise PlanOverBudget(args, cases, planned_turns, planned_conn)
     return cases, planned_turns, planned_conn
 
 
 def independent_full(args, cases):
-    # A custom --case selection (even with --suite full) retains the original
-    # fail-closed execution policy. Only the complete authorized Full suite
-    # has P01 as its mandatory first admission/authentication checkpoint.
-    return args.suite == "full" and not args.case and tuple(cases) == SUITES["full"]
+    # An explicitly selected aggregate (not an arbitrary --case list) has
+    # mandatory auth and protocol checkpoints and safe independent blockers.
+    return unified_all(args,cases) or (args.suite == "full" and not args.case and tuple(cases) == SUITES["full"])
 
 
 def key_valid(key):
@@ -1129,7 +1160,7 @@ def full_case_preflight(runner, args, cases):
     blocked = {}
     voice = runner.voice_keys.get("voice")
     if voice is not None and not key_valid(voice):
-        blocked.update({case: "invalid_voice_test_key" for case in ("P04", "V01", "V03")})
+        blocked.update({case: "invalid_voice_test_key" for case in ("P04", "V01", "V03", "V05")})
     streaming, batch = (runner.voice_keys.get(name) for name in ("streaming", "batch"))
     if not streaming or not batch or streaming == batch:
         blocked["V02"] = "voice_route_keys_required"
@@ -1137,7 +1168,7 @@ def full_case_preflight(runner, args, cases):
         blocked["V02"] = "invalid_voice_route_test_key"
     if runner.tool_key is not None and not key_valid(runner.tool_key):
         blocked["F01"] = "invalid_tool_test_key"
-    fixture_cases = [case for case in ("V01", "V02") if case in cases and case not in blocked]
+    fixture_cases = [case for case in ("V01", "V02", "V05") if case in cases and case not in blocked]
     if fixture_cases:
         try:
             # Fixture validation is shared by V01/V02, but V02 route keys
@@ -1196,7 +1227,7 @@ def local_precondition_block(result):
     if reason == "handshake_rejected":
         checks = result["checks"]
         return (checks.get("http_status") in (401, 403)
-                and checks.get("admission_key_role") in ("voice", "streaming", "batch", "tool")
+                and checks.get("admission_key_role") in ("voice", "streaming", "batch", "interrupt", "tool")
                 and opened == closed + 1)
     if opened != closed or opened < 1:
         return False  # even an identified reason cannot excuse a possibly retained lease
@@ -1214,16 +1245,18 @@ def block_denied_route(runner, result, blocked):
     if not key or key == runner.key:
         return
     if key == runner.voice_keys.get("voice"):
-        for case in ("P04", "V01", "V03"):
+        for case in ("P04", "V01", "V03", "V05"):
             blocked.setdefault(case, "specialized_key_rejected")
     if key in (runner.voice_keys.get("streaming"), runner.voice_keys.get("batch")):
         blocked.setdefault("V02", "specialized_key_rejected")
+    if key == runner.voice_keys.get("interrupt"):
+        blocked.setdefault("V04", "specialized_key_rejected")
     if key == runner.tool_key:
         blocked.setdefault("F01", "specialized_key_rejected")
 
 
 def preflight_row(case, reason):
-    return {"id": case, "name": CASES[case][0], "status": "BLOCKED", "reason": reason,
+    return {"id": case, "name": CASES[case][0] if case in CASES else PENDING_LIVE_NAMES[case], "status": "BLOCKED", "reason": reason,
             "blocked_scope": "case", "wire_traffic": empty_wire_traffic(), "checks": {}, "turns": [],
             "attempts": {"connections":0,"input_turns":0,"response_creates":0,"ready_connections":0,
                          "graceful_close_attempts":0,"graceful_close_acks":0}}
@@ -1234,13 +1267,15 @@ def report_base(args, cases, planned_turns, planned_conn):
         "schema_version": VERSION,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "mode": args.mode, "profile": ("cascade-semantic-interrupt" if "V04" in cases else
+        "mode": args.mode, "profile": ("cascade-unified" if unified_all(args,cases) else
+                   "cascade-semantic-interrupt" if "V04" in cases else
                    "cascade-mixed" if "V03" in cases or
                    (any(c in ("P04", "V01", "V02", "V05") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
                    else "cascade-voice" if any(c in ("V01", "V02", "V05") for c in cases)
                    else "cascade-audio-control" if "P04" in cases else args.profile), "suite": args.suite,
         "selected_cases": list(cases), "planned_turns": planned_turns,
-        "execution_policy": "full_independent_preconditions" if independent_full(args,cases) else "fail_fast",
+        "execution_policy": "unified_independent_preconditions" if unified_all(args,cases) else
+                            "full_independent_preconditions" if independent_full(args,cases) else "fail_fast",
         "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27,"V04":27,"V05":27}.get(c,0) for c in cases),
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
@@ -1263,14 +1298,38 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
             blocked = full_case_preflight(runner, args, cases)
         elif any(case in ("V01", "V02", "V03", "V05") for case in cases):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
+        all_cases = unified_all(args,cases)
+        if all_cases:
+            blocked.update(C03="concurrent_cancel_not_implemented",
+                           R01="real_provider_fault_not_verified")
+            n=args.expect_capacity
+            if n is None:
+                blocked.update(C02="declared_capacity_required",R02="declared_capacity_required")
+            elif n < args.parallel:
+                blocked["C01"]="declared_capacity_below_parallel"
+            if (args.timeout < extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
+                    or args.global_timeout < args.timeout):
+                blocked["R02"]="recovery_timeout_required"
         if "V04" in cases:
-            runner.interrupt_fixtures = extension("realtime_acceptance_interrupt").preflight(
-                args, runner.voice_keys, require)
-            report["interrupt_fixtures"] = {
-                role: {"pcm_sha256": hashlib.sha256(fixture.pcm).hexdigest(),
-                       "samples": len(fixture.pcm)//2, "sample_rate_hz":16000}
-                for role, fixture in (("positive", runner.interrupt_fixtures.positive),
-                                      ("negative", runner.interrupt_fixtures.negative))}
+            try:
+                if all_cases:
+                    runner.fixture_config = extension("realtime_acceptance_fixture").preflight(
+                        mode=args.mode, confirmed=args.v04_fixture_confirmed,
+                        api_key=runner.voice_keys.get("interrupt"),
+                        reserved_keys=(runner.key,runner.voice_keys.get("voice"),runner.voice_keys.get("streaming")),
+                        token=runner.voice_keys.get("_fixture_token"),port=args.v04_fixture_port,require=require)
+                selected = ({"streaming":runner.voice_keys.get("interrupt")} if all_cases else runner.voice_keys)
+                runner.interrupt_fixtures = extension("realtime_acceptance_interrupt").preflight(
+                    args, selected, require)
+                report["interrupt_fixtures"] = {
+                    role: {"pcm_sha256": hashlib.sha256(fixture.pcm).hexdigest(),
+                           "samples": len(fixture.pcm)//2, "sample_rate_hz":16000}
+                    for role, fixture in (("positive", runner.interrupt_fixtures.positive),
+                                          ("negative", runner.interrupt_fixtures.negative))}
+            except CheckError as exc:
+                if not all_cases or not exc.blocked:
+                    raise
+                blocked["V04"]=exc.code
         if runner.voice_fixture is not None:
             report["voice_fixture"] = {"pcm_sha256": hashlib.sha256(runner.voice_fixture.pcm).hexdigest(),
                                        "samples": len(runner.voice_fixture.pcm)//2, "sample_rate_hz":16000}
@@ -1281,6 +1340,8 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
     reason = None
     try:
         async with asyncio.timeout(args.global_timeout):
+            if unified_all(args,cases):
+                report["offline_cases"] = [await extension("realtime_acceptance_aggregate").run_r01_offline()]
             for case_id in cases:
                 if case_id in blocked:
                     report["cases"].append(preflight_row(case_id, blocked[case_id]))
@@ -1290,7 +1351,10 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
                 merge_wire(report["wire_traffic"],result["wire_traffic"])
                 if result["status"] == "PASS":
                     continue
-                if independent and local_precondition_block(result):
+                if independent and (local_precondition_block(result) or
+                        (unified_all(args,cases) and case_id == "V04" and result["status"] == "BLOCKED"
+                         and result["attempts"]["connections"] == 0
+                         and result["attempts"]["input_turns"] == 0)):
                     result["blocked_scope"] = "case"
                     block_denied_route(runner,result,blocked)
                     continue
@@ -1309,10 +1373,20 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
         report["actual_connection_attempts"] = runner.budget.connections
     if reason:
         completed = {r["id"] for r in report["cases"]}
-        report["cases"].extend({"id": case_id, "status": "BLOCKED", "reason": reason,
-                               **({"blocked_scope":"global"} if independent else {})}
+        report["cases"].extend(preflight_row(case_id,blocked[case_id]) if unified_all(args,cases) and case_id in blocked
+                               else {"id": case_id, "status": "BLOCKED", "reason": reason,
+                                     **({"blocked_scope":"global"} if independent else {})}
                                for case_id in cases if case_id not in completed)
     states = {r["status"] for r in report["cases"]}
+    if unified_all(args,cases):
+        online=[r for r in report["cases"] if r["id"] in CASES]
+        online_states={r["status"] for r in online}
+        report["implemented_online_status"] = ("FAIL" if "FAIL" in online_states else
+                                                "BLOCKED" if "BLOCKED" in online_states else "PASS")
+        report["implemented_online_passed"] = sum(r["status"]=="PASS" for r in online)
+        report["implemented_online_total"] = sum(c in CASES for c in cases)
+        report["unverified_live_cases"] = list(PENDING_LIVE_NAMES)
+        states.update(r["status"] for r in report.get("offline_cases",[]))
     report["status"] = "FAIL" if "FAIL" in states else "BLOCKED" if "BLOCKED" in states else "PASS"
     if independent:
         report["execution_stop_reason"] = reason
@@ -1398,6 +1472,9 @@ def main(argv=None):
             voice_keys.update(voice=local, batch=local)
         if cfg.KEYS[2] in names:
             voice_keys["streaming"] = api
+        if unified_all(args,cases):
+            voice_keys["interrupt"] = source.get(cfg.INTERRUPT_KEY,"")
+            voice_keys["_fixture_token"] = source.get(cfg.V04_FIXTURE_TOKEN,"")
         # No fallback to the base App when a selected voice App is missing.
         # Full's independent preflight treats blank credentials as blocked.
         if not independent_full(args,cases):
@@ -1431,6 +1508,8 @@ def main(argv=None):
     # Not even user-supplied target/credentials/transcripts are logged.
     for row in report["cases"]:
         print(row["id"], row["status"], row["reason"])
+    for row in report.get("offline_cases",[]):
+        print(row["id"]+"(offline)",row["status"],row["reason"])
     print(json.dumps({"status": report["status"], "report": str(path),
                       "reason": report.get("reason")}, ensure_ascii=False))
     return code
