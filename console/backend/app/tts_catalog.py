@@ -15,10 +15,10 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .api_binding import Binding, binding_is_current
+from .api_binding import Binding, binding_is_current, monitor_rows, RouteValidation, validation_digest
 from .access import lock_access
 from .models import ModelProvider, ProviderModel, ProviderVoice
-from .provider_credentials import CredentialError, decrypt, model_identity
+from .provider_credentials import CredentialError, decrypt, model_identity, key_fingerprint
 from .provider_presets import configured
 
 # The Console image installs these same modules from plugins/. Local exports and
@@ -46,10 +46,10 @@ def voice_snapshot(provider, model):
     return snapshot if snapshot and snapshot["scope"] == voice_sync_scope(provider, model) else None
 
 
-def tts_api_key(cfg, p, m):
+def tts_api_key(cfg, p, m, *, observe_key=None):
     ciphertext = m.credential_ciphertext or p.credential_ciphertext
     return decrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
-                   ciphertext) if ciphertext else ""
+                   ciphertext, **({"observe_key": observe_key} if observe_key is not None else {})) if ciphertext else ""
 
 
 class XfyunCredentialError(ValueError):
@@ -198,7 +198,7 @@ class _TTSCandidate:
     checked_key: str | None = field(default=None, repr=False)
 
 
-def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None):
+def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None, observe_validation=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
@@ -216,13 +216,18 @@ def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None)
         if not default:
             continue
         checked_key = None
+        key_digests = []
         if adapter == "volcengine_seed3":
             try:
-                checked_key = tts_api_key(cfg, p, m)
+                checked_key = tts_api_key(cfg, p, m,
+                                          **({"observe_key": key_digests.append} if observe_validation is not None else {}))
                 if not checked_key or checked_key.lstrip().startswith("{"):
                     continue
             except CredentialError:
                 continue
+        if observe_validation is not None:
+            observe_validation(RouteValidation(validation_digest(m, p),
+                                               key_digests[0] if key_digests else None))
         yield _TTSCandidate(m, p, adapter, voices, default, checked_key)
 
 
@@ -241,12 +246,37 @@ def binding_for(cfg, m, p):
                    cfg.cascade_managed_upstream, REF + m.id, "odt_" + identity)
 
 
-def resolve_tts(db, cfg, app, llm_binding):
+def resolve_tts(db, cfg, app, llm_binding, *, observe_validation=None):
     if (not app.tts_model_id or app.model != "cascade" or llm_binding is None
             or llm_binding.upstream != cfg.cascade_managed_upstream):
         return None
-    selected = next(available_tts(db, cfg, app.tts_model_id), None)
-    return binding_for(cfg, *selected) if selected else None
+    selected = next(_available_tts_candidates(db, cfg, app.tts_model_id,
+                                              observe_validation=observe_validation), None)
+    return binding_for(cfg, selected.model, selected.provider) if selected else None
+
+
+def recheck_tts(db, cfg, app, llm_binding, binding, validation):
+    if (binding is None or validation is None or app.tts_model_id != binding.id
+            or app.model != "cascade" or llm_binding is None
+            or llm_binding.upstream != cfg.cascade_managed_upstream
+            or binding.upstream != cfg.cascade_managed_upstream):
+        return resolve_tts(db, cfg, app, llm_binding) == binding
+    rows = monitor_rows(db, cfg, binding, "tts")
+    if rows is None:
+        return False
+    m, p = rows
+    adapter = adapter_for(p.preset_id, m.model_id)
+    if not adapter or not configured(p, m):
+        return False
+    if (validation_digest(m, p) == validation.metadata_digest
+            and (adapter != "volcengine_seed3"
+                 or (validation.key_digest is not None
+                     and key_fingerprint(cfg.provider_key_dir, p.issuer) == validation.key_digest))):
+        # Voice refresh/add/hide/delete are versioned model mutations. The
+        # admitted directory remains valid for this exact revision. No voice
+        # objects, credential values or upstream configuration are cached.
+        return binding_for(cfg, m, p) == binding
+    return resolve_tts(db, cfg, app, llm_binding) == binding
 
 
 def validated_tts(db, cfg, model_id, parameters, *, new_binding=False):

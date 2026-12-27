@@ -6,6 +6,7 @@ import json
 import re
 
 from sqlalchemy import select
+from types import SimpleNamespace
 
 from .models import ModelProvider, ProviderModel
 from .provider_presets import configured
@@ -101,6 +102,47 @@ def binding_is_current(db, cfg, binding, kind):
                ProviderModel.version == binding.model_version, ProviderModel.kind == kind,
                ProviderModel.model_id == binding.model_id)
     ) is not None
+
+
+def monitor_rows(db, cfg, binding, kind):
+    """Read current route metadata, deliberately excluding the voice snapshot."""
+    model_columns = (ProviderModel.id, ProviderModel.provider_id, ProviderModel.kind,
+                     ProviderModel.model_id, ProviderModel.alias, ProviderModel.version,
+                     ProviderModel.credential_ciphertext)
+    provider_columns = (ModelProvider.id, ModelProvider.issuer, ModelProvider.name,
+                        ModelProvider.preset_id, ModelProvider.base_url, ModelProvider.version,
+                        ModelProvider.connection_ref, ModelProvider.credential_ciphertext,
+                        ModelProvider.voice_catalog_ciphertext)
+    row = db.execute(
+        select(*model_columns, *provider_columns)
+        .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
+        .where(ModelProvider.issuer == cfg.oidc_issuer,
+               ModelProvider.id == binding.provider_id, ModelProvider.enabled,
+               ModelProvider.version == binding.provider_version,
+               ProviderModel.id == binding.id, ProviderModel.enabled,
+               ProviderModel.version == binding.model_version, ProviderModel.kind == kind)
+    ).one_or_none()
+    if row is None:
+        return None
+    # Scalar projection cannot accidentally reuse an ORM identity-map row.
+    return (SimpleNamespace(**{col.key: value for col, value in zip(model_columns, row)}),
+            SimpleNamespace(**{col.key: value for col, value in zip(provider_columns, row[len(model_columns):])}))
+
+
+@dataclass(frozen=True)
+class RouteValidation:
+    # Authorization proof only, never a reusable credential or provider config.
+    metadata_digest: bytes = field(repr=False)
+    key_digest: bytes | None = field(default=None, repr=False)
+
+
+def validation_digest(m, p):
+    """Detect unversioned credential/metadata drift too; don't retain ciphertext."""
+    return hashlib.sha256(json.dumps([
+        p.issuer, p.id, p.name, p.version, p.preset_id, p.base_url, p.connection_ref,
+        p.credential_ciphertext, p.voice_catalog_ciphertext,
+        m.id, m.provider_id, m.kind, m.model_id, m.alias, m.version, m.credential_ciphertext,
+    ], separators=(",", ":")).encode()).digest()
 
 
 def managed_route_config(db, cfg, descriptor):
