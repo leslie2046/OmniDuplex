@@ -141,7 +141,7 @@ Authorization: Bearer &lt;APP_API_KEY&gt;</pre>
 <table><tr><th>目标</th><th>建议阅读</th></tr>
 <tr><td>得到第一条回复</td><td><a href="#python">运行 Python 示例</a>，再对照<a href="#server">服务端事件</a>检查终态。</td></tr>
 <tr><td>实现双工语音</td><td>先配置<a href="#audio">音频与轮次</a>，再实现<a href="#interrupt">打断策略</a>和<a href="#ack">播放回执</a>。</td></tr>
-<tr><td>连接业务工具</td><td>了解<a href="#tools">客户端 Function 与云端 MCP</a>的执行位置和续答规则。</td></tr></table>
+<tr><td>调用客户端函数</td><td>了解<a href="#tools">Function</a>的注册、调用和结果回传流程。</td></tr></table>
 </template>
 <template id="auth" data-group="快速开始" data-title="连接与鉴权">
 <p>在「应用 → 快速接入」确认接入地址和推理模式。由应用所有者在「API 密钥」创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。</p>
@@ -416,10 +416,10 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
 <h3>什么时候发送</h3>
 <p>在播放器确认分片已播放后发送。即使已收到生成终态，仍需确认剩余的实际播放。主动停止播放时只保留确实已播的进度，丢弃被取消分片的迟到回调。纯文本回复不发送播放回执。</p>
 </template>
-<template id="tools" data-group="应用扩展" data-title="Function 与 MCP">
-<p>应用密钥客户端只能注册 Function。MCP 服务只能在 Console 注册和启用，并在应用中授权，由平台执行。客户端不能注册 MCP、提交服务地址或凭据，也不能代交云端调用结果。</p>
+<template id="tools" data-group="应用扩展" data-title="Function">
+<p>应用密钥客户端只能注册 Function。客户端负责执行本连接注册的函数，并将执行结果回传给服务端。</p>
 <h3>注册客户端函数</h3>
-<p>把 tools 合并进首次 <a href="#session">session.update</a>。重连后重新注册。声明仅在当前连接内有效。</p>
+<p>在首次 <a href="#session">session.update</a> 中通过 <code>session.tools</code> 声明函数。声明仅在当前连接内有效，重连后需要重新注册。</p>
 <pre data-label="JSON · 声明函数">{
   "type": "session.update",
   "session": {
@@ -443,9 +443,9 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
     "output": "{\"volume\":35}"
   }
 }</pre>
-<h3>由谁发起续答</h3>
-<p>仅客户端工具的手动续答流程中，等待本次生成完成、相关结果全部回传，再发一次 <code>response.create</code>。云端或混合调用由网关协调续答。收到 <code>console_mcp_pending: true</code> 时继续等待，不要代交云端结果或重复触发。</p>
-<div class="hint">客户端函数不要与 Console 已授权的工具重名。合并时名称须匹配 <code>[A-Za-z0-9_-]{1,64}</code>，总数最多 32 个。更改工具集后请重连。切勿在 tools 中提交 MCP 地址或凭据。</div>
+<h3>请求续答</h3>
+<p>手动续答时，等本次生成结束并回传全部函数结果后，再发送一次 <code>response.create</code>。如果服务端已接手续答，请等待下一条回复，避免重复请求。</p>
+<div class="hint">函数名不能与应用已有工具重名。合并时名称须匹配 <code>[A-Za-z0-9_-]{1,64}</code>，工具总数不能超过 32 个。更改函数列表后请重连。</div>
 </template>
 <template id="modes" data-group="应用扩展" data-title="模型与输出切换">
 <p>接入地址使用应用的公开模式名。实际的 ASR、LLM、TTS 选择由应用绑定决定，不在 URL 指定供应商模型。</p>
