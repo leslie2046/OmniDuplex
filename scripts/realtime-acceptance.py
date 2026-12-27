@@ -551,7 +551,11 @@ class Runner:
     async def silent_audio_contract(self, ev):
         # Natural VAD, with create_response disabled: no explicit generation
         # opportunity, no microphone/private fixture, 50 fixed zero PCM frames.
+        # An app may default to semantic interruption, which forces automatic
+        # replies unless an override-enabled client explicitly selects
+        # listen_only. Never rely on app defaults for a zero-generation probe.
         config = {**SESSION_CONFIG, "output_modalities": ["audio"],
+                  "overlap_policy": "listen_only",
                   "audio": {"input": {"format": {"type": "audio/pcm", "rate": 16000},
                            "turn_detection": {"type": "server_vad", "create_response": False,
                                               "interrupt_response": False}},

@@ -1,5 +1,7 @@
 """Exercise the pinned upstream projector on CPU without GPU/engine imports."""
 import ast
+import base64
+from contextlib import asynccontextmanager
 import asyncio
 import json
 import os
@@ -184,6 +186,84 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ev.checks["vad_readback_location"],"top_level")
             self.assertEqual(ev.checks["vad_readback_result"],"confirmed")
             self.assertEqual(ev.ready_connections,1)
+
+        # Exercise the real P04 request through the same Gateway policy order
+        # as a SDK connection, then feed the exact Native ACK into Session.ready.
+        # The two cases differ only in the application's override permission.
+        policy_module = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                          "console/backend/app/session_defaults.py"))
+        Policy = policy_module["SessionPolicy"]
+        for allowed in (True, False):
+            with self.subTest(semantic_default=True, allow_override=allowed):
+                g = type(gateway)()
+                q = asyncio.Queue()
+                nsid = f"p04-policy-{allowed}"
+                native = projector.RealtimeProjectionState(nsid)
+                defaults = {"overlap_policy":"semantic_interrupt", "allow_override":allowed}
+                policy = Policy("cascade", defaults, sdk=True)
+                frames = []
+                uploads = []
+                ev = runner["Evidence"]()
+                owner = Box(sessions=set(), args=Box(timeout=2))
+                async def send_p04(raw):
+                    event = json.loads(raw)
+                    kind = event["type"]
+                    uploads.append(kind)
+                    if kind == "session.update":
+                        # Demonstrate the old omission on the actual policy,
+                        # independently of the fixed session below.
+                        before = json.loads(raw)
+                        before["session"].pop("overlap_policy", None)
+                        type(g)().normalize_upload(before)
+                        Policy("cascade", defaults, sdk=True).apply(before, semantic_route=True)
+                        self.assertIs(before["session"]["turn_detection"]["create_response"], True)
+                        self.assertEqual(event["session"]["overlap_policy"], "listen_only")
+                        g.normalize_upload(event)
+                        policy.apply(event, semantic_route=True)
+                        adopted = event["session"]
+                        self.assertIs(adopted["turn_detection"]["create_response"], not allowed)
+                        for ack in ("session.created","session.updated"):
+                            for typed in projector.project_internal_event(native,
+                                    {"type":ack,"session":{**adopted,"id":nsid}}):
+                                row = typed.to_realtime()
+                                await q.put(g.project(json.dumps(row),row["type"]))
+                    elif kind == "input_audio_buffer.append":
+                        self.assertTrue(allowed)
+                        g.normalize_upload(event)
+                        policy.apply(event, semantic_route=True)
+                        frames.append(base64.b64decode(event["audio"],validate=True))
+                    elif kind == "input_audio_buffer.clear":
+                        await q.put(json.dumps({"type":"input_audio_buffer.cleared"}))
+                    elif kind == "session.close":
+                        await q.put(json.dumps({"type":"session.closed","reason":"client_close","session_id":nsid}))
+                    else:
+                        self.fail("unexpected P04 upload: " + kind)
+                @asynccontextmanager
+                async def session(ev, *, key, session_config, expected_modalities):
+                    probe = runner["Session"](owner,Box(send=send_p04,recv=q.get),ev)
+                    try:
+                        await probe.ready(session_config=session_config,expected_modalities=expected_modalities)
+                        yield probe
+                    finally:
+                        if probe.session_id:
+                            await probe.graceful_close()
+                probe = Box(voice_keys={},key="fixture",session=session)
+                async with asyncio.timeout(5):
+                    if allowed:
+                        await runner["Runner"].silent_audio_contract(probe,ev)
+                        self.assertEqual(frames,[bytes(640)]*50)
+                        self.assertTrue(ev.checks["silence_no_response_or_vad"])
+                        self.assertTrue(ev.checks["input_buffer_clear_ack"])
+                    else:
+                        with self.assertRaises(runner["CheckError"]) as rejected:
+                            await runner["Runner"].silent_audio_contract(probe,ev)
+                        self.assertEqual(rejected.exception.code,"vad_unconfirmed")
+                        self.assertTrue(rejected.exception.blocked)
+                        self.assertEqual(frames,[])
+                    self.assertNotIn("response.create",uploads)
+                    self.assertEqual(ev.graceful_close_acks,1)
+                    self.assertEqual(ev.checks["vad_readback_fields"]["create_response"],
+                                     "confirmed" if allowed else "mismatch")
 
 
 
