@@ -116,6 +116,26 @@ OD_ACCEPTANCE_MAX_TURNS=4
             self.assertIn("--confirm-test-target", prepared.argv)
             self.assertNotIn("--dry-run", prepared.argv)
 
+    def test_single_profile_target_rebinding_requires_only_selected_process_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_env(root, values_for_performance()+"OD_PERF_PROFILE=api\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
+            override = {"OD_TEST_ENDPOINT":"wss://alt.example.invalid/v1/realtime", "OD_TEST_RUN":"1",
+                        "OD_TEST_CONFIRM_TARGET":"1", "OD_PERF_LOCAL_KEY":PERF_LOCAL}
+            with self.assertRaisesRegex(config.TestConfigError, "override_requires_env_key"):
+                config.load_config("performance", root=root, environ=override)
+            override["OD_PERF_API_KEY"] = PERF_API
+            prepared = config.load_config("performance", root=root, environ=override)
+            self.assertIn("--profile=api", prepared.argv)
+            self.assertEqual(prepared.keys, {"OD_PERF_API_KEY":PERF_API})
+            override["OD_PERF_PROFILE"] = "both"
+            self.assertEqual(len(config.load_config("performance", root=root, environ=override).keys),2)
+            override["OD_PERF_PROFILE"] = "local"
+            self.assertEqual(config.load_config("performance", root=root, environ=override).keys,{"OD_PERF_LOCAL_KEY":PERF_LOCAL})
+            override["OD_PERF_PROFILE"] = "invalid"
+            with self.assertRaisesRegex(config.TestConfigError, "env_test_invalid_runner_option"):
+                config.load_config("performance", root=root, environ=override)
+
     def test_performance_unique_report_root_and_required_input(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -238,10 +258,12 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
 
     async def test_performance_no_args_and_report(self):
         calls = 0
+        keys_seen = []
         async def handler(ws):
             nonlocal calls
             calls += 1
             key = ws.request.headers.get("Authorization")
+            keys_seen.append(key)
             self.assertIn(key, ("Bearer "+PERF_LOCAL, "Bearer "+PERF_API))
             profile = "local" if key == "Bearer "+PERF_LOCAL else "api"
             session = "fixture-session-"+profile
@@ -288,7 +310,28 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 write_env(root, common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
                 code, out, err = await self.child(root, "realtime-performance.py")
                 self.assertEqual(code, 0, (out, err))
-            self.assertEqual(calls, 2)
+                # Existing defaults still performed the two independent groups.
+                self.assertEqual(calls,2)
+                selected = {"OD_PERF_PROFILE":"api", "OD_PERF_CONCURRENCY":"5", "OD_PERF_MAX_TURNS":"5",
+                            "OD_PERF_LOCAL_KEY":"", "OD_PERF_API_KEY":PERF_API}
+                code, out, err = await self.child(root,"realtime-performance.py",**selected,
+                                                   OD_TEST_RUN="0",OD_TEST_CONFIRM_TARGET="0")
+                self.assertEqual(code,0,err)
+                plan=json.loads(out)["plan"]
+                self.assertEqual((plan["profiles"],plan["groups"],plan["planned_connections"],plan["planned_turns"]),(["api"],1,5,5))
+                self.assertEqual(calls,2)
+                code,out,err=await self.child(root,"realtime-performance.py",**{**selected,"OD_PERF_API_KEY":""})
+                self.assertEqual(code,2,(out,err))
+                self.assertEqual(calls,2)
+                code,out,err=await self.child(root,"realtime-performance.py",**selected)
+                self.assertEqual(code,0,(out,err))
+            self.assertEqual(calls,7)
+            self.assertEqual(keys_seen[2:],["Bearer "+PERF_API]*5)
+            reports=[json.loads(p.read_text()) for p in (root/"test-results/performance").glob("run-*/report.json")]
+            api_report=next(r for r in reports if r["plan"]["profiles"]==["api"])
+            self.assertEqual(len(api_report["rows"]),5)
+            self.assertTrue(all(r["profile"]=="api" and r["admitted_concurrency"]==5 for r in api_report["rows"]))
+            self.assertEqual(api_report["status"],"complete")
             report = next((root/"test-results/performance").glob("run-*/report.json"))
             self.assertEqual(json.loads(report.read_text())["status"], "complete")
             self.assertEqual({p.name for p in report.parent.iterdir()},
