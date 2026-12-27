@@ -154,14 +154,14 @@ python scripts/realtime-acceptance.py \
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
 | C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
 | P03 | 参数/旧协议拒绝 | 合法文本会话回读；显式 legacy 握手拒绝，无效 session.type、24k input、未知内部参数各独立 1008 拒绝，零生成 |
-| P04 | 静音及 clear | 确认音频格式和 VAD 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
+| P04 | 静音及 clear | 确认音频格式和 [VAD readback](REALTIME_WIRE.md) 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
 | V01 | 固定语音问答 | 经自然 VAD 只提交一次，ASR final 与固定参考按窄归一化精确相符，严格关联与完整 PCM/转写/终态，不能声称自由回答语义准确 |
 | V02 | 流式/非流式 ASR | 两套独立应用 Key 配置相同 fixture；流式必须有提交前有效可修订 partial，非流式无 partial，最终转写精确一致，路由身份不由 SDK 证明 |
 | V03 | 同连接输出切换 | SDK 空闲文本轮后原连接 session.update 跳转语音输出，回读并生成确定性短语、有效 PCM 和转写，再切回文本只确认配置（不额外生成）；无能力或配置拒绝报告 BLOCKED；不代表播放中切换/语义打断 |
 | F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；若应用锁定或语义打断策略强制 `create_response=true`，P04 不发送任何音频并 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
 
 ### 机读报告与退出码
 

@@ -234,6 +234,58 @@ def no_tool(event):
     return not (isinstance(outputs, list) and any(obj(value).get("type") == "function_call" for value in outputs))
 
 
+def validate_vad_readback(session, expected, checks):
+    """Verify actual ACK, regardless of the canonical downstream location.
+
+    Gateway normalizes the GA request to the Native top-level turn_detection;
+    Native publishes that adopted session value. Some projection paths also
+    include the nested GA field. Neither a missing field nor a contradictory
+    value proves that VAD was configured, so fail closed before audio input.
+    """
+    audio_input = obj(obj(session.get("audio")).get("input"))
+    candidates = [(name, source["turn_detection"]) for name, source in
+                  (("top_level", session), ("audio_input", audio_input))
+                  if "turn_detection" in source]
+    checks["vad_readback_location"] = ("both" if len(candidates) == 2 else
+                                      candidates[0][0] if candidates else "missing")
+    reason = "manual_turn_unconfirmed" if expected is None else "vad_unconfirmed"
+    def fail(outcome):
+        checks["vad_readback_result"] = outcome
+        raise CheckError(reason, blocked=True)
+    def same(a, b):
+        # In Python False == 0 and True == 1. Protocol booleans must be actual
+        # booleans; equivalent JSON number encodings can compare numerically.
+        if isinstance(a, bool) or isinstance(b, bool):
+            return type(a) is type(b) and a == b
+        if isinstance(a, dict) and isinstance(b, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        if isinstance(a, list) and isinstance(b, list):
+            return len(a) == len(b) and all(same(x,y) for x,y in zip(a,b))
+        return a == b
+    if not candidates:
+        fail("missing")
+    if len(candidates) == 2:
+        a, b = candidates[0][1], candidates[1][1]
+        if isinstance(a, dict) and isinstance(b, dict):
+            if any(not same(a[k], b[k]) for k in a.keys() & b.keys()):
+                fail("conflict")
+        elif not same(a, b):
+            fail("conflict")
+    if expected is None:
+        if any(value is not None for _, value in candidates):
+            fail("mismatch")
+    else:
+        if any(not isinstance(value, dict) for _, value in candidates):
+            fail("mismatch")
+        fields = {k: ("missing" if any(k not in value for _, value in candidates) else
+                      "mismatch" if any(not same(value[k], v) for _, value in candidates) else
+                      "confirmed") for k,v in expected.items()}
+        checks["vad_readback_fields"] = fields  # request-defined names only; never echo actual values
+        if any(status != "confirmed" for status in fields.values()):
+            fail("mismatch")
+    checks["vad_readback_result"] = "confirmed"
+
+
 def part_text(part, *, lifecycle=False):
     require(isinstance(part, dict), "invalid_output_part")
     kind = part.get("type")
@@ -741,12 +793,7 @@ class Session:
                         if "format" in requested:
                             require(actual.get("format") == requested["format"], "audio_format_unconfirmed", blocked=True)
                         if "turn_detection" in requested:
-                            turn = requested["turn_detection"]
-                            readback = actual.get("turn_detection")
-                            if turn is None:
-                                require("turn_detection" in actual and readback is None, "manual_turn_unconfirmed", blocked=True)
-                            else:
-                                require(isinstance(readback, dict) and all(readback.get(k) == v for k,v in turn.items()), "vad_unconfirmed", blocked=True)
+                            validate_vad_readback(session, requested["turn_detection"], self.ev.checks)
                 if "auto_response" in obj(session.get("extra_body")):
                     require(session["extra_body"]["auto_response"] is False,
                             "manual_turn_unconfirmed", blocked=True)
