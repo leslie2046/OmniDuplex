@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import replace
 import json
 import logging
 from pathlib import Path
@@ -20,10 +19,11 @@ from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, capacity_from_env
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSError, TTSTiming
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
-from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
+from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH
 from omniduplex_native.api_tts_routes import TTSResolver, descriptor, resolver_from_env
 from omniduplex_native.api_resolver_cache import cache_lifespan
 from omniduplex_native.api_resolver_http import resolver_http_client
+from omniduplex_native.api_tts_preconnect import parameters as apply_parameters, endpoint as preconnect_endpoint
 
 INTERNAL_URL = "http://tts-api"
 MAX_MESSAGE = MAX_TEXT * 6 + 1024
@@ -154,17 +154,9 @@ def create_app(resolver, *, max_concurrent=4):
                 return
             selected, active_env, active_voices = await resolution
             diagnostic.mark("resolver_end_ms")
-            request_profile, request_voice, request_language, request_instruct, request_mode, fallback = selected
+            request_profile, request_voice, request_language, request_instruct, request_mode, fallback = apply_parameters(
+                selected, active_voices, overrides)
             provider = request_profile.name
-            if overrides:
-                request_voice = overrides.pop("voice", request_voice)
-                if request_voice not in active_voices:
-                    raise ValueError("Unsupported TTS voice")
-                rules = parameter_rules(request_profile.name, request_profile.model, request_voice)
-                baseline = {key: value for key, value in request_profile.parameters.items() if key in rules and value is not None}
-                values = resolve_parameters(request_profile.name, request_profile.model, request_voice, {**baseline, **overrides})
-                request_profile = replace(request_profile, parameters=values)
-                request_language, request_instruct = values.get("language"), values.get("instructions", "")
             scope = connection_scope(route, request_profile, request_voice, request_language, request_instruct, active_env)
             diagnostic.mark("pool_start_ms")
             await connections.take(lease, provider, scope)
@@ -268,6 +260,7 @@ def create_app(resolver, *, max_concurrent=4):
                 diagnostic.mark("total_ms")
                 summary = {"request_ref": diagnostic.ref, "connection_id": diagnostic.connection_id,
                            "provider": provider, "outcome": outcome, "reused": diagnostic.reused,
+                           "preconnected": diagnostic.preconnected,
                            **diagnostic.points}
                 logger.info("API TTS timing %s", json.dumps(summary, separators=(",", ":")))
                 otel_logs.emit_detail("tts", "provider.request.timing.finished", provider=provider,
@@ -281,7 +274,10 @@ def create_app(resolver, *, max_concurrent=4):
     warm = WarmupEndpoint(lambda app: app.state.resolver_cache if isinstance(resolver, TTSResolver) else None,
         lambda app, route, voice, temporary: resolver.select(route, app.state.resolver_http, compact=True,
                                                  requested_voice=voice, cache=temporary), tts_input)
+    preconnect, cancel_preconnect = preconnect_endpoint(connections, resolver, capacity)
     return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/session/preconnect", preconnect, methods=["POST"]),
+                            Route("/session/preconnect/cancel", cancel_preconnect, methods=["POST"]),
                             Route("/health", health), Route("/status", status),
                              Route("/session/close", close_session, methods=["POST"]),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)

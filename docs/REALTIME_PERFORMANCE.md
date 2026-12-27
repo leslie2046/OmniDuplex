@@ -263,3 +263,13 @@ python scripts/realtime-tts-performance.py
 - Gateway 同源 trace_detail.speech：accepted→dispatch（submit_ms）、accepted→commit、accepted→首/末音、response.created→首/末音、accepted→结束。与客户端时钟不混减。
 - 仅用本次匹配的 speech trace native_requests 计算 stage 局部首输出/总时长。API 应为 Stage5；本地应为 Stage3/4。无证据为未知，不填0，不推断实际供应商；记录实际 provider cache 生冷、WS 新建/复用，缺字段标 unknown。输出每组 P50/P95、样本量、真实 admission、失败原因和分状态报告，小样本不代表 SLA。
 - 失败尝试清除当前播报，然后显式 session.close 并停止后续批次，无自动重试。报告位于 `test-results/tts-performance/run-*/`，含 report.json、turns.csv、stages.csv；不保存原始文本、音频、报文、真实标识和密钥。退出 0 完整、2 观测缺失/配置阻塞、1 实测失败。实际用户应用及供应商未验证前不代表验收。
+
+### 比较首次 READY-only 预连（实验）
+
+产品 `OMNI_TTS_SEED3_PRECONNECT=0/1` 两种部署分别使用**相同**的 `OD_PERF_TTS_READY_WAIT_MS=500`、相同真实 API 专用应用、短文本和并发档位。此测试项默认0、可设0–2000；仅在全部计划会话完成准入后、第一轮发送之前等待，不计入 Speech-TTFA。其余轮次不额外等待。这是模拟用户先建立 Realtime 会话再发起任务，不是增加生产延迟。无等待的首轮可能早于预连 ready，仍按需建连，应如实记 fresh。不改已有一键默认值。真实测试可能收费，先确认专用账户及预算：
+
+```sh
+OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_PROFILE=api OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=2 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=10 OD_PERF_TTS_READY_WAIT_MS=500 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-tts-performance.py
+```
+
+对照报告 `connection_state_summary` 中真实 preconnected/fresh/reused 三类以及 warm/cold；不能从轮次顺序推断，报告中无 preconnected 样本也不能声称收益。额外检查后台预连失败率、闲置超时、供应商额度/实际账单；不自动重跑。

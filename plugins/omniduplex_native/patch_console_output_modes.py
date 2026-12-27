@@ -71,6 +71,8 @@ def apply_output_only(runner, payload, *, event_id):
     public["modalities"] = list(candidate.resolved_modalities)
     public["metadata"] = {METADATA_ID: request_id}
     session.config = candidate
+    from omniduplex_native.api_resolver_prewarm import output_mode_changed
+    output_mode_changed(session)
     runner.emit({"type": "session.updated", "session": public})
     return True
 

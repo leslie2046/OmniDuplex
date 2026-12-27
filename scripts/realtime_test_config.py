@@ -95,7 +95,7 @@ PERFORMANCE = {
     "OD_PERF_TRACE_GRACE": "--trace-grace",
 }
 ALLOWED = set(COMMON) | set(ACCEPTANCE) | set(PERFORMANCE) | {
-    "OD_PERF_WAV", "OD_PERF_SPEECH_END_SAMPLE",
+    "OD_PERF_WAV", "OD_PERF_SPEECH_END_SAMPLE", "OD_PERF_TTS_READY_WAIT_MS",
 }
 NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 
@@ -238,8 +238,10 @@ def load_config(kind, *, root=ROOT, environ=None):
         args += ["--report-dir=" + str(report_base / directory / ("run-" + uuid.uuid4().hex))]
         if run:
             args += ["--run", "--confirm-test-target"]
-        mapping = PERFORMANCE if kind == "performance" else {k:v for k,v in PERFORMANCE.items()
-            if k not in ("OD_PERF_TAIL_MS", "OD_PERF_MAX_OUTPUT_TOKENS")}
+        mapping = PERFORMANCE if kind == "performance" else {
+            **{k:v for k,v in PERFORMANCE.items() if k not in ("OD_PERF_TAIL_MS", "OD_PERF_MAX_OUTPUT_TOKENS")},
+            "OD_PERF_TTS_READY_WAIT_MS": "--ready-wait-ms",
+        }
         keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":

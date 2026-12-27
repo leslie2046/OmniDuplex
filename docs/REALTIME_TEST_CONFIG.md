@@ -21,6 +21,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | `OD_PERF_API_KEY` | API App：V02 流式 ASR 分组及性能 api。V02 和性能双组要求 Local/API Key 不同。 |
 | `OD_ACCEPTANCE_VOICE_EXPECTED_ASR` | V01/V02/V05 的实际标准转写。默认共用 `OD_PERF_WAV`（16kHz 单声道 PCM16，0.3–10秒，单句，裁去多余静音，脚本再加3.5秒尾静音）；若不适用，只需可选覆盖 `OD_ACCEPTANCE_VOICE_WAV`。不自动猜测实际转写或语音末尾。 |
 | `OD_PERF_PROFILE` | 性能测试范围：`both`（默认，两组分别测试）、`local` 或 `api`（只测试所选应用）。不改验收 runner；进程环境覆盖 `.env.test`。 |
+| `OD_PERF_TTS_READY_WAIT_MS` | 仅直接播报 TTS 性能专项：全部会话准入后首次发文本前测试等待，默认0，整数0–2000ms；不计入首音。预连对照两组设同一值。 |
 | `OD_PERF_WAV` / `OD_PERF_SPEECH_END_SAMPLE` | 性能测试 WAV 路径、最后语音采样点的后一采样索引；按实际音频标注填写，不能猜测。16kHz mono PCM16。 |
 | `OD_TEST_RUN` / `OD_TEST_CONFIRM_TARGET` | 默认均为 0，**不发出网络请求**。确认专用应用、目标和可能费用后，同时改为 1 才实际运行。 |
 | `OD_TEST_MODE` | 功能验收报告的环境声明（staging 或 live）；仅声明，不会自动部署测试后端。 |
