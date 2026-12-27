@@ -346,12 +346,12 @@ def upstream_env(cfg, m, p, selected):
     return _upstream_env(cfg, m, p, adapter_for(p.preset_id, m.model_id), selected.default_voice)
 
 
-def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None):
+def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None, observe_key=None):
     if not adapter or not configured(p, m) or not default_voice:
         raise ValueError("TTS model unavailable")
     # Only the same request's Seed3 candidate has already decrypted/validated
     # this specific provider/model version. Other providers decrypt exactly once.
-    key = checked_key if checked_key is not None else tts_api_key(cfg, p, m)
+    key = checked_key if checked_key is not None else tts_api_key(cfg, p, m, **({"observe_key": observe_key} if observe_key is not None else {}))
     env = {"OMNI_TTS_API_PROVIDER": adapter, "OMNI_TTS_API_MODEL": m.model_id,
            "OMNI_TTS_API_VOICE": default_voice, "OMNI_TTS_API_KEY": key}
     host = urlsplit(p.base_url).hostname
@@ -375,7 +375,7 @@ def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None):
     return env
 
 
-def managed_tts_config(db, cfg, descriptor, *, timings=None, compact=False, requested_voice=None):
+def managed_tts_config(db, cfg, descriptor, *, timings=None, compact=False, requested_voice=None, observe_validation=None):
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
             or not ROUTE.fullmatch(descriptor["route"]) or not descriptor["connection_ref"].startswith(REF)):
@@ -383,7 +383,7 @@ def managed_tts_config(db, cfg, descriptor, *, timings=None, compact=False, requ
     if compact:
         if requested_voice is not None and (not isinstance(requested_voice, str) or not 1 <= len(requested_voice) <= 1000):
             return None
-        return compact_tts_config(db, cfg, descriptor, requested_voice, timings)
+        return compact_tts_config(db, cfg, descriptor, requested_voice, timings, observe_validation)
     started = monotonic()
     selected = next(_available_tts_candidates(db, cfg, descriptor["connection_ref"][len(REF):]), None)
     if timings is not None:
@@ -419,7 +419,7 @@ def managed_tts_config(db, cfg, descriptor, *, timings=None, compact=False, requ
     return result
 
 
-def compact_tts_config(db, cfg, descriptor, requested_voice, timings):
+def compact_tts_config(db, cfg, descriptor, requested_voice, timings, observe_validation=None):
     started = monotonic()
     rows = next(_tts_rows(db, cfg, descriptor["connection_ref"][len(REF):]), None)
     if rows is None:
@@ -440,10 +440,12 @@ def compact_tts_config(db, cfg, descriptor, requested_voice, timings):
     if timings is not None:
         timings["resolver_choice_ms"] = round((monotonic() - started) * 1000)
     started = monotonic()
+    keys = []
+    options = {"observe_key": keys.append} if observe_validation is not None else {}
     try:
         # Preserve the original default's parameter baseline; the Worker
         # validates overrides against the independently confirmed chosen voice.
-        env = _upstream_env(cfg, m, p, adapter, default)
+        env = _upstream_env(cfg, m, p, adapter, default, **options)
         if adapter == "volcengine_seed3" and not env["OMNI_TTS_API_KEY"]:
             return None
         settings_from_config(env)
@@ -453,4 +455,6 @@ def compact_tts_config(db, cfg, descriptor, requested_voice, timings):
         return None
     if timings is not None:
         timings["resolver_config_ms"] = round((monotonic() - started) * 1000)
+    if observe_validation is not None:
+        observe_validation(binding, RouteValidation(validation_digest(m, p), keys[0] if keys else None))
     return {"env": env, "voice": chosen}

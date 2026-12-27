@@ -465,6 +465,36 @@ class WorkerRPC(unittest.TestCase):
             self.assertEqual(client.get("/status").json()["active"], 0)
         self.assertEqual(sockets[1].state, State.CLOSED)
 
+    def test_resolver_rejection_retires_idle_without_tombstone(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        result = (settings_from_config(env), env, ["fixture-voice"])
+        resolver.select.side_effect = [result, result, TTSError("stale route"), result, result]
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("vllm")
+            sockets.append(ws)
+            return ws
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            def turn(session, fail=False):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session":session,"route":ROUTE,"text":"测试","done":True})
+                    if fail:
+                        self.assertIn("error", ws.receive_json())
+                    else:
+                        self.assertEqual(ws.receive_bytes(), b"\x03\x04")
+                        self.assertTrue(ws.receive_json()["done"])
+            turn("a")
+            turn("b")
+            turn("a",fail=True)
+            self.assertEqual(len(sockets),2)
+            self.assertEqual(sockets[0].state,State.CLOSED)
+            self.assertEqual(sockets[1].state,State.OPEN)
+            turn("b")
+            self.assertEqual(len(sockets),2)
+            turn("a")
+            self.assertEqual(len(sockets),3)
+
     def test_route_rotation_remote_close_and_one_failed_turn(self):
         env = env_for("vllm")
         resolver = AsyncMock()

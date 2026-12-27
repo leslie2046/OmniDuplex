@@ -429,6 +429,9 @@ OMNI_TTS_API_RESOLVE_TOKEN=<independent-tts-token>
 NODE_AGENT_CONFIG=./deploy/native/node-agent.shared.yaml
 ```
 
+私有 API Resolver 配置缓存可选 `OMNI_API_RESOLVER_CACHE_TTL_S`，建议在 `.env.console` 与 `.env.pipeline` 设置同值（不设默认600秒）。修改后重建 Console API 和三个 API Worker；其它缓存/连接超时不受影响。详见 [缓存行为、范围及安全边界](OPENTELEMETRY.md)。
+
+
 共享模式下，所有 Gateway 副本须使用同一个 PostgreSQL、身份域、完全一致的 Head 地址和相同的 OD_SHARED_CASCADE_MAX_SESSIONS。默认 4，按 Head 的实际会话上限和实测可承载并发取较小值。只验证单路时设为 1。网关在鉴权事务内统计该地址的有效会话租约，本地与 API 合计计数，文本会话也预留名额。平台总上限仍独立生效。满额返回 capacity_exhausted 和 WebSocket 1013。变更只影响新连接。按地址预留覆盖该 Head 的整套共享 Stage，不能跨别名、跨独立数据库或约束绕过网关直连的流量。更新前排空并统一重建 Console API，避免混用新旧准入逻辑。仅更新此网关逻辑无需重新加载推理模型。
 
 按 [托管级联配置](API_LLM.md#console-托管-api-llm-模型待验证)填写共享签名密钥和三个独立的解析令牌。启用共享级联前移除原本地级联路由池。升级旧共享部署需补齐 Worker 解析配置并停止旧实例后再启动。`cascade` 会启动三个 API Worker，保留原本地模型的显存预算。
