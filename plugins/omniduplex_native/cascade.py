@@ -137,7 +137,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
         talker = next((s for s in stages if s.stage_id == self.llm + 1), None)
-        self.talker_config = talker.model_config if talker is not None else None
+        # Resolved deployment inputs are not a vLLM ModelConfig. They only
+        # describe availability/model selection, and cannot initialize a
+        # tokenizer or provide the Talker HF configuration.
+        self.local_talker_available = talker is not None
+        self.talker_runtime_config = None
         if talker is not None:
             model = talker.model_config.model
             self.tts_default_voice = voice_profile("native_qwen3_tts", model).get("default_voice", "Vivian")
@@ -467,7 +471,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError("No native tool parser configured for this LLM")
             updated["tools"] = [{"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters") if k in t}}
                                 for t in raw if t.get("type") == "function" and isinstance(t.get("name"), str)]
-        updated["_speech_enabled"] = TTS_INFO in updated or getattr(self, "talker_config", None) is not None
+        updated["_speech_enabled"] = TTS_INFO in updated or getattr(self, "local_talker_available", False)
         return updated
 
     def input_stage_id(self, payload):
@@ -635,7 +639,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             if not spoken or not payload["final"]:
                 raise TurnFailure("native_tts_input_stream_closed")
             try:
-                prompt = talker_prompt(spoken, runtime, self.talker_config)
+                # The speech handler binds the already initialized local
+                # StagePool runtime config before starting the append.
+                config = self.talker_runtime_config
+                if config is None:
+                    raise ValueError("Local Talker runtime config unavailable")
+                prompt = talker_prompt(spoken, runtime, config)
             except ValueError as exc:
                 raise TurnFailure("native_tts_input_stream_closed") from exc
         self.data_plane.set_request(request_id, ["audio", "text"], [])
