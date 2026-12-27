@@ -1,8 +1,11 @@
-"""Only an in-process, loopback vLLM TTS test fixture; never deploy as a service."""
+"""Bounded loopback vLLM TTS test fixture; never deploy as a service."""
 
 import asyncio
 import json
+import logging
+import re
 import struct
+from hmac import compare_digest
 from dataclasses import dataclass
 
 from websockets.asyncio.server import serve
@@ -10,6 +13,19 @@ from websockets.exceptions import ConnectionClosed
 
 RATE = 24000
 PATH = "/v1/audio/speech/stream"
+STAGING_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+STAGING_DURATION_MS = 9000
+STAGING_TTL_SECONDS = 600
+STAGING_TOKEN_PATTERN = re.compile(r"od_fixture_[0-9a-f]{64}")
+
+
+def private_logger():
+    # WebSocket debug logs may include authorization headers or input text.
+    # Do not inherit root logging configuration from the enclosing process.
+    logger = logging.Logger("omni_fixture.tts", level=logging.CRITICAL + 1)
+    logger.propagate = False
+    logger.addHandler(logging.NullHandler())
+    return logger
 
 
 @dataclass
@@ -29,14 +45,28 @@ class Utterance:
 
 
 class PacedTTSFixture:
-    """Bounded ephemeral localhost provider with no credentials or retained text."""
+    """Ephemeral localhost provider; offline default rejects all credentials.
+
+    An explicit staging token is synthetic, fixed-format and limited to the
+    smaller V04 test budget. No input content or credentials are logged.
+    """
 
     def __init__(self, *, duration_ms=8000, chunk_ms=20, model="test-model",
-                 voice="vivian", language="Chinese"):
+                 voice="vivian", language="Chinese", staging_token=None):
         if (type(chunk_ms) is not int or chunk_ms not in (20, 40)
                 or type(duration_ms) is not int or not chunk_ms <= duration_ms <= 15000
                 or duration_ms % chunk_ms):
             raise ValueError("Invalid fixture timing")
+        if staging_token is not None and (
+                not isinstance(staging_token, str)
+                or STAGING_TOKEN_PATTERN.fullmatch(staging_token) is None
+                or (model, voice, language) != (STAGING_MODEL, "vivian", "Chinese")):
+            raise ValueError("Invalid synthetic staging fixture configuration")
+        self._expected_bearer = None if staging_token is None else (
+            "Bearer " + staging_token).encode("ascii")
+        self.max_connections = 16 if staging_token is None else 8
+        self.max_active = 4 if staging_token is None else 2
+        self.max_utterances = 128 if staging_token is None else 4
         self.duration_ms, self.chunk_ms = duration_ms, chunk_ms
         self.model, self.voice, self.language = model, voice, language
         self.utterances = []
@@ -50,7 +80,7 @@ class PacedTTSFixture:
             raise RuntimeError("Fixture already started")
         self.server = await serve(self._serve, "127.0.0.1", 0, max_size=8192,
                                   max_queue=4, open_timeout=2, close_timeout=.25,
-                                  ping_interval=None)
+                                  ping_interval=None, logger=private_logger())
         port = self.server.sockets[0].getsockname()[1]
         self.base_url = f"http://127.0.0.1:{port}/v1"
         self.endpoint = f"ws://127.0.0.1:{port}{PATH}"
@@ -60,6 +90,16 @@ class PacedTTSFixture:
         self.server.close()
         await asyncio.wait_for(self.server.wait_closed(), 3)
         self.server = None
+
+    def summary(self):
+        chunks = sum(record.chunks for record in self.utterances)
+        samples = chunks * RATE * self.chunk_ms // 1000
+        return {"authorized_connections": self.connections,
+                "accepted_utterances": len(self.utterances),
+                "completed_utterances": sum(record.completed for record in self.utterances),
+                "cancelled_utterances": sum(record.cancelled for record in self.utterances),
+                "pcm_samples_sent": samples, "pcm_bytes_sent": samples * 2,
+                "rejected": self.rejected, "active_connections": self.active_connections}
 
     async def _read(self, ws):
         raw = await asyncio.wait_for(ws.recv(), 20)
@@ -98,9 +138,17 @@ class PacedTTSFixture:
                 record.cancelled = True
 
     async def _serve(self, ws):
-        # No configurable bind address, no real key accepted, bounded work.
-        if (ws.request.path != PATH or ws.request.headers.get_all("Authorization")
-                or self.connections >= 16 or self.active_connections >= 4):
+        # No configurable bind address; only a synthetic staging key or,
+        # in offline mode, the absence of an Authorization header is accepted.
+        auth = ws.request.headers.get_all("Authorization")
+        if self._expected_bearer is None:
+            valid_auth = not auth
+        else:
+            valid_auth = len(auth) == 1 and compare_digest(
+                auth[0].encode("utf-8", errors="surrogatepass"), self._expected_bearer)
+        if (ws.request.path != PATH or not valid_auth
+                or self.connections >= self.max_connections
+                or self.active_connections >= self.max_active):
             self.rejected += 1
             await ws.close(code=1008)
             return
@@ -139,6 +187,8 @@ class PacedTTSFixture:
                     text_count += 1
                     total_chars += len(value)
                     if task is None:
+                        if len(self.utterances) >= self.max_utterances:
+                            raise ValueError
                         record = Utterance(connection, index)
                         self.utterances.append(record)
                         eof = asyncio.Event()

@@ -173,7 +173,7 @@ V04 的报告 `checks` 按 positive_/negative_ 分别记录 `fixture_samples`、
 
 V04 真实语音测试必须观察到旧回复仍在生成，而不是客户端仍有待播放的音频。高吞吐 TTS 可能在测试语音尚未送完时就产生大量 PCM；每回复 15 秒输出预算依然是硬退出边界，不提高上限、不加速送入录音、不通过延迟 ACK 模拟仍在生成。
 
-`scripts/realtime_paced_tts_fixture.py` 提供进程内异步 context `PacedTTSFixture`，仅监听 127.0.0.1 临时端口，向真实 vLLM TTS adapter 提供确定性的 24kHz 单声道 PCM16 测试信号而非可听懂的语音；不读取真实凭据、文本或用户 WAV、不提供部署命令。默认 8 秒流式输出，按单调时钟定速发出 PCM 分片，严格终态和 utterance 关联。实际 Worker 回归验证中途取消、停止旧数据及新请求续用；仅离线验证传输边界，不模拟或宣称通过真实 VAD、ASR、Interruption Judge、GPU 或物理播放。
+`scripts/realtime_paced_tts_fixture.py` 提供进程内异步 context `PacedTTSFixture`，仅监听 127.0.0.1 临时端口，向真实 vLLM TTS adapter 提供确定性的 24kHz 单声道 PCM16 测试信号而非可听懂的语音；不使用真实凭据或用户 WAV，不储存输入正文。默认离线8秒流式输出，按单调时钟定速发出 PCM 分片，严格终态和 utterance 关联。实际 Worker 回归验证中途取消、停止旧数据及新请求续用；仅离线验证传输边界，不模拟或宣称通过真实 VAD、ASR、Interruption Judge、GPU 或物理播放。
 
 ```sh
 # 在已安装 Native transport CI 固定依赖的独立测试 Python 环境执行
@@ -181,7 +181,33 @@ PYTHONPATH=plugins OMNI_OTEL_ENABLED=0 python -B -m unittest discover -s tests -
 python -B -m unittest discover -s tests -p 'test_realtime_acceptance_interrupt.py' -v
 ```
 
-真实 V04 后续需要经负责人明确批准的独立 staging：受控定速 TTS route 与真实 Gateway、Native、流式 ASR 和 Judge，不改业务 App、不用真实供应商凭据发给夹具。此离线工具本身不暴露服务或更改 route，因此不视为正负对照真实验收。原 V04 断言与安全预算不变。
+### V04 受控真实链路专项（只在专用测试环境执行）
+
+要求当前部署的 API TTS Worker 与操作者终端为同一台 Linux 宿主机，且实际容器使用仓库 compose 的 `network_mode: host`。先用只读命令确认：`docker inspect omniduplex-stages-tts-api-1 --format '{{.HostConfig.NetworkMode}}'` 预期 `host`。其他部署拓扑、远程 Worker 或不同网络命名空间不适用，不开放公网监听或变更容器网络。
+
+1. 在宿主机第一终端使用已有离线测试 Python 环境启动专用 fixture（不启动/重启任何业务容器）：
+
+   ```sh
+   ~/.venvs/omniduplex-offline-test/bin/python scripts/realtime-v04-tts-fixture.py --confirm-staging
+   ```
+
+   本次 fixture 只监听127.0.0.1随机端口、要求单次独立测试 Token（只向本地交互终端展示一次），输出确定性24k mono PCM16测试信号（不是语音合成质量测试），固定9秒/20ms、至多4次 utterance、8条授权连接、2并发、10分钟总生命周期。根据终端显示的地址/Token配置测试 Provider，不传入实际供应商密钥；不把 Token 发到聊天、仓库、日志或命令行。默认离线 fixture 仍拒绝任意 Authorization。
+
+2. Console「模型供应商」新增一个明确命名 `V04 测试夹具` 的独立 vLLM Provider，Base URL=上一步显示的 `http://127.0.0.1:<临时端口>/v1`，API Key=该次专用 Token。启用 TTS 模型 ID `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，voice=`vivian`，language=`Chinese`，合成 instructions 留空。不要修改已有业务 Provider，不要用测试夹具试听或绑定其他应用。Console容器无需实际访问该地址：负责真实合成的是同宿主机的 API TTS Worker；不要执行依赖 Console 自身网络的模型目录/试听探测。
+
+3. 只在专用 API 测试 App（现有 `OD_PERF_API_KEY` 所属且未接生产流量）暂时绑定该 TTS Provider/模型/音色；记录原测试App TTS配置以便恢复。ASR 保持真实 STREAM-ASR（例如 `seed-asr-realtime-2.0`）、Response Judge 保持真实本地模型、LLM保持正常配置，支持客户端覆盖语义打断策略、无外部MCP。ASR 必须具备可观察的前置 partial；若实际未出现，不将 BLOCKED 算作通过。没有更改任何生产 App 的要求。
+
+4. 第一终端保持 fixture 运行。在第二终端复用已经配置的 `.env.test` 的独立 API Test Key、正负两段 WAV及准确参考转写和原预算；可先预览：
+
+   ```sh
+   OD_TEST_RUN=0 OD_ACCEPTANCE_SUITE=interrupt ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+   # 明确授权真实 ASR/Judge/LLM（供应商仍可能计费）后启动恰好一轮专项
+   OD_ACCEPTANCE_SUITE=interrupt ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+   ```
+
+   原 V04 正例必须在同一输入 precommit partial 后且旧生成仍活跃观察到提前取消，再继续同一输入并取得新有声完整回复；负例必须同ID恢复且旧PCM继续、正常完成。仍为4次生成机会/2连接与每回复15秒硬上限，证据不足BLOCKED、不自动重试。若首次试验失败/阻塞，先分析报告与 fixture 安全统计，不盲目补跑。退出 fixture 后须核对仅为本次测试的汇总：预期 `accepted_utterances=3`、`cancelled_utterances=1`、`completed_utterances=2`、`rejected=0`、`active_connections=0`（正例旧回复取消1次，正例新回复及负例旧回复完成2次）；若计数不符或没有任何授权连接，不能把 runner PASS 当作受控 TTS 链路已证明。实际 TTS 是受控夹具而非真实供应商；其余真实链路语义判别的证据可测试，未覆盖物理播放、真实TTS质量/速度、GPU吞吐或真实故障。
+
+5. 无论 PASS/FAIL，先退出第一终端的 fixture（Ctrl-C，或等待其有限生命周期自动退出）；还原专用测试App的原TTS配置，停用本次测试 Provider或删除本次专用凭据。确认临时监听已结束，不需要任何生产容器重启。之后普通性能测试使用恢复后的真实 TTS 配置。
 
 ### R01 离线故障隔离（不向真实 Provider 注入故障）
 
