@@ -69,6 +69,13 @@ TTS_TIMING_FIELDS = (
     "resolver_server_input_ms", "resolver_server_return_ms", "resolver_server_encode_ms",
     "resolver_server_handler_ms", "resolver_body_bytes",
 )
+RESOLVER_TIMING_FIELDS = (
+    "cache_wait_start_ms", "cache_wait_end_ms", "http_dispatch_ms",
+    "tcp_start_ms", "tcp_end_ms", "tls_start_ms", "tls_end_ms",
+    "request_sent_ms", "headers_ms", "body_ms", "validated_ms", "total_ms",
+    "server_queue_ms", "server_lookup_ms", "server_input_ms", "server_return_ms",
+    "server_encode_ms", "server_handler_ms", "body_bytes",
+)
 RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
 _MAX_TEXT, _MAX_MESSAGE = 2048, 512
 DEFAULT_OTLP_BASE = "http://127.0.0.1:4318"
@@ -557,11 +564,7 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
                 if type(value) is int and 0 <= value <= (2**20 if key == "resolver_body_bytes" else 86_400_000):
                     attrs["omniduplex.tts_" + key] = value
         if event == "provider.resolver.timing.finished" and component in ("asr", "llm") and type(timing) is dict:
-            for key in ("cache_wait_start_ms", "cache_wait_end_ms", "http_dispatch_ms",
-                        "tcp_start_ms", "tcp_end_ms", "tls_start_ms", "tls_end_ms",
-                        "request_sent_ms", "headers_ms", "body_ms", "validated_ms", "total_ms",
-                        "server_queue_ms", "server_lookup_ms", "server_input_ms", "server_return_ms",
-                        "server_encode_ms", "server_handler_ms", "body_bytes"):
+            for key in RESOLVER_TIMING_FIELDS:
                 value = timing.get(key)
                 if type(value) is int and 0 <= value <= (2**20 if key == "body_bytes" else 86_400_000):
                     attrs["omniduplex.resolver_" + key] = value

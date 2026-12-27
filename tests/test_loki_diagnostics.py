@@ -44,6 +44,24 @@ class QueryTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", str(safe))
         self.assertNotIn("omniduplex_tts_first_pcm_ms", query.selected_fields(fields, None))
 
+    def test_resolver_timing_allowlisted_only(self):
+        fields = dict(service_name="omniduplex-asr-api",
+                      omniduplex_event="provider.resolver.timing.finished",
+                      omniduplex_resolver_cache_wait_end_ms="2",
+                      omniduplex_resolver_body_bytes="0",
+                      omniduplex_resolver_server_lookup_ms="8",
+                      omniduplex_resolver_server_handler_ms="-1",
+                      omniduplex_resolver_private="PRIVATE")
+        safe = query.selected_fields(fields, None, trusted_event=True)
+        self.assertEqual(safe["omniduplex_resolver_cache_wait_end_ms"], 2)
+        self.assertEqual(safe["omniduplex_resolver_body_bytes"], 0)
+        self.assertEqual(safe["omniduplex_resolver_server_lookup_ms"], 8)
+        self.assertNotIn("omniduplex_resolver_server_handler_ms", safe)
+        self.assertNotIn("PRIVATE", str(safe))
+        self.assertNotIn("omniduplex_resolver_body_bytes", query.selected_fields(fields,None))
+        fields["service_name"] = "omniduplex-tts-api"
+        self.assertNotIn("omniduplex_resolver_body_bytes", query.selected_fields(fields,None,trusted_event=True))
+
     def setUp(self):
         self.seen = []
         self.status = 200
