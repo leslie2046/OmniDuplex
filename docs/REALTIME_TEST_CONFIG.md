@@ -1,6 +1,6 @@
 # Realtime 自动测试：共享配置与单命令入口
 
-两个独立测试程序共享仓库根目录的本地 `.env.test`，配置一次后无需重复传参。两者仅使用统一 Realtime od-v2 协议，自动拼接受限的协议和诊断参数，不新增部署或测试环境变量。必须同步升级服务端及测试脚本，旧协议不受支持。报告 v2 新增按方向/事件类型的 JSON 消息数和 UTF-8 字节（上行发送尝试，不含 WS/TLS），不记录原始内容。前者验证功能及协议，后者对比性能；通过一个不能代替另一个。
+两个独立测试程序共享仓库根目录的本地 `.env.test`，配置一次后无需重复传参。两者仅使用统一 Realtime od-v2 协议，自动拼接受限的协议和诊断参数，不新增部署环境变量；扩展验收套件仅新增下表中本地测试进程配置。必须同步升级服务端及测试脚本，旧协议不受支持。报告 v2 新增按方向/事件类型的 JSON 消息数和 UTF-8 字节（上行发送尝试，不含 WS/TLS），不记录原始内容。前者验证功能及协议，后者对比性能；通过一个不能代替另一个。
 
 ## 首次配置
 
@@ -17,6 +17,10 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | --- | --- |
 | `OD_TEST_ENDPOINT` | 专用测试 Gateway 的完整 Realtime URL，如 `wss://test.example.invalid/v1/realtime`；替换为自己的已授权测试目标。 |
 | `OD_PERF_LOCAL_KEY` / `OD_PERF_API_KEY` | 两个不同的测试应用 SDK API Key，分别绑定本地和 API 模型。默认双组性能测试需要两把；`OD_PERF_PROFILE=api` / `local` 只需所选 Key。 |
+| `OD_ACCEPTANCE_VOICE_API_KEY` | 可选专用语音 App SDK Key（P04/V01/V03）；未配置沿用功能验收 Key。应用须开放语音输出/16k输入。 |
+| `OD_ACCEPTANCE_STREAMING_API_KEY` / `OD_ACCEPTANCE_BATCH_API_KEY` | V02 必填、不同的已配置流式/非流式 ASR 专用应用 SDK Key；根据实际 partial 行为判断，不由 Key 推断模型身份。 |
+| `OD_ACCEPTANCE_VOICE_WAV` / `OD_ACCEPTANCE_VOICE_EXPECTED_ASR` | V01/V02：操作者授权的非敏感、固定 16kHz 单声道 PCM16 WAV 0.3–10秒及标准识别文本，单句，裁掉多余静音；脚本加入3.5秒尾静音。缺少 fixture 或路由 Key 时实测预检阻塞，零网络请求。 |
+| `OD_ACCEPTANCE_TOOL_API_KEY` | 可选 F01 专用客户端 Function Calling App SDK Key；无外部 MCP；未设置使用主功能 Key。 |
 | `OD_REALTIME_TEST_API_KEY` | 功能验收使用的测试应用 Key；留空时使用 `OD_PERF_LOCAL_KEY`。只做功能验收时一把即可。 |
 | `OD_PERF_PROFILE` | 性能测试范围：`both`（默认，两组分别测试）、`local` 或 `api`（只测试所选应用）。不改验收 runner；进程环境覆盖 `.env.test`。 |
 | `OD_PERF_WAV` / `OD_PERF_SPEECH_END_SAMPLE` | 性能测试 WAV 路径、最后语音采样点的后一采样索引；按实际音频标注填写，不能猜测。16kHz mono PCM16。 |
@@ -24,7 +28,8 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | `OD_TEST_MODE` | 功能验收报告的环境声明（staging 或 live）；仅声明，不会自动部署测试后端。 |
 | `OD_TEST_REPORT_DIR` | 两个程序的报告父目录，默认 `test-results`。不把环境或凭据写入报告。 |
 
-其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 预计 4 轮，性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
+其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。`capacity` 专用单槽不能混入 full。
+性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
 
 ## 执行
 

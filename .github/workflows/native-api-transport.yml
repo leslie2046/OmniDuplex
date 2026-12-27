@@ -27,6 +27,12 @@ on:
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'plugins/omniduplex_native/patch_realtime_wire.py'
       - 'tests/test_realtime_wire_projection.py'
+      - 'scripts/realtime-acceptance.py'
+      - 'scripts/realtime_acceptance_tools.py'
+      - 'scripts/realtime_acceptance_voice.py'
+      - 'tests/test_realtime_acceptance_voice.py'
+      - 'tests/test_realtime_acceptance_tools.py'
+      - 'console/backend/app/wire_profile.py'
       - 'plugins/omniduplex_native/*barge_gate.py'
       - 'plugins/omniduplex_native/pcm.py'
       - 'plugins/omniduplex_native/streaming_asr.py'
@@ -137,6 +143,8 @@ jobs:
           python -m omniduplex_native.patch_realtime_wire
           python -m omniduplex_native.patch_realtime_wire
           OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_realtime_wire_projection.py -v
+          OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_realtime_acceptance_tools.py -v
+          OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_realtime_acceptance_voice.py -v
           OMNI_ASR_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_managed_streaming_asr_head.py -v
           OMNI_BARGE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_barge_gate.py -v
           OMNI_TTS_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_tts_stream.py -v

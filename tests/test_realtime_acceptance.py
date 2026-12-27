@@ -243,6 +243,18 @@ class ContractTests(unittest.TestCase):
         runner.validate_url("wss://example.com/v1/realtime")
         runner.validate_url("ws://127.0.0.1:1234/v1/realtime?model=cascade")
 
+    def test_expanded_suite_budgets_preserve_smoke(self):
+        cases, turns, conns = runner.prepare(args_for("--suite", "smoke"))
+        self.assertEqual((cases,turns,conns),(("P01","T01","C01","P02"),4,8))
+        for suite, turns, conns in (("protocol",0,11),("voice",5,4),("tools",2,1),("full",11,19)):
+            args = args_for("--suite",suite,"--max-turns",str(turns),"--max-connections",str(conns))
+            chosen, planned_turns, planned_conns = runner.prepare(args)
+            self.assertEqual((planned_turns,planned_conns),(turns,conns))
+            self.assertNotIn("C03",chosen)
+            self.assertNotIn("C02",chosen)
+        with self.assertRaises(runner.PlanOverBudget):
+            runner.prepare(args_for("--suite","full"))
+
     def test_invalid_json(self):
         for raw in (b"binary", '{"type":"x","type":"y"}', '{"type":"x","bad":NaN}', "null", "{}"):
             with self.assertRaises(runner.CheckError):
@@ -328,6 +340,89 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(KEY, json.dumps(report))
         self.assertNotIn(SECRET, json.dumps(report))
         return code, report
+
+    async def test_voice_preflight_blocks_all_network_before_any_case(self):
+        fixture=Fixture()
+        code,report=await self.run_fixture(fixture,"--case","P01","--case","V01")
+        self.assertEqual(code,2,report)
+        self.assertEqual(report["reason"],"voice_fixture_required")
+        self.assertEqual(fixture.connections,0)
+        self.assertEqual(report["actual_connection_attempts"],0)
+        self.assertEqual(report["actual_turn_send_attempts"],0)
+
+    async def test_protocol_parameter_and_silence_probes(self):
+        class ProtocolFixture:
+            def __init__(self, fault=None):
+                self.fault, self.active, self.frames, self.requests = fault, 0, 0, 0
+                self.serial = 0
+            async def __call__(self, ws):
+                query = parse_qs(urlsplit(ws.request.path).query)
+                if query.get("protocol") == ["legacy"] and self.fault != "legacy_accepted":
+                    await ws.close(code=1008)
+                    return
+                self.active += 1
+                self.serial += 1
+                sid = f"fixture-{self.serial}"
+                async def send(kind, **fields):
+                    await ws.send(json.dumps({"type":kind, **fields}))
+                try:
+                    if query.get("protocol") == ["legacy"]:
+                        await send("session.created", session={"id":sid})
+                    async for raw in ws:
+                        e = json.loads(raw)
+                        kind = e["type"]
+                        if kind == "session.update":
+                            config = e["session"]
+                            bad = (config.get("type") != "realtime" or
+                                   config.get("extra_body",{}).get("acceptance_unknown_option") or
+                                   config.get("audio",{}).get("input",{}).get("format",{}).get("rate") == 24000)
+                            if bad and self.fault != "invalid_parameter_accepted":
+                                await ws.close(code=1008)
+                                return
+                            session = {**config,"id":sid}
+                            await send("session.created",session=session)
+                            if self.fault == "missing_format" and "audio" in session:
+                                del session["audio"]
+                            await send("session.updated",session=session)
+                        elif kind == "input_audio_buffer.append":
+                            self.frames += 1
+                            assert len(__import__("base64").b64decode(e["audio"])) == 640
+                            if self.fault == "silent_listen":
+                                await send("response.listen",response={"metadata":{"reason":"silence_or_noise"}})
+                        elif kind == "input_audio_buffer.clear":
+                            if self.fault != "missing_clear_ack":
+                                await send("input_audio_buffer.cleared")
+                        elif kind == "session.close":
+                            await send("session.closed", session_id=sid,reason="client_close")
+                            await ws.close(code=1000)
+                            return
+                        elif kind == "response.create":
+                            self.requests += 1
+                            raise AssertionError("unexpected model request")
+                except ConnectionClosed:
+                    pass
+                finally:
+                    self.active -= 1
+        fixture = ProtocolFixture()
+        code,report = await self.run_fixture(fixture,"--case","P03","--case","P04","--max-turns","0")
+        self.assertEqual(code,0,report)
+        self.assertEqual(fixture.frames,50)
+        self.assertEqual(report["actual_connection_attempts"],6)
+        self.assertEqual(report["actual_turn_send_attempts"],0)
+        self.assertEqual(fixture.requests,0)
+        for fault, case, expected, exit_code in (
+            ("legacy_accepted","P03","legacy_protocol_accepted",1),
+            ("invalid_parameter_accepted","P03","invalid_session_accepted",1),
+            ("silent_listen","P04","silence_generated_event",1),
+            ("missing_format","P04","audio_format_unconfirmed",2),
+            ("missing_clear_ack","P04","case_timeout",1),
+        ):
+            with self.subTest(fault=fault):
+                fixture=ProtocolFixture(fault)
+                code,report=await self.run_fixture(fixture,"--case",case,"--max-turns","0","--timeout","3")
+                self.assertEqual(code,exit_code,report)
+                self.assertEqual(report["cases"][0]["reason"],expected)
+                self.assertEqual(fixture.requests,0)
 
     async def test_smoke_real_ws_fixture(self):
         fixture = Fixture()
