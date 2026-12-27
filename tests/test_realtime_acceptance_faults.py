@@ -111,6 +111,51 @@ class MockWire:
                 raise
 
 
+class StagingPreconditions(unittest.IsolatedAsyncioTestCase):
+    def test_preflight_dedicated_key_and_mode(self):
+        from scripts import realtime_acceptance_r01 as live
+        args=dict(mode="staging",confirmed=1,api_key=KEY,
+                  reserved_keys=("od_sk_other_fixture",),token="od_fixture_"+"0123456789abcdef"*4,
+                  port=18198,require=api.require)
+        self.assertEqual(live.preflight(**args).port,18198)
+        for overrides,reason in [
+            ({"mode":"live"},"r01_fixture_route_unconfirmed"),
+            ({"confirmed":0},"r01_fixture_route_unconfirmed"),
+            ({"reserved_keys":(KEY,)},"r01_dedicated_fixture_app_key_required"),
+            ({"token":"od_fixture_"+"0"*64},"r01_fixture_token_required"),
+            ({"port":0},"r01_fixture_port_invalid")]:
+            with self.subTest(overrides=overrides),self.assertRaisesRegex(api.CheckError,reason):
+                live.preflight(**{**args,**overrides})
+
+    async def test_wrong_route_even_matching_probe_cannot_start_fault(self):
+        from scripts import realtime_acceptance_r01 as live
+        from contextlib import asynccontextmanager
+        calls=[]
+        session=Box(session_id="staging-test",session_readback={"max_tokens":64},strict_cancel_tail=False)
+        async def turn(prompt,expected,**kw):
+            # Model might echo the right answer; no authenticated fixture proof.
+            calls.append(prompt)
+        session.turn=turn
+        @asynccontextmanager
+        async def fake_session(*args,**kwargs):
+            yield session
+        fixture=Box(probe_prompt="synthetic",probe_answer="answer",probe_observed=lambda:False,
+                    summary=lambda:{"complete":False})
+        class ClosedFixture:
+            async def __aenter__(self): return fixture
+            async def __aexit__(self,*exc): pass
+        # The instance, not its returned context value, owns the proof methods.
+        for k,v in vars(fixture).items(): setattr(ClosedFixture,k,staticmethod(v) if callable(v) else v)
+        runner=Box(session=fake_session,r01_config=live.Configuration(KEY,"not-a-real-token",18198))
+        ev=api.Evidence()
+        with patch.object(live,"R01ProviderFixture",return_value=ClosedFixture()):
+            with self.assertRaisesRegex(api.CheckError,"r01_fixture_route_proof_missing"):
+                await live.run_case(runner,ev,api)
+        self.assertEqual(calls,["synthetic"])
+        self.assertFalse(ev.checks["real_supplier_fault_verified"])
+        self.assertNotIn("controlled_provider_fault_verified",ev.checks)
+
+
 class WireRecovery(unittest.IsolatedAsyncioTestCase):
     async def run_fixture(self, fault=None):
         from websockets.asyncio.server import serve
@@ -406,6 +451,101 @@ class ProductionFaultPath(unittest.IsolatedAsyncioTestCase):
                     task.cancel()
                     await asyncio.gather(task,return_exceptions=True)
                     await stage.aclose()
+
+    async def test_staging_controlled_fixture_actual_sdk_gateway_native_adapter(self):
+        from scripts import realtime_acceptance_r01 as live
+        from realtime_r01_provider_fixture import R01ProviderFixture
+        from websockets.asyncio.server import serve
+        from websockets.exceptions import ConnectionClosed
+        from omniduplex_native.api_llm import ApiLLMConfig
+        from omniduplex_native.api_stage_client import ApiStageClient
+        sys.path.insert(0,str(ROOT/"console/backend"))
+        from app import gateway
+        from app.config import Settings
+
+        native=load_native(os.environ["OMNI_WIRE_PINNED_SOURCE"])
+        cfg=Settings(_env_file=None,database_url="postgresql+psycopg://fixture-db",
+                     origin="https://example.org",oidc_issuer="https://issuer.example.org",
+                     oidc_client_id="fixture-client",oidc_client_secret="fixture-secret",
+                     shared_cascade=True,cascade_upstream="ws://native-fixture/v1/realtime",
+                     cascade_managed_upstream="ws://native-fixture/v1/realtime",
+                     cascade_route_secret="x"*32,api_llm_resolve_token="y"*32,
+                     api_asr_resolve_token="z"*32,api_tts_resolve_token="w"*32,mcp_executor_enabled=False)
+        ownership={}
+        upstreams=[]
+        created=[]
+        stage=task=None
+        failure_seen=asyncio.Event()
+        token="od_fixture_"+"0123456789abcdef"*4
+        def fixture_factory(key,**kw):
+            # Ephemeral chosen loopback port only for this in-process test.
+            import socket
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                kw["port"]=sock.getsockname()[1]
+            fixture=R01ProviderFixture(key,**kw)
+            created.append(fixture)
+            return fixture
+        async def dispatch():
+            while True:
+                stage_event=await stage.get_output_async()
+                if ownership[stage_event.request_id].output(stage_event):
+                    del ownership[stage_event.request_id]
+        async def handler(ws):
+            nonlocal stage,task
+            if stage is None:
+                from realtime_r01_provider_fixture import MODEL
+                stage=ApiStageClient(ApiLLMConfig(created[0].base_url,MODEL,api_key=token,
+                                                  timeout=10,provider="xinference"))
+                task=asyncio.create_task(dispatch())
+            sid=f"fixture-native-live-{len(upstreams)}"
+            upstream=NativeMockUpstream(sid,native,stage,ownership,failure_seen,partial=False)
+            upstreams.append(upstream)
+            grant=gateway.Grant(sid,1,"fixture-app",1,"cascade",cfg.cascade_managed_upstream,
+                                "fixture-api-key",None,
+                                binding=Box(worker_route="managed-fixture",connection_ref="model:fixture",
+                                            model_id="fixture",provider_name="Fixture"))
+            async def receive():
+                try:
+                    return {"type":"websocket.receive","text":await ws.recv()}
+                except ConnectionClosed:
+                    return {"type":"websocket.disconnect"}
+            async def send_json(event):
+                await ws.send(json.dumps(event))
+            reason,code=await gateway.relay(Box(receive=receive,send_text=ws.send,send_json=send_json),
+                                               upstream,None,cfg,grant)
+            await ws.close(code,reason)
+        def make_trace(*args,**kwargs):
+            return Mock(close=AsyncMock(),drain=Mock(return_value=[]),drain_latency=Mock(return_value=[]))
+        try:
+            with (patch.object(gateway,"TraceWriter",side_effect=make_trace),
+                  patch.object(gateway,"still_authorized",return_value=True),
+                  patch.object(gateway,"renew",return_value=True),
+                  patch.object(live,"R01ProviderFixture",side_effect=fixture_factory)):
+                async with serve(handler,"127.0.0.1",0) as server:
+                    runner=local_runner(server.sockets[0].getsockname()[1],peer=True)
+                    runner.budget.max_turns=4
+                    runner.args.timeout=20
+                    runner.r01_config=live.Configuration(KEY,token,18198)
+                    ev=api.Evidence()
+                    async with asyncio.timeout(20):
+                        await live.run_case(runner,ev,api)
+            self.assertTrue(ev.checks["controlled_provider_fault_verified"])
+            self.assertTrue(ev.checks["peer_stream_survived_fault"])
+            self.assertTrue(ev.checks["same_socket_recovered"])
+            self.assertFalse(ev.checks["real_supplier_fault_verified"])
+            self.assertEqual((runner.budget.connections,runner.budget.turns,ev.graceful_close_acks),(2,4,2))
+            self.assertEqual(len(upstreams),2)
+            self.assertFalse(ownership)
+            self.assertFalse(stage._active)
+            self.assertTrue(all(u.closed for u in upstreams))
+            self.assertNotIn(token,json.dumps(ev.checks))
+        finally:
+            if task:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+            if stage:
+                await stage.aclose()
 
     async def test_mock_http_error_then_recovery_and_peer(self):
         await self.exercise(False)

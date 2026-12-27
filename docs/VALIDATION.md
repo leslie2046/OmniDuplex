@@ -167,7 +167,7 @@ python scripts/realtime-acceptance.py \
 | F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。新增统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，16个现场已实现用例及明确未覆盖 R01、独立 R01 离线结果。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。真实供应商故障注入与量化放行仍不在在线 runner 范围。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。新增统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，17个现场用例（R01 为受控模拟供应商），独立 R01 离线结果。既有 smoke 通过不覆盖语音和工具专项。
 
 ### V04 定速输出离线夹具（不调用真实 TTS）
 
@@ -226,7 +226,7 @@ OMNI_R01_GATEWAY_FIXTURE=1 OMNI_WIRE_PINNED_SOURCE=<pinned-vllm_omni-dir> \
 PYTHONPATH=plugins:. python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
 ```
 
-R01 不提供真实网络故障注入 CLI；实际 Provider 故障/模型与生产资源恢复仍需另行明确授权的隔离测试环境。
+R01 不提供真实供应商故障注入 CLI；新增专用 mock-provider 现场集成使用真实部署服务及受控 HTTP503，配置与证据见 [R01 专用模拟 LLM](REALTIME_TEST_CONFIG.md#r01-专用模拟-llm-的一次配置)。实际供应商、生产故障仍未验证。
 C03 仅验证同一客户端观察到的并发取消、peer持续生成和会话恢复；#322 性能保持独立。
 
 ### V05 连续语音 / 播放回执回归

@@ -385,8 +385,8 @@ class ContractTests(unittest.TestCase):
         args=args_for("--suite","all","--expect-capacity","5","--max-turns","auto",
                       "--max-connections","auto","--timeout","60","--global-timeout","300")
         cases,turns,conns=runner.prepare(args)
-        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(23,41,23,41))
-        self.assertEqual(cases[-2:],("P02","R01"))
+        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(27,43,27,43))
+        self.assertEqual(cases[-3:],("R01","V04","P02"))
         self.assertEqual(runner.report_base(args,cases,turns,conns)["profile"],"cascade-unified")
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","all","--expect-capacity","5",
@@ -398,7 +398,7 @@ class ContractTests(unittest.TestCase):
             runner.prepare(args_for("--suite","smoke","--max-turns","auto"))
 
     def test_unified_capacity_ten_and_hard_bounds(self):
-        for n,parallel,turns,connections in ((8,2,23,47),(10,2,23,51),(16,8,29,69)):
+        for n,parallel,turns,connections in ((8,2,27,49),(10,2,27,53),(16,8,33,71)):
             with self.subTest(n=n,parallel=parallel):
                 args=args_for("--suite","all","--expect-capacity",str(n),"--parallel",str(parallel),
                               "--max-turns","auto","--max-connections","auto")
@@ -414,7 +414,7 @@ class ContractTests(unittest.TestCase):
                 runner.prepare(args)
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","all","--expect-capacity","16","--max-turns","auto",
-                                    "--max-connections","70"))
+                                    "--max-connections","72"))
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","smoke","--max-connections","65"))
 

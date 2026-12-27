@@ -45,7 +45,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 - **R02 / recovery**：同样必须是独立、空闲且实际网关会话上限为 N（1–16）的 staging 目标；以下是 N=1 示例；不要求另外把 Native Head 或 Stage 并发设为1。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入；若仍收到 Gateway capacity_exhausted/1013，或在未取得 session.created 时收到明确 Native Head `resource_exhausted`（精确 `duplex_session_capacity_exhausted: limit=N`，只允许在异常断开后），在35秒观察窗口后再尝试一次。首次占槽拒绝仍必须是 Gateway/1013；其他错误不算已知暂态。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
 - **V04 / interrupt**：沿用 API App 的流式 ASR、允许客户端覆盖且支持语义打断，独立 SDK 会话明确协商语义策略；最多4次生成机会、2连接（2次显式 create，另外2次保留自动语音机会预算）。需两份用户授权、不同的16kHz mono PCM16 WAV 0.3–10秒及对应实际转写：`OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR`、`OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR`。正例明确要求停止旧回复并提出新问题（例如“等一下，我有个新问题……”）；负例为附和或请继续（例如“嗯，我在听，请继续。”）。使用实际录音的准确文本，不猜测标准值。两段均应给真实 partial 和仍活跃的旧生成留出时间；没有观察到所需重叠时 BLOCKED、不自动加长提示或补跑。严格验证同一输入的提前取消、新语音回复和负例不中断；仅客户端协议/合成 PCM 证据，不证明物理播放、私有 Judge KEEP/WAIT 分类或量化误断率。真实 fixture 未配置时网络前 BLOCKED。
 - **V05 / playback**：复用 Local App 的现有非流式 ASR WAV/参考转写，不新增 Key 或音频配置。两轮语音、同一连接，每轮最多15秒回复 PCM，先验证上一轮完整生成、最终累计 SDK 播放 ACK，再开始下一次录音，禁止迟到旧输出；只验证可观察的回执与下一轮生命周期，不代表物理扬声器已经播完。运行 `OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py`，若需要更长的观察时限可使用现有 per-case timeout（例如60s），不提高生成预算。
-- **R01**：故障隔离使用独立 localhost HTTP/SSE 确定性 fixture（见 VALIDATION），真实 Provider 故障验证仍需专用可安全受控的测试环境；没有通过故意错误密钥或生产注入的在线入口。
+- **R01 / fault**：专用 staging App 与受控 localhost HTTP/SSE 模拟 LLM，验证实际部署 Gateway/Native/API LLM Worker 的故障隔离（配置见下文）。离线回归仍独立；不验证真实供应商宕机或生产故障。
 
 其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。独立 `capacity` 不混入原 full；新版 `all` 支持实际容量 N。
 V04 在高吞吐真实 TTS 超过安全观察窗口时，可按 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 在同宿主机启动短时、仅 loopback、专用凭据的测试 TTS fixture；只更改专用测试 App 的 TTS 绑定并在测试后恢复。保持真实 ASR/Judge/LLM 和原预算；不要求增加 `.env.test` 变量或真实供应商凭据。
@@ -96,7 +96,7 @@ OD_ACCEPTANCE_MAX_CONNECTIONS=auto
 OD_ACCEPTANCE_TIMEOUT=60
 OD_ACCEPTANCE_GLOBAL_TIMEOUT=300
 ```
-容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划23轮、41连接；N=10、并发2时23轮、51连接。最大 N=16、并发8时全套最多29轮、69连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
+容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划27轮、43连接；N=10、并发2时27轮、53连接。最大 N=16、并发8时全套最多33轮、71连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
 
 V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真实 TTS（V02/性能不混入夹具）。一次配置如下：
 1. 在同一测试宿主机上的 Console 中，新建专用 vLLM TTS Provider，Base URL=`http://127.0.0.1:18199/v1`，API Key 由操作者本地生成（`python3 -c 'import secrets; print("od_fixture_"+secrets.token_hex(32))'`），勿提交仓库或发送聊天。模型、voice、language 与 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 相同。TTS Worker 必须在同一宿主机且使用 host 网络；无需在 Console 调用预览/刷新探测。不要对外暴露此地址。
@@ -107,10 +107,40 @@ V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真�
 ```sh
 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
 ```
-无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 目前运行16个已实现的现场用例；R01 真实供应商故障未验收，显式列 BLOCKED。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
+无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 运行17个现场用例（R01为受控模拟 Provider 的部署集成，不代表实际供应商故障）；R01 未配置单独阻塞，V04 的原有严格断言不变。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
 
 ### C03 并发取消（已实现，待真实验收）
 
 统一 all 自动运行 C03，复用既有基础测试 App/SDK Key、仅文本及允许客户端覆盖，无额外 Key/录音/定速 TTS。必须为独占 staging、至少两路会话容量。脚本请求每轮最多192输出 token（这是客户端请求，不代表实际供应商账单上限），最多3轮/2连接、无重试。双路分别收到非空、已关联的文本增量后立即只对 A 的 response_id 发 cancel；A 必须收到实际 Native 的 client_cancelled 终态，逐个校验取消时部分文本/终态与原 response/item，B 必须在 A 取消确认后继续同一原回复的非空增量并精确答完，A 同一 WebSocket 再次精确回答新校验码。两路完整生命周期与有限迟到输出窗口、后续旧ID围栏；不声称GPU调度或物理音频播放。无实际重叠或取消后 peer 增量证据时 BLOCKED，不因已有 response.created 而 PASS；仅已确认两路关闭、没有未知错误、所有尝试均有严格终态的一般证据不足可继续后续独立 all 项。独立 suite=cancel 可调试，仍需同一授权和3轮/2连接预算。未对真实模型实际执行。
 
 C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：一旦已发送关联 A response_id 的 cancel，Gateway 会过滤后续 granular `response.output_text.*` / `response.content_part.*` / `response.output_item.*`，仍转发原 `conversation.item.done` 与 `response.done`。因此仅已观察有效输出且确已定向取消的 A 接受这一终态组合；要求同一原 item/response、相互完全一致的终态快照、实际文本为已观察前缀的合法延伸、明确取消原因、无后续增量。B、恢复问答及普通回复仍严格要求完整生命周期。取消与正常完成竞态只能 BLOCKED，不能 PASS；报告以 `gateway_guarded_cancel_terminal` 布尔值标记这一合法投影。
+
+
+### R01 专用模拟 LLM 的一次配置
+
+仅在专用 staging Gateway、两路空闲会话的开发环境；实际 API LLM Worker 与 runner 同一 Linux 宿主机（`docker inspect omniduplex-stages-llm-api-1 --format '{{.HostConfig.NetworkMode}}'` 应为 `host`）。Console API 容器使用桥接网络，不能用它自身的 127.0.0.1 查询宿主机目录。每个 Provider preset 在同一 issuer 唯一，保留已有 vLLM/V04，不改真实供应商。仅在 **Xinference preset 未被业务使用** 时采用以下流程；若已绑定其他应用，停止，不覆盖现有配置。
+
+1. 在宿主机读取 Console API 所在 Docker 网络网关 IP：
+   ```sh
+   docker inspect omniduplex-console-api-1 --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{"\n"}}{{end}}'
+   ```
+   选择该 Console API 所连接的本机私有 Docker bridge 网关。禁止公共地址、任意网卡地址、0.0.0.0、域名；runner 验证显式指定的 RFC1918 地址实际分配给本机标准 Docker bridge。不修改防火墙或容器网络。
+2. 生成一次随机专用 Provider token（不要贴到聊天或仓库）：`printf 'od_fixture_%s\n' "$(openssl rand -hex 32)"`。先在原 .env.test（保留600权限）追加下列字段；端口18198默认，不必改。IP和token需填写实际值，App Key、确认值在配置后补齐：
+   ```dotenv
+   OD_ACCEPTANCE_R01_FIXTURE_HOST=
+   OD_ACCEPTANCE_R01_FIXTURE_TOKEN=
+   OD_ACCEPTANCE_FAULT_API_KEY=
+   OD_ACCEPTANCE_R01_FIXTURE_CONFIRMED=0
+   # OD_ACCEPTANCE_R01_FIXTURE_PORT=18198
+   ```
+3. 先启动一次临时只读目录（默认120秒；仅认证 GET /v1/models，不接受推理或故障注入）：
+   ```sh
+   ~/.venvs/omniduplex-test/bin/python scripts/realtime-r01-catalog-fixture.py --confirm-staging
+   ```
+   Console 选未被业务占用的 Xinference Provider，Base URL 为该命令显示的 `http://实际Docker网关IP:18198/v1`，API Key 为第2步 token。在“批量添加”中选择唯一模型 `qwen3.5`（LLM），保存/启用。该模型名仅为现有 Xinference-compatible 适配器的协议标识，不部署模型。若窗口超时，重新启动只读目录即可，无推理费用。设置完成退出目录（Ctrl-C）。
+4. 创建只用于 R01 的新 App，选择上述 LLM，仅文本输入/输出，允许客户端配置覆盖，关闭所有 MCP/Function 工具，不启用 thinking，系统提示词为空或精确为 `R01 isolated fixture; synthetic test only.`，最大输出64 tokens。生成独立 SDK Key填入 `OD_ACCEPTANCE_FAULT_API_KEY`，确认绑定正确后设 `OD_ACCEPTANCE_R01_FIXTURE_CONFIRMED=1`。应用不能用于业务，也不能复用普通/性能/V04 App 的 Key；App SDK Key 与 Provider token 不能互换。
+5. 已有 .env.test 执行/目标确认开关与 staging 保持原样。独立专项：
+   ```sh
+   OD_ACCEPTANCE_SUITE=fault OD_ACCEPTANCE_MAX_TURNS=auto OD_ACCEPTANCE_MAX_CONNECTIONS=auto ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+   ```
+   或原 all 无参命令按固定计划自动执行 R01。测试时仅在上述已验证本机私有 bridge 短期启动带鉴权的故障夹具、结束即停止，不接受任意对话或外部请求。总上限4次文本生成、2次建连、无ASR/TTS，无额外依赖。先用唯一随机校验回复及 fixture 鉴权计数证明实际路由，才执行一次 HTTP503；若误绑真实模型，低上限的路由探针本身可能产生一笔真实费用，立即停止、不触发故障、不重试。故障受真实部署 Gateway/Native/Worker 处理，要求另一路实际非空输出在故障前后继续、故障原WS恢复准确随机码、正确失败终态及无迟到输出、4次唯一请求和 fixture 完整统计。任何不一致不得 PASS。报告 `real_supplier_fault_verified=false`，即使受控 R01 通过也不证明实际供应商故障、真实模型或 GPU 故障。既有非法 SSE 离线回归不变。测试完保留 App 仅作专用测试或禁用，不把 fixture token 用到业务。

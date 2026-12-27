@@ -108,6 +108,7 @@ CASES = {
     "C02": ("single_slot_rejection_release", 0, 3),
     "C03": ("concurrent_cancel_peer_survival", 3, 2),
     "R02": ("detached_slot_recovery", 0, 4),
+    "R01": ("staging_fault_recovery", 4, 2),
     "V04": ("streaming_semantic_interruption", 4, 2),
     "V05": ("voice_playback_continuation", 2, 1),
 }
@@ -121,6 +122,7 @@ SUITES = {
     "tools": ("F01",),
     "history": ("T02",),
     "recovery": ("R02",),
+    "fault": ("R01",),
     "interrupt": ("V04",),
     "playback": ("V05",),
     # Keep the historic ten-case Full stable; All adds the independently
@@ -128,11 +130,10 @@ SUITES = {
     # the last actual network case because it deliberately disconnects.
     "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
     "all": ("P01", "P03", "C02", "R02", "P04", "T01", "T02", "C01", "C03",
-            "V01", "V02", "V03", "V05", "F01", "V04", "P02", "R01"),
+            "V01", "V02", "V03", "V05", "F01", "R01", "V04", "P02"),
 }
-PENDING_LIVE_NAMES = {"R01": "real_provider_fault_recovery"}
+PENDING_LIVE_NAMES = {}
 PENDING = {
-    "R01": "live provider fault injection (isolated fixture verification only)",
     "M01": "quantitative multi-sample performance gates",
 }
 
@@ -769,6 +770,9 @@ class Runner:
     async def concurrent_cancel_peer_survival(self, ev):
         await extension("realtime_acceptance_cancel").run_case(self, ev, sys.modules[__name__])
 
+    async def staging_fault_recovery(self, ev):
+        await extension("realtime_acceptance_r01").run_case(self, ev, sys.modules[__name__])
+
     async def single_slot_rejection_release(self, ev):
         await extension("realtime_acceptance_recovery").capacity_rejection_release(self, ev, sys.modules[__name__])
 
@@ -1109,6 +1113,9 @@ class Session:
                     first=at
                 if probe is not None and delta.strip():
                     probe.delta(rid,at)
+                    observer = getattr(probe, "observe_text", None)
+                    if observer is not None:
+                        observer("".join(chunks))
             elif kind in TEXT_DONE:
                 require(part_added and bool(chunks) and final is None and not part_done,"duplicate_text_done")
                 value=event.get("text")
@@ -1229,6 +1236,9 @@ def parser():
     p.add_argument("--expect-capacity", type=int, choices=range(1,MAX_DECLARED_CAPACITY+1))
     p.add_argument("--v04-fixture-confirmed", type=int, choices=(0,1), default=0)
     p.add_argument("--v04-fixture-port", type=int, default=18199)
+    p.add_argument("--r01-fixture-confirmed", type=int, choices=(0,1), default=0)
+    p.add_argument("--r01-fixture-port", type=int, default=18198)
+    p.add_argument("--r01-fixture-host", default="127.0.0.1")
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
     p.add_argument("--global-timeout", type=float, default=150)
     p.add_argument("--release-wait", type=float, default=2)
@@ -1256,6 +1266,8 @@ def prepare(args):
                 "unified_staging_required", blocked=True)
     if "C03" in cases:
         require(args.mode=="staging" or (args.dry_run and not args.mode), "c03_staging_required",blocked=True)
+    if "R01" in cases:
+        require(args.mode=="staging" or (args.dry_run and not args.mode), "r01_staging_required",blocked=True)
     capacity_range=range(1,MAX_DECLARED_CAPACITY+1)
     require(args.expect_capacity is None or args.expect_capacity in capacity_range,
             "declared_capacity_out_of_range",blocked=True)
@@ -1281,12 +1293,12 @@ def prepare(args):
     planned_conn = sum(case_connections(c) for c in cases)
     for attr, planned in (("max_turns", planned_turns), ("max_connections", planned_conn)):
         if getattr(args, attr) == "auto":
-            require(all_cases, "auto_budget_only_unified", blocked=True)
+            require(all_cases or cases == ("R01",), "auto_budget_only_unified", blocked=True)
             setattr(args, attr, planned)
     for value, lo, hi in ((args.timeout, 1, 180), (args.global_timeout, 1, 600),
-                          (args.release_wait, 0, 10), (args.max_turns, 0, 32),
-                          # All at N=16 and ordinary parallel limit=8 needs exactly 69 attempts with C03.
-                          (args.max_connections, 1, 69 if all_cases else 64)):
+                          (args.release_wait, 0, 10), (args.max_turns, 0, 33 if all_cases else 32),
+                          # All at N=16 and parallel8 needs 71 finite connections with R01.
+                          (args.max_connections, 1, 71 if all_cases else 64)):
         require(isinstance(value,(int,float)) and math.isfinite(value) and lo <= value <= hi,
                 "invalid_budget", blocked=True)
     if planned_turns > args.max_turns or planned_conn > args.max_connections:
@@ -1454,7 +1466,6 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
         all_cases = unified_all(args,cases)
         if all_cases:
-            blocked.update(R01="real_provider_fault_not_verified")
             n=args.expect_capacity
             if n is None:
                 blocked.update(C02="declared_capacity_required",R02="declared_capacity_required")
@@ -1465,6 +1476,19 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
             if (args.timeout < extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
                     or args.global_timeout < args.timeout):
                 blocked["R02"]="recovery_timeout_required"
+        if "R01" in cases:
+            try:
+                runner.r01_config = extension("realtime_acceptance_r01").preflight(
+                    mode=args.mode, confirmed=args.r01_fixture_confirmed,
+                    api_key=runner.voice_keys.get("fault"),
+                    reserved_keys=tuple(runner.voice_keys.get(k) for k in ("voice","streaming","interrupt")) + (runner.key, runner.voice_keys.get("_base_reserved")),
+                    token=runner.voice_keys.get("_r01_token"), port=args.r01_fixture_port, host=args.r01_fixture_host, require=require)
+                if all_cases and args.expect_capacity is not None and args.expect_capacity < 2:
+                    blocked["R01"]="declared_capacity_below_two"
+            except CheckError as exc:
+                if not all_cases or not exc.blocked:
+                    raise
+                blocked["R01"]=exc.code
         if "V04" in cases:
             try:
                 if all_cases:
@@ -1509,7 +1533,7 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
                 if independent and (local_precondition_block(result) or
                         (unified_all(args,cases) and case_id == "C03"
                          and extension("realtime_acceptance_cancel").safe_independent_block(result)) or
-                        (unified_all(args,cases) and case_id == "V04" and result["status"] == "BLOCKED"
+                        (unified_all(args,cases) and case_id in ("V04","R01") and result["status"] == "BLOCKED"
                          and result["attempts"]["connections"] == 0
                          and result["attempts"]["input_turns"] == 0)):
                     result["blocked_scope"] = "case"
@@ -1543,6 +1567,7 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
         report["implemented_online_passed"] = sum(r["status"]=="PASS" for r in online)
         report["implemented_online_total"] = sum(c in CASES for c in cases)
         report["unverified_live_cases"] = list(PENDING_LIVE_NAMES)
+        report["real_supplier_fault_verified"] = False
         states.update(r["status"] for r in report.get("offline_cases",[]))
     report["status"] = "FAIL" if "FAIL" in states else "BLOCKED" if "BLOCKED" in states else "PASS"
     if independent:
@@ -1632,6 +1657,14 @@ def main(argv=None):
         if unified_all(args,cases):
             voice_keys["interrupt"] = source.get(cfg.INTERRUPT_KEY,"")
             voice_keys["_fixture_token"] = source.get(cfg.V04_FIXTURE_TOKEN,"")
+        if "R01" in cases:
+            voice_keys["fault"] = source.get(cfg.FAULT_KEY,"")
+            voice_keys["_r01_token"] = source.get(cfg.R01_FIXTURE_TOKEN,"")
+            # Include all known reserved roles even in the dedicated suite.
+            voice_keys.setdefault("voice",source.get(cfg.KEYS[1],""))
+            voice_keys.setdefault("streaming",source.get(cfg.KEYS[2],""))
+            voice_keys.setdefault("interrupt",source.get(cfg.INTERRUPT_KEY,""))
+            voice_keys["_base_reserved"] = source.get(cfg.KEYS[0],"")
         # No fallback to the base App when a selected voice App is missing.
         # Full's independent preflight treats blank credentials as blocked.
         if not independent_full(args,cases):
