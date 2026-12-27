@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from omniduplex_native.patch_realtime_wire import EVENT_EDITS, RUNNER_EDITS
+from omniduplex_native.patch_managed_streaming_asr import RUNNER_EDITS as MANAGED_RUNNER_EDITS
 
 
 def patched(source, edits):
@@ -83,7 +84,15 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(e["type"]=="response.output_audio_transcript.done" for e in v),1)
 
     async def test_actual_silent_append_branch_keeps_vad_commit_without_public_spam(self):
-        source=patched((self.root/"engine/duplex/session/runner.py").read_text(),RUNNER_EDITS)
+        source=(self.root/"engine/duplex/session/runner.py").read_text()
+        # On a pristine upstream checkout, compose the relevant managed ASR
+        # hook before the wire patch, just as the real Docker/CI pipeline does.
+        # On the CI-patched checkout, execute the already-installed hook.
+        pre_roll_edit, = [pair for pair in MANAGED_RUNNER_EDITS
+                          if "if not (has_vision and session.capabilities.allows_video_without_audio()):" in pair[0]]
+        if pre_roll_edit[0] in source:
+            source=patched(source,[pre_roll_edit])
+        source=patched(source,RUNNER_EDITS)
         self.assertEqual(source,patched(source,RUNNER_EDITS))
         tree=ast.parse(source)
         branches=[n for n in ast.walk(tree) if isinstance(n,ast.If)
@@ -92,15 +101,27 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         branch=branches[0]
         # Execute precisely the pinned, patched append branch in isolation.
         branch.orelse=[]
-        wrapper=ast.parse("async def append(self,session,event,payload,vad_result,auto_responds): pass")
+        wrapper=ast.parse("async def append(self,session,model_state,event,payload,vad_result,auto_responds): pass")
         wrapper.body[0].body=[branch]
         module=exec_module("od_silent_append",wrapper,overlap_policy=Box(input_looks_like_speech=lambda *_:False))
         runner=Box(session=Box(),emit=Mock(),_maybe_commit_vad_turn=AsyncMock())
         session=Box(capabilities=Box(allows_video_without_audio=lambda:False))
+        prefix=Mock()
+        model_state=Box(audio_buffer=Box(note_dropped_prefix=prefix))
         for _ in range(50):
-            await module.append(runner,session,{}, {},None,False)
+            await module.append(runner,session,model_state,{}, {},None,False)
         runner.emit.assert_not_called()
         self.assertEqual(runner._maybe_commit_vad_turn.await_count,50)
+        # Suppressing redundant wire notices must not suppress the managed
+        # streaming ASR pre-onset audio hook or any VAD commit opportunity.
+        self.assertEqual(prefix.call_count,50)
+        prefix.assert_called_with(runner,{},None)
+        # A local ASR buffer without a managed callback must also work.
+        local_state=Box(audio_buffer=Box())
+        await module.append(runner,session,local_state,{}, {},None,False)
+        self.assertEqual(prefix.call_count,50)
+        self.assertEqual(runner._maybe_commit_vad_turn.await_count,51)
+        runner.emit.assert_not_called()
         # Separate explicit empty commit remains a distinct terminal notice.
         method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="_commit_silent_input")
         commit=exec_module("od_silent_commit",ast.Module(body=[method],type_ignores=[]))
