@@ -1065,7 +1065,7 @@ volcengine_seed3:
     instructions: {<<: *instructions}
   models:
     doubao-seed-tts-3.0:
-      ready_only_preconnect: true # experimental opt-in; idle/billing limits unconfirmed
+      ready_only_preconnect: true # READY-only; idle/billing limits unconfirmed
       console_enabled: true
       voice_sync: true
       voice_sources: [system, clone, manual]

@@ -12,7 +12,7 @@ import httpx
 from websockets.asyncio.server import serve
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSTiming, settings_from_config
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
-from omniduplex_native.api_tts_preconnect import prepare, endpoint
+from omniduplex_native.api_tts_preconnect import enabled, prepare, endpoint
 from omniduplex_native.api_tts_profile import voice_profile
 from omniduplex_native.tts_performance import WS_PRECONNECTED, WS_REUSED, from_worker
 from test_volcengine_seed3 import ENV
@@ -170,7 +170,16 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await con.preconnect("two",prepare_slow),"skipped")
         await con.shutdown()
 
-    async def test_default_disabled_unsupported_and_revoked_authority_no_ws(self):
+    def test_server_default_enabled_and_explicit_disable(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(enabled())
+        for value in ("0", "", "invalid"):
+            with patch.dict(os.environ, {"OMNI_TTS_SEED3_PRECONNECT": value}):
+                self.assertFalse(enabled())
+        with patch.dict(os.environ, {"OMNI_TTS_SEED3_PRECONNECT": "1"}):
+            self.assertTrue(enabled())
+
+    async def test_explicitly_disabled_unsupported_and_revoked_authority_no_ws(self):
         con=SessionConnections()
         resolver=NS(select=AsyncMock(side_effect=ValueError("revoked")))
         app=NS(state=NS(resolver_cache=None,resolver_http=None,http=None))
@@ -186,7 +195,7 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ,{"OMNI_TTS_SEED3_PRECONNECT":"0"}):
                 self.assertEqual((await client.post("/session/preconnect",json=data)).status_code,204)
                 resolver.select.assert_not_called()
-            with patch.dict(os.environ,{"OMNI_TTS_SEED3_PRECONNECT":"1"}),patch("omniduplex_native.api_tts.connect",new=AsyncMock()) as connect:
+            with patch.dict(os.environ,{},clear=True),patch("omniduplex_native.api_tts.connect",new=AsyncMock()) as connect:
                 self.assertEqual((await client.post("/session/preconnect",json=data)).status_code,204)
                 resolver.select.assert_awaited_once()
                 connect.assert_not_called()
