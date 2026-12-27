@@ -345,7 +345,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
         except (TimeoutError, SQLAlchemyError):
             return False
 
-    speech = SpeechLane(grant, upstream.send, lambda event: socket.send_json(event), speech_authorized,
+    speech = SpeechLane(grant, lambda payload: upstream.send(payload),
+                        lambda event: socket.send_json(event), speech_authorized,
                         metrics=getattr(trace, "collector", None))
 
     async def upload():
