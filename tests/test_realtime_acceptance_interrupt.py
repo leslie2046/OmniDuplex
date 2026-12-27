@@ -215,6 +215,37 @@ class InterruptTests(unittest.IsolatedAsyncioTestCase):
                 failure = exc
             return r, ev, f, failure
 
+    async def test_controlled_wrong_route_blocks_at_first_pcm_before_mic(self):
+        import socket
+        from websockets.asyncio.server import serve
+        api=load_runner()
+        f=Fixture()
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1",0))
+            fixture_port=reserved.getsockname()[1]
+        async with serve(f,"127.0.0.1",0) as server:
+            port=server.sockets[0].getsockname()[1]
+            args=api.parser().parse_args(["--url",f"ws://127.0.0.1:{port}/v1/realtime",
+                "--mode","staging","--confirm-test-target","--max-turns","4","--max-connections","2"])
+            args.timeout=5
+            r=api.Runner(args,BASE,voice_keys={"interrupt":KEY})
+            r.interrupt_fixtures=fixtures()
+            r.fixture_config=api.extension("realtime_acceptance_fixture").preflight(
+                mode="staging",confirmed=1,api_key=KEY,reserved_keys=(BASE,),
+                token="od_fixture_"+"a"*64,port=fixture_port,require=api.require)
+            ev=api.Evidence()
+            with self.assertRaises(api.CheckError) as failure:
+                await r.streaming_semantic_interruption(ev)
+            self.assertTrue(failure.exception.blocked)
+            self.assertEqual(failure.exception.code,"v04_fixture_utterance_unobserved")
+            self.assertEqual((r.budget.connections,r.budget.turns,r.budget.response_creates),(1,1,1))
+            self.assertEqual(ev.checks["positive_input_samples_sent"],0)
+            self.assertEqual(ev.graceful_close_acks,1)
+            self.assertEqual(ev.checks["fixture_proof"]["accepted_utterances"],0)
+            self.assertTrue(ev.checks["fixture_proof"]["closed"])
+            self.assertNotIn(KEY,json.dumps(ev.checks))
+            self.assertNotIn("od_fixture_",json.dumps(ev.checks))
+
     async def test_actual_socket_positive_and_negative(self):
         r, ev, f, error = await self._run()
         self.assertIsNone(error)

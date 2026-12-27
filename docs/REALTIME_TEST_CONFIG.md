@@ -41,13 +41,13 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 ### 独立正确性专项（不改变 Full 的十项）
 
 - **T02 / history**：基础 App，3 次生成、2 连接。已有会话存入并复述随机挑战，明确 close ACK；新会话问相同问题但必须回答未提供校验码，不将原上下文、会话或回应 ID 复用当通过。配置 `OD_ACCEPTANCE_SUITE=history`，其余沿用明确授权及已配置预算。
-- **C02 / capacity**：只有独立、空闲且实际网关会话上限为1的测试目标才运行，`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=3`。不调整现网容量。
-- **R02 / recovery**：同样必须是独立、空闲且实际网关会话上限为1的 staging 目标；不要求另外把 Native Head 或 Stage 并发设为1。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入；若仍收到 Gateway capacity_exhausted/1013，或在未取得 session.created 时收到明确 Native Head `resource_exhausted`（精确 `duplex_session_capacity_exhausted: limit=1`，只允许在异常断开后），在35秒观察窗口后再尝试一次。首次占槽拒绝仍必须是 Gateway/1013；其他错误不算已知暂态。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
+- **C02 / capacity**：独立、空闲且实际网关会话上限为 N（1–8）的测试目标才运行；以下是 N=1 示例，`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=3`。不调整现网容量。
+- **R02 / recovery**：同样必须是独立、空闲且实际网关会话上限为 N（1–8）的 staging 目标；以下是 N=1 示例；不要求另外把 Native Head 或 Stage 并发设为1。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入；若仍收到 Gateway capacity_exhausted/1013，或在未取得 session.created 时收到明确 Native Head `resource_exhausted`（精确 `duplex_session_capacity_exhausted: limit=N`，只允许在异常断开后），在35秒观察窗口后再尝试一次。首次占槽拒绝仍必须是 Gateway/1013；其他错误不算已知暂态。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
 - **V04 / interrupt**：沿用 API App 的流式 ASR、允许客户端覆盖且支持语义打断，独立 SDK 会话明确协商语义策略；最多4次生成机会、2连接（2次显式 create，另外2次保留自动语音机会预算）。需两份用户授权、不同的16kHz mono PCM16 WAV 0.3–10秒及对应实际转写：`OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR`、`OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR`。正例明确要求停止旧回复并提出新问题（例如“等一下，我有个新问题……”）；负例为附和或请继续（例如“嗯，我在听，请继续。”）。使用实际录音的准确文本，不猜测标准值。两段均应给真实 partial 和仍活跃的旧生成留出时间；没有观察到所需重叠时 BLOCKED、不自动加长提示或补跑。严格验证同一输入的提前取消、新语音回复和负例不中断；仅客户端协议/合成 PCM 证据，不证明物理播放、私有 Judge KEEP/WAIT 分类或量化误断率。真实 fixture 未配置时网络前 BLOCKED。
 - **V05 / playback**：复用 Local App 的现有非流式 ASR WAV/参考转写，不新增 Key 或音频配置。两轮语音、同一连接，每轮最多15秒回复 PCM，先验证上一轮完整生成、最终累计 SDK 播放 ACK，再开始下一次录音，禁止迟到旧输出；只验证可观察的回执与下一轮生命周期，不代表物理扬声器已经播完。运行 `OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py`，若需要更长的观察时限可使用现有 per-case timeout（例如60s），不提高生成预算。
 - **R01**：故障隔离使用独立 localhost HTTP/SSE 确定性 fixture（见 VALIDATION），真实 Provider 故障验证仍需专用可安全受控的测试环境；没有通过故意错误密钥或生产注入的在线入口。
 
-其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。`capacity` 专用单槽不能混入 full。
+其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。独立 `capacity` 不混入原 full；新版 `all` 支持实际容量 N。
 V04 在高吞吐真实 TTS 超过安全观察窗口时，可按 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 在同宿主机启动短时、仅 loopback、专用凭据的测试 TTS fixture；只更改专用测试 App 的 TTS 绑定并在测试后恢复。保持真实 ASR/Judge/LLM 和原预算；不要求增加 `.env.test` 变量或真实供应商凭据。
 
 性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
@@ -77,3 +77,28 @@ python scripts/realtime-performance.py
 - 仍仅允许 WSS（数字环回 WS 除外），禁代理/重定向，报告不记录原始报文和凭据。CI 只运行离线 fixture，无真实模型调用。
 
 更细的可选用例、实际覆盖限制与退出码见 [Realtime 系统级验收](VALIDATION.md#realtime-系统级黑盒自动验收) 及 [性能对照](REALTIME_PERFORMANCE.md)。
+
+
+## 一次配置，一键统一验收
+
+推荐已具备原三个专用测试 App/SDK Key、授权 WAV 和转写参考的开发环境选择 `all`。只修改本地 `.env.test`，不需要逐个运行 suite：
+```dotenv
+OD_ACCEPTANCE_SUITE=all
+OD_ACCEPTANCE_EXPECT_CAPACITY=5
+OD_ACCEPTANCE_MAX_TURNS=auto
+OD_ACCEPTANCE_MAX_CONNECTIONS=auto
+OD_ACCEPTANCE_TIMEOUT=60
+OD_ACCEPTANCE_GLOBAL_TIMEOUT=300
+```
+容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–8）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划20轮、39连接，`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
+
+V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真实 TTS（V02/性能不混入夹具）。一次配置如下：
+1. 在同一测试宿主机上的 Console 中，新建专用 vLLM TTS Provider，Base URL=`http://127.0.0.1:18199/v1`，API Key 由操作者本地生成（`python3 -c 'import secrets; print("od_fixture_"+secrets.token_hex(32))'`），勿提交仓库或发送聊天。模型、voice、language 与 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 相同。TTS Worker 必须在同一宿主机且使用 host 网络；无需在 Console 调用预览/刷新探测。不要对外暴露此地址。
+2. 单独的 V04 测试 App 绑定该 Provider，沿用实际流式 ASR/Judge/LLM、允许语义策略覆盖、无外部工具。把该 App 的 SDK Key 填入 `OD_ACCEPTANCE_INTERRUPT_API_KEY`；把上述 synthetic Provider Key 填入 `OD_ACCEPTANCE_V04_FIXTURE_TOKEN`；确认此独立绑定后设置 `OD_ACCEPTANCE_V04_FIXTURE_CONFIRMED=1`。默认端口18199（若改端口，两处一致）。已有三枚 Key 不变。SDK Key 与 Provider Key 不是同一个。
+3. 保留先前两份 V04 授权 WAV 及实际转写参考。脚本在 V04 开始时自动启动/结束本机定速 fixture，验证任务专属 PCM 指纹后才发送麦克风数据，并检查正例旧回复取消1次、新回复及负例正常完成2次。未正确绑定可能已产生首个旧回复的 LLM 请求；PCM 不匹配时立即 BLOCKED，不再发音频、不重试。缺凭据、缺 WAV 或未确认绑定时跳过该项并报告 BLOCKED，不使用普通 API App 替代。
+
+完成一次配置后，每次只运行：
+```sh
+~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+```
+无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 目前运行15个已实现的现场用例；C03 未合入、R01 真实供应商故障未验收，显式列 BLOCKED。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。

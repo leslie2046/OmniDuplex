@@ -35,7 +35,8 @@ def install_copy(root):
     for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py",
                      "realtime_acceptance_voice.py", "realtime_acceptance_tools.py",
                      "realtime_acceptance_interrupt.py", "realtime_acceptance_recovery.py",
-                     "realtime_acceptance_playback.py"):
+                     "realtime_acceptance_playback.py","realtime_acceptance_aggregate.py",
+                     "realtime_acceptance_fixture.py","realtime_paced_tts_fixture.py"):
         shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
 
 
@@ -321,6 +322,51 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             report = json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
             self.assertEqual(report["status"], "PASS")
             self.assertNotIn(KEY, json.dumps(report)+out+err)
+
+    async def test_unified_no_args_once_config_auto_plan_only(self):
+        fixture=Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                write_env(root, f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                                f"OD_PERF_LOCAL_KEY={PERF_LOCAL}\nOD_PERF_API_KEY={PERF_API}\n"
+                                "OD_ACCEPTANCE_SUITE=all\nOD_ACCEPTANCE_EXPECT_CAPACITY=5\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,0,err)
+                report=json.loads(out)
+                self.assertEqual(report["status"],"PLANNED")
+                self.assertEqual((report["planned_turns"],report["max_turns"]),(20,20))
+                self.assertEqual((report["planned_connections"],report["max_connections"]),(39,39))
+                self.assertEqual(report["actual_connection_attempts"],0)
+                self.assertEqual(fixture.connections,0)
+                self.assertNotIn(KEY,out+err)
+                self.assertNotIn(PERF_API,out+err)
+
+    async def test_unified_no_args_actual_loopback_retains_unverified(self):
+        fixture=Fixture(full_protocol=True,capacity=3)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                write_env(root, f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                                "OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                                "OD_ACCEPTANCE_SUITE=all\nOD_ACCEPTANCE_EXPECT_CAPACITY=3\n"
+                                "OD_ACCEPTANCE_RELEASE_WAIT=0.1\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,2,(out,err))
+                report=json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+            cases={c["id"]:c for c in report["cases"]}
+            for cid in ("P01","P03","C02","R02","T01","T02","C01","P02"):
+                self.assertEqual(cases[cid]["status"],"PASS",cases[cid])
+            for cid in ("V04","C03","R01"):
+                self.assertEqual(cases[cid]["status"],"BLOCKED")
+            self.assertEqual(report["status"],"BLOCKED")
+            self.assertEqual(fixture.requests,7)
+            self.assertEqual(fixture.audio_frames,0)
+            self.assertNotIn(KEY,json.dumps(report)+out+err)
 
     async def test_acceptance_full_no_args_previews_then_continues_independent_blocks(self):
         fixture = Fixture(full_protocol=True)
