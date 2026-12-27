@@ -43,7 +43,7 @@ from .shared_session import SharedSession
 from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
-from .wire_profile import WireProfile
+from .wire_profile import WireProfile, RETIRED_EVENTS
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -456,6 +456,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             if event["type"] == "omniduplex.stage_io":
                 continue  # Reject the unnegotiated standalone event form.
             # Only this authenticated Gateway can publish its measurement events.
+            if event["type"] in RETIRED_EVENTS:
+                continue  # No protocol alias can drive public state or tools.
             if event["type"].startswith("console.performance."):
                 continue
             if guard and not mcp and not guard.download(event):

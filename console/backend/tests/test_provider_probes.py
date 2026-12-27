@@ -65,7 +65,7 @@ def test_model_probe_uses_signed_native_stage_protocol(mode, case, expected):
             return
         ws.send(json.dumps({"type": "response.created", "response": {"id": "resp_test"}}))
         if mode == "text":
-            ws.send(json.dumps({"type": "response.text.delta", "response_id": "resp_test",
+            ws.send(json.dumps({"type": "response.output_text.delta", "response_id": "resp_test",
                                 "delta": marker if case != "wrong" else "bad"}))
         elif case != "missing":
             rid = "resp_other" if case == "wrong_response" else "resp_test"
@@ -261,7 +261,7 @@ def test_model_probe_tool_continuation_and_thinking_evidence(mode, case, expecte
                 # An unrelated tool acknowledgement cannot start a continuation.
                 send("duplex.function_call.settled", event={"call_id": "foreign", "state": "accepted"})
                 if case == "item_ack":
-                    send("conversation.item.created", item={"type": "function_call_output", "call_id": "c1"})
+                    send("conversation.item.added", item={"type": "function_call_output", "call_id": "c1"})
                 else:
                     send("duplex.function_call.settled", event={"call_id": "c1", "state": "accepted"})
                 assert json.loads(ws.recv())["type"] == "response.create"

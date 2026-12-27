@@ -22,32 +22,45 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-VERSION = 1
+VERSION = 2
 KEY_ENV = "OD_REALTIME_TEST_API_KEY"
 MAX_MESSAGE = 4 << 20
 MAX_EVENTS = 4096
 MAX_TEXT = 16384
 KEY_PATTERN = re.compile(r"od_sk_[A-Za-z0-9_-]{4,512}\Z")
-TEXT_DELTAS = {"response.output_text.delta", "response.text.delta"}
-AUDIO_DELTAS = {"response.output_audio.delta", "response.audio.delta"}
-AUDIO_DONE = {"response.output_audio.done", "response.audio.done"}
-TRANSCRIPT_DELTAS = {"response.output_audio_transcript.delta", "response.audio_transcript.delta"}
-TRANSCRIPT_DONE = {"response.output_audio_transcript.done", "response.audio_transcript.done"}
-TEXT_DONE = {"response.output_text.done", "response.text.done"}
+TEXT_DELTAS = {"response.output_text.delta"}
+AUDIO_DELTAS = {"response.output_audio.delta"}
+AUDIO_DONE = {"response.output_audio.done"}
+TRANSCRIPT_DELTAS = {"response.output_audio_transcript.delta"}
+TRANSCRIPT_DONE = {"response.output_audio_transcript.done"}
+TEXT_DONE = {"response.output_text.done"}
 AUDIO_EVENTS = AUDIO_DELTAS | AUDIO_DONE | TRANSCRIPT_DELTAS | TRANSCRIPT_DONE
-SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | {
+RETIRED_TYPES = {"conversation.item.created", "response.text.delta", "response.text.done",
+                 "response.audio.delta", "response.audio.done", "response.audio_transcript.delta",
+                 "response.audio_transcript.done", "conversation.item.input_audio_transcription.done",
+                 "input_audio_transcript.done", "asr.transcript"}
+SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | TEXT_DONE | {
     "session.created", "session.updated", "session.closed", "session.expired",
-    "conversation.item.created", "conversation.item.added", "conversation.item.done",
-    "response.created", "response.done", "response.listen",
-    "response.text.done", "response.output_text.done", "response.output_item.added",
-    "response.output_item.done", "response.content_part.added", "response.content_part.done",
+    "conversation.item.added", "conversation.item.done", "conversation.item.deleted",
+    "conversation.item.truncated", "conversation.item.input_audio_transcription.completed",
+    "conversation.item.input_audio_transcription.partial", "conversation.item.input_audio_transcription.failed",
+    "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+    "input_audio_buffer.committed", "input_audio_buffer.cleared", "input_audio_buffer.processed",
+    "response.created", "response.done", "response.listen", "response.speak",
+    "response.output_item.added", "response.output_item.done",
+    "response.content_part.added", "response.content_part.done",
     "response.function_call_arguments.delta", "response.function_call_arguments.done",
     "console.performance.response", "console.performance.first_packet",
     "console.performance.ignored", "console.mcp.started", "console.mcp.completed",
-    "rate_limits.updated", "response.speak", "error", "output_audio_buffer.cleared",
+    "rate_limits.updated", "error", "output_audio_buffer.cleared",
 }
+SAFE_UPSTREAM = {"session.update", "session.close", "session.heartbeat", "conversation.item.create",
+                 "conversation.item.delete", "conversation.item.truncate", "response.create",
+                 "response.cancel", "input_audio_buffer.append", "input_audio_buffer.commit",
+                 "input_audio_buffer.clear", "output_audio_buffer.clear", "playback.ack",
+                 "playback.interrupted", "acceptance.unsupported_event"}
 SAFE_ERRORS = {
     "capacity_exhausted", "service_maintenance", "no_healthy_instance",
     "authorization_error", "invalid_frame", "upstream_error", "server_error",
@@ -65,7 +78,7 @@ ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unava
                       "service_maintenance", "no_healthy_instance"}
 TERMINAL_STATUSES = {"completed", "cancelled", "failed", "incomplete"}
 SESSION_CONFIG = {
-    "model": "cascade", "modalities": ["text"], "turn_detection": None,
+    "model": "cascade", "type": "realtime", "output_modalities": ["text"], "turn_detection": None,
     "extra_body": {"auto_response": False}, "tools": [],
 }
 CASES = {
@@ -210,53 +223,74 @@ def no_tool(event):
     return not (isinstance(outputs, list) and any(obj(value).get("type") == "function_call" for value in outputs))
 
 
-def part_text(part, *, transcript_allowed=False):
+def part_text(part):
     require(isinstance(part, dict), "invalid_output_part")
     kind = part.get("type")
-    if kind in ("output_audio", "audio"):
-        # The pinned Native projector can place text-only output in an
-        # output_audio transcript wrapper despite a confirmed text-only
-        # response. Never accept a media payload or playback evidence.
-        require(transcript_allowed, "unexpected_audio")
-        require(set(part) <= {"type", "transcript", "audio_duration_ms", "audio_text_marks"}
-                and part.get("audio_duration_ms") in (None, 0)
-                and not part.get("audio_text_marks"), "unexpected_audio")
-        value = part.get("transcript")
-    elif kind in ("text", "output_text"):
-        value = part.get("text")
-    else:
-        raise CheckError("unexpected_content_part")
+    require(kind not in ("output_audio", "audio"), "unexpected_audio")
+    require(kind == "output_text", "unexpected_content_part")
+    value = part.get("text")
     require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text")
     return value
 
 
-def message_text(item, *, transcript_allowed=False):
+def message_text(item):
     require(isinstance(item, dict), "invalid_output_item")
     if item.get("type") != "message":
         return None
     content = item.get("content", [])
     require(isinstance(content, list), "invalid_output_content")
-    text = [part_text(part, transcript_allowed=transcript_allowed) for part in content]
+    text = [part_text(part) for part in content]
     value = "".join(text) if text else None
     require(value is None or len(value) <= MAX_TEXT, "text_budget_exhausted")
     return value
 
 
-def terminal_text(event, *, transcript_allowed=False):
-    # Public response.done may carry a complete message as well as deltas.
+def terminal_text(event):
     outputs = obj(event.get("response")).get("output")
     if outputs is None:
         return None
     require(isinstance(outputs, list), "invalid_response_output")
-    parts = [value for item in outputs if (value := message_text(item, transcript_allowed=transcript_allowed)) is not None]
+    parts = [value for item in outputs if (value := message_text(item)) is not None]
     value = "".join(parts) if parts else None
     require(value is None or len(value) <= MAX_TEXT, "text_budget_exhausted")
     return value
 
 
+def empty_wire_traffic():
+    return {"upstream": {}, "downstream": {}}
+
+
+def record_wire(traffic, direction, raw, kind):
+    # Never retain payloads, unknown provider-generated event names or raw IDs.
+    allowed = SAFE_UPSTREAM if direction == "upstream" else SAFE_TYPES | RETIRED_TYPES
+    name = kind if isinstance(kind,str) and kind in allowed else "other"
+    row = traffic[direction].setdefault(name, {"count":0,"utf8_bytes":0})
+    row["count"] += 1
+    row["utf8_bytes"] += len(raw.encode("utf-8")) if isinstance(raw,str) else 0
+
+
+def receive_recorded(ev, raw):
+    try:
+        event = decode_event(raw)
+    except CheckError:
+        record_wire(ev.wire_traffic,"downstream",raw,None)
+        raise
+    record_wire(ev.wire_traffic,"downstream",raw,event["type"])
+    return event
+
+
+def merge_wire(target, source):
+    for direction, events in source.items():
+        for name,row in events.items():
+            dst=target[direction].setdefault(name,{"count":0,"utf8_bytes":0})
+            for field in ("count","utf8_bytes"):
+                dst[field]+=row[field]
+
+
 @dataclass
 class Evidence:
     events: Counter = field(default_factory=Counter)
+    wire_traffic: dict = field(default_factory=empty_wire_traffic)
     turns: list = field(default_factory=list)
     checks: dict = field(default_factory=dict)
     server_error: str | None = None
@@ -301,7 +335,7 @@ class Runner:
         return hashlib.sha256(self.salt + value.encode()).hexdigest()[:16]
 
     @asynccontextmanager
-    async def open(self, key):
+    async def open(self, key, *, diagnostics=False):
         from websockets.asyncio.client import connect
 
         class NoRedirect(connect):
@@ -310,15 +344,20 @@ class Runner:
 
         self.budget.connection()
         headers = {"Authorization": "Bearer " + key} if key else {}
-        async with NoRedirect(self.args.url, additional_headers=headers, proxy=None,
+        parsed = urlsplit(validate_url(self.args.url))
+        query = parse_qsl(parsed.query) + [("protocol","od-v2")]
+        if diagnostics:
+            query.append(("diagnostics","performance"))
+        target = urlunsplit(parsed._replace(query=urlencode(query)))
+        async with NoRedirect(target, additional_headers=headers, proxy=None,
                               open_timeout=min(10, self.args.timeout), close_timeout=2,
                               max_size=MAX_MESSAGE, max_queue=16, compression=None) as ws:
             yield ws
 
     @asynccontextmanager
-    async def session(self, ev):
-        async with self.open(self.key) as ws:
-            session = Session(self, ws, ev)
+    async def session(self, ev, *, diagnostics=False):
+        async with self.open(self.key, diagnostics=diagnostics) as ws:
+            session = Session(self, ws, ev, diagnostics=diagnostics)
             try:
                 await session.ready()
                 yield session
@@ -344,7 +383,7 @@ class Runner:
                     # Current Gateway refuses unauthenticated clients before
                     # upgrading; tolerate explicit WS policy rejection too.
                     try:
-                        event = decode_event(await asyncio.wait_for(ws.recv(), 3))
+                        event = receive_recorded(ev,await asyncio.wait_for(ws.recv(), 3))
                     except ConnectionClosed as exc:
                         require(exc.rcvd is not None and exc.rcvd.code == 1008, "auth_not_rejected")
                     else:
@@ -357,6 +396,7 @@ class Runner:
             ev.checks[name] = True
         async with self.session(ev):
             ev.checks["valid_key_and_session_ack"] = True
+            ev.checks["diagnostics_disabled"] = True
 
     async def unsupported_event_and_reconnect(self, ev):
         from websockets.exceptions import ConnectionClosed
@@ -378,7 +418,7 @@ class Runner:
 
     async def arithmetic_and_history(self, ev):
         marker = "OD" + secrets.token_hex(6).upper()
-        async with self.session(ev) as s:
+        async with self.session(ev, diagnostics=True) as s:
             await s.turn(
                 f"请记住校验码 {marker}，本轮只回答 17+25 的十进制数值，不要添加任何其他字符。",
                 "42",
@@ -386,6 +426,7 @@ class Runner:
             await s.turn("请只输出我上一条消息中的完整校验码，不要添加其他字符。", marker)
             ev.checks["arithmetic"] = True
             ev.checks["same_session_history"] = True
+            ev.checks["performance_diagnostics_observed"] = True
 
     async def concurrent_distinct_answers(self, ev):
         # All handshakes must complete before any member creates a response.
@@ -430,10 +471,12 @@ class Runner:
                 # yield session.created instead of stalling awaiting input.
                 from websockets.exceptions import ConnectionClosed
                 try:
-                    await challenger.send(json.dumps({"type": "session.update", "session": SESSION_CONFIG}))
+                    raw=json.dumps({"type":"session.update","session":SESSION_CONFIG})
+                    record_wire(ev.wire_traffic,"upstream",raw,"session.update")
+                    await challenger.send(raw)
                 except ConnectionClosed:
                     pass  # queued capacity error is still consumed below
-                event = decode_event(await challenger.recv())
+                event = receive_recorded(ev,await challenger.recv())
                 require(event["type"] == "error" and error_code(event) == "capacity_exhausted",
                         "expected_capacity_rejection")
                 await challenger.wait_closed()
@@ -474,7 +517,8 @@ class Runner:
         return {
             "id": case_id, "name": name, "status": status, "reason": reason,
             "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
-            "events": dict(ev.events), "checks": ev.checks, "turns": ev.turns,
+            "events": dict(ev.events), "wire_traffic": ev.wire_traffic,
+            "checks": ev.checks, "turns": ev.turns,
             "server_error": ev.server_error, "server_errors": ev.server_errors,
             "attempts": {
                 "connections": self.budget.connections - before[0],
@@ -488,8 +532,9 @@ class Runner:
 
 
 class Session:
-    def __init__(self, runner, ws, ev):
+    def __init__(self, runner, ws, ev, *, diagnostics=False):
         self.runner, self.ws, self.ev = runner, ws, ev
+        self.diagnostics = diagnostics
         self.session_id = None
         self.finished = set()
         self.inputs = set()
@@ -498,15 +543,23 @@ class Session:
         self.policy_closed = False
 
     async def send(self, kind, **fields):
-        await self.ws.send(json.dumps({"type": kind, "event_id": secrets.token_hex(12), **fields},
-                                      ensure_ascii=False, allow_nan=False))
+        raw=json.dumps({"type":kind,"event_id":secrets.token_hex(12),**fields},
+                       ensure_ascii=False,allow_nan=False)
+        record_wire(self.ev.wire_traffic,"upstream",raw,kind)
+        await self.ws.send(raw)
 
     async def receive(self, *, allow_error=False, allow_session_closed=False):
-        event = decode_event(await self.ws.recv())
+        event = receive_recorded(self.ev,await self.ws.recv())
         self.events += 1
         require(self.events <= MAX_EVENTS, "event_budget_exhausted")
         kind = event["type"]
         self.ev.events[kind if kind in SAFE_TYPES else "other"] += 1
+        require(kind not in RETIRED_TYPES, "retired_protocol_event")
+        require(kind != "rate_limits.updated" or event.get("rate_limits") != [], "empty_rate_limit_event")
+        if kind.startswith("console.performance."):
+            require(self.diagnostics, "unsolicited_diagnostics")
+        if kind.startswith("console.mcp."):
+            raise CheckError("unexpected_tool")
         if kind == "error":
             code = error_code(event)
             if self.ev.server_error is None:
@@ -551,7 +604,8 @@ class Session:
                 self.runner.sessions.add(sid)
             else:
                 require(self.session_id is not None and sid == self.session_id, "invalid_session_update_ack")
-                require(session.get("modalities") == ["text"], "text_modality_unconfirmed", blocked=True)
+                require(session.get("type") == "realtime" and session.get("output_modalities") == ["text"],
+                        "text_modality_unconfirmed", blocked=True)
                 if "model" in session:
                     require(session["model"] == "cascade", "unexpected_model")
                 if "turn_detection" in session:
@@ -589,174 +643,171 @@ class Session:
         except TimeoutError:
             raise CheckError("session_close_unconfirmed", blocked=True) from None
 
-    async def observe_tail(self, duration=0.25):
+    async def observe_tail(self, duration=0.25, *, response=None):
         # Finite observation window, not proof of infinite absence of late data.
+        diagnostic_rows = 0
         try:
             async with asyncio.timeout(duration):
                 while True:
                     event = await self.receive()
+                    kind = event["type"]
                     require(no_tool(event), "unexpected_tool")
-                    require(event["type"] not in AUDIO_EVENTS
-                            and not event["type"].startswith("response."), "late_response_event")
+                    require(kind not in AUDIO_EVENTS and not kind.startswith("response."), "late_response_event")
+                    if kind == "console.performance.response":
+                        diagnostic_rows += 1
+                        trace = obj(event.get("trace"))
+                        require(trace.get("status") == "completed" and ident(trace.get("id")), "invalid_diagnostic_trace")
+                        # SDK rows need not expose browser-only raw response references;
+                        # when present, they must agree with the serially observed reply.
+                        rid = event.get("console_response_id")
+                        require(rid is None or rid == response,"foreign_diagnostic_response")
         except TimeoutError:
-            return
+            pass
+        if self.diagnostics:
+            require(diagnostic_rows == 1,"diagnostic_response_missing_or_duplicate")
 
     async def turn(self, prompt, expected):
         # Reserve before sending even the input item: an incorrectly configured
-        # app might auto-respond to an input. No automatic retries.
+        # app might auto-respond. No retries and no generation without Item ACK.
         self.phase = "input_ack"
         self.runner.budget.generation()
         item_id = "item_" + secrets.token_hex(12)
-        await self.send("conversation.item.create", item={
-            "id": item_id, "type": "message", "role": "user",
-            "content": [{"type": "input_text", "text": prompt}],
-        })
+        await self.send("conversation.item.create",item={"id":item_id,"type":"message","role":"user",
+                        "content":[{"type":"input_text","text":prompt}]})
         self.inputs.add(item_id)
-        # The pinned Gateway/Native public contract acknowledges user items.
-        # Wait for the explicit input ACK before requesting generation. This
-        # prevents racing an unintended auto-response on a misconfigured App.
         while True:
             event = await self.receive()
             kind = event["type"]
-            require(no_tool(event), "unexpected_tool")
-            require(not kind.startswith("response.") and kind not in AUDIO_EVENTS,
-                    "response_before_input_ack")
+            require(no_tool(event),"unexpected_tool")
+            require(not kind.startswith("response.") and kind not in AUDIO_EVENTS,"response_before_input_ack")
             item = obj(event.get("item"))
-            if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done") and item.get("role") == "user":
-                require(item.get("id") == item_id, "foreign_user_item")
-                if kind == "conversation.item.created":
-                    break
-        self.phase = "response"
+            if kind in ("conversation.item.added","conversation.item.done") and item.get("role") == "user":
+                require(item.get("id") == item_id,"foreign_user_item")
+                require(kind == "conversation.item.added","input_ack_out_of_order")
+                break
+        self.phase="response"
         self.runner.budget.response_create()
-        sent = time.monotonic()
+        sent=time.monotonic()
         await self.send("response.create")
-        rid = None
-        assistant_item_id = None
-        started = None
-        first = None
-        refs = False
-        chunks = []
-        length = 0
-        final = None
-        final_snapshots = []
-        channel = None
-        response_text_confirmed = False
-        audio_done = False
+        rid=assistant_item_id=started=first=final=None
+        refs=False
+        chunks=[]
+        length=0
+        final_snapshots=[]
+        user_done=False
+        assistant_added=output_added=part_added=part_done=output_done=assistant_done=False
         while True:
-            event = await self.receive()
-            at = time.monotonic()
-            kind = event["type"]
-            require(no_tool(event), "unexpected_tool")
-            require(kind not in AUDIO_DELTAS, "unexpected_audio")
+            event=await self.receive()
+            at=time.monotonic()
+            kind=event["type"]
+            require(no_tool(event),"unexpected_tool")
+            require(kind not in AUDIO_EVENTS,"unexpected_audio")
+            item=obj(event.get("item"))
             if not kind.startswith("response."):
-                item = obj(event.get("item"))
-                if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done") and item.get("role") == "user":
-                    require(item.get("id") == item_id, "foreign_user_item")
-                if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done") and item.get("role") == "assistant":
-                    value = message_text(item, transcript_allowed=channel == "transcript")
-                    if value is not None:
-                        require(kind == "conversation.item.done" and value.strip() == expected,
-                                "answer_mismatch")
+                if kind in ("conversation.item.added","conversation.item.done") and item.get("role")=="user":
+                    require(item.get("id")==item_id,"foreign_user_item")
+                    require(kind=="conversation.item.done" and not user_done,"duplicate_user_item")
+                    user_done=True
+                if kind in ("conversation.item.added","conversation.item.done") and item.get("role")=="assistant":
+                    require(rid is not None and ident(item.get("id")) and item["id"] not in self.inputs
+                            and assistant_item_id in (None,item["id"]),"foreign_output_item_id")
+                    assistant_item_id=item["id"]
+                    value=message_text(item)
+                    if kind=="conversation.item.added":
+                        require(not assistant_added and not output_added and value is None,"assistant_item_out_of_order")
+                        assistant_added=True
+                    else:
+                        require(assistant_added and output_done and not assistant_done,"assistant_item_out_of_order")
+                        assistant_done=True
+                        require(value is not None and value.strip()==expected,"answer_mismatch")
                 continue
-            found = response_id(event)
+            found=response_id(event)
             if found is not None:
-                require(found not in self.finished, "late_response_event")
-            if kind == "response.created":
-                require(rid is None and found is not None, "invalid_response_created")
-                require(found not in self.runner.responses, "duplicate_response_id")
-                response = obj(event.get("response"))
-                if "status" in response:
-                    require(response["status"] == "in_progress", "invalid_response_created")
-                if "modalities" in response:
-                    require(response["modalities"] == ["text"], "unexpected_response_modalities")
-                    response_text_confirmed = True
-                rid = found
+                require(found not in self.finished,"late_response_event")
+            if kind=="response.created":
+                require(rid is None and found is not None,"invalid_response_created")
+                require(found not in self.runner.responses,"duplicate_response_id")
+                response=obj(event.get("response"))
+                require(response.get("status")=="in_progress","invalid_response_created")
+                require(response.get("output_modalities")==["text"],"unexpected_response_modalities")
+                rid=found
                 self.runner.responses.add(rid)
-                started = at
+                started=at
             else:
-                require(rid is not None and found == rid, "response_out_of_order_or_foreign")
-            refs |= check_input_ref(event, item_id)
-            item = obj(event.get("item"))
-            ids = [value for value in (event.get("item_id"), item.get("id")) if value is not None]
-            require(all(ident(value) for value in ids) and len(set(ids)) <= 1, "invalid_output_item_id")
+                require(rid is not None and found==rid,"response_out_of_order_or_foreign")
+            refs |= check_input_ref(event,item_id)
+            ids=[value for value in (event.get("item_id"),item.get("id")) if value is not None]
+            require(all(ident(value) for value in ids) and len(set(ids))<=1,"invalid_output_item_id")
             if ids:
-                require(assistant_item_id in (None, ids[0]) and ids[0] not in self.inputs,
-                        "foreign_output_item_id")
-                assistant_item_id = ids[0]
-            if kind in ("response.content_part.added", "response.content_part.done"):
-                part = obj(event.get("part"))
-                value = part_text(part, transcript_allowed=channel == "transcript")
-                if kind == "response.content_part.done":
-                    final_snapshots.append(value)
-            if kind in ("response.output_item.added", "response.output_item.done"):
-                value = message_text(item, transcript_allowed=channel == "transcript")
-                if value is not None and kind == "response.output_item.done":
-                    final_snapshots.append(value)
-            require(len(final_snapshots) <= 2, "duplicate_final_snapshot")
-            if kind in TEXT_DELTAS | TRANSCRIPT_DELTAS:
-                incoming = "transcript" if kind in TRANSCRIPT_DELTAS else "text"
-                if incoming == "transcript":
-                    require(response_text_confirmed, "unexpected_response_modalities")
-                    require(not event.get("audio"), "unexpected_audio")
-                require(channel in (None, incoming), "mixed_text_channels")
-                channel = incoming
-                require(final is None and not audio_done, "text_after_text_done")
-                delta = event.get("delta")
-                require(isinstance(delta, str), "invalid_text_delta")
-                length += len(delta)
-                require(length <= MAX_TEXT, "text_budget_exhausted")
+                require(assistant_item_id in (None,ids[0]) and ids[0] not in self.inputs,"foreign_output_item_id")
+                assistant_item_id=ids[0]
+            if kind in ("response.output_item.added","response.output_item.done",
+                        "response.content_part.added","response.content_part.done") or kind in TEXT_DELTAS|TEXT_DONE:
+                require(assistant_item_id is not None and bool(ids),"missing_output_item_id")
+                require(event.get("output_index",0)==0 and event.get("content_index",0)==0,"invalid_content_index")
+            if kind=="response.output_item.added":
+                require(assistant_added and not output_added,"output_item_out_of_order")
+                require(item.get("type")=="message" and item.get("role")=="assistant","invalid_output_item")
+                require(message_text(item) is None,"unexpected_output_content")
+                output_added=True
+            elif kind=="response.content_part.added":
+                require(output_added and not part_added,"content_part_out_of_order")
+                require(not part_text(obj(event.get("part"))),"unexpected_output_content")
+                part_added=True
+            elif kind in TEXT_DELTAS:
+                require(part_added and not part_done and final is None,"text_after_text_done" if final is not None else "content_part_out_of_order")
+                delta=event.get("delta")
+                require(isinstance(delta,str),"invalid_text_delta")
+                length+=len(delta)
+                require(length<=MAX_TEXT,"text_budget_exhausted")
                 chunks.append(delta)
                 if delta and first is None:
-                    first = at
-            elif kind in AUDIO_DONE:
-                # A transcript-only Native projection emits the empty media
-                # terminal marker even though no audio delta was emitted.
-                require(channel == "transcript" and not audio_done
-                        and not event.get("audio") and not event.get("delta"),
-                        "unexpected_audio")
-                audio_done = True
-            elif kind in TEXT_DONE | TRANSCRIPT_DONE:
-                incoming = "transcript" if kind in TRANSCRIPT_DONE else "text"
-                require(channel == incoming, "mixed_text_channels")
-                if incoming == "transcript":
-                    require(not event.get("audio"), "unexpected_audio")
-                value = event.get("transcript" if incoming == "transcript" else "text")
-                require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text_done")
-                require(final is None, "duplicate_text_done")
-                final = value
-            elif kind == "response.listen":
+                    first=at
+            elif kind in TEXT_DONE:
+                require(part_added and bool(chunks) and final is None and not part_done,"duplicate_text_done")
+                value=event.get("text")
+                require(isinstance(value,str) and len(value)<=MAX_TEXT,"invalid_text_done")
+                final=value
+            elif kind=="response.content_part.done":
+                require(part_added and final is not None and not part_done,"content_part_out_of_order")
+                value=part_text(obj(event.get("part")))
+                final_snapshots.append(value)
+                part_done=True
+            elif kind=="response.output_item.done":
+                require(output_added and part_done and not output_done,"output_item_out_of_order")
+                value=message_text(item)
+                require(value is not None,"missing_output_content")
+                final_snapshots.append(value)
+                output_done=True
+            elif kind=="response.listen":
                 raise CheckError("unexpected_listen")
-            elif kind == "response.done":
-                result = obj(event.get("response"))
-                raw_status = result.get("status")
-                status = raw_status if isinstance(raw_status, str) and raw_status in TERMINAL_STATUSES else "other"
+            elif kind=="response.done":
+                result=obj(event.get("response"))
+                raw_status=result.get("status")
+                status=raw_status if isinstance(raw_status,str) and raw_status in TERMINAL_STATUSES else "other"
                 self.finished.add(rid)
-                streamed = "".join(chunks)
-                visible = terminal_text(event, transcript_allowed=channel == "transcript")
+                visible=terminal_text(event)
                 for output in result.get("output") or []:
-                    output_id = obj(output).get("id")
+                    output_id=obj(output).get("id")
                     if output_id is not None:
                         require(ident(output_id) and output_id not in self.inputs
-                                and assistant_item_id in (None, output_id), "foreign_output_item_id")
-                candidates = [v for v in (streamed if chunks else None, final, visible) if v is not None]
-                matched = bool(candidates) and all(v.strip() == expected for v in candidates + final_snapshots)
-                self.ev.turns.append({
-                    "session_ref": self.runner.anonymous(self.session_id),
-                    "response_ref": self.runner.anonymous(rid),
-                    "status": status, "expected_answer_matched": matched,
-                    "user_item_ack_observed": True, "input_ref_observed": refs,
-                    "first_text_client_ms": round((first - sent)*1000, 2) if first is not None else None,
-                    "response_done_client_ms": round((at - sent)*1000, 2),
-                })
-                require(status == "completed", "response_not_completed")
-                require(bool(chunks) and first is not None, "missing_streamed_text")
-                if channel == "transcript":
-                    require(audio_done and final is not None, "missing_transcript_terminal")
-                require(matched, "answer_mismatch")
-                self.phase = "response_tail"
-                await self.observe_tail()
-                self.phase = "ready"
-                return started, at
+                                and assistant_item_id==output_id,"foreign_output_item_id")
+                candidates=[v for v in ("".join(chunks) if chunks else None,final,visible) if v is not None]
+                matched=bool(candidates) and all(v.strip()==expected for v in candidates+final_snapshots)
+                self.ev.turns.append({"session_ref":self.runner.anonymous(self.session_id),
+                    "response_ref":self.runner.anonymous(rid),"status":status,"expected_answer_matched":matched,
+                    "user_item_ack_observed":True,"input_ref_observed":refs,
+                    "first_text_client_ms":round((first-sent)*1000,2) if first is not None else None,
+                    "response_done_client_ms":round((at-sent)*1000,2)})
+                require(status=="completed","response_not_completed")
+                require(bool(chunks) and first is not None,"missing_streamed_text")
+                require(assistant_added and output_added and part_added and final is not None and part_done
+                        and output_done and assistant_done and visible is not None,"incomplete_response_lifecycle")
+                require(matched,"answer_mismatch")
+                self.phase="response_tail"
+                await self.observe_tail(response=rid)
+                self.phase="ready"
+                return started,at
 
 
 def parser():
@@ -808,7 +859,9 @@ def report_base(args, cases, planned_turns, planned_conn):
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
         "max_connections": args.max_connections, "parallel": args.parallel,
-        "not_implemented": PENDING, "cases": [],
+        "not_implemented": PENDING, "cases": [], "wire_protocol": "od-v2",
+        "wire_traffic": empty_wire_traffic(),
+        "wire_traffic_scope":"client_JSON_UTF8_payload_bytes_not_WS_TLS; upstream_send_attempts",
         "measurement_scope": "client_observed_not_gateway_latency",
         "target_mode_asserted_by_operator": True,
     }
@@ -822,6 +875,7 @@ async def execute(args, key, report, cases):
             for case_id in cases:
                 result = await runner.case(case_id)
                 report["cases"].append(result)
+                merge_wire(report["wire_traffic"],result["wire_traffic"])
                 # Fail closed after any missing prerequisite or failure.
                 # In particular never send generation after failed auth.
                 if result["status"] != "PASS":

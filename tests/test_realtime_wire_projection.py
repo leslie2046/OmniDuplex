@@ -71,6 +71,9 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         v=run(projector.RealtimeProjectionState("session-b"),"same",["text","audio"])
         types=[e["type"] for e in t]
         self.assertEqual(types.count("response.output_text.delta"),2)
+        self.assertEqual(types.count("conversation.item.added"),1)
+        self.assertNotIn("conversation.item.created",types)
+        self.assertNotIn("rate_limits.updated",types)
         self.assertEqual(types.count("response.output_text.done"),1)
         self.assertNotIn("response.output_audio_transcript.delta",types)
         self.assertNotIn("response.output_audio.done",types)

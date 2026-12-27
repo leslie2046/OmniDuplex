@@ -1,21 +1,23 @@
-"""Bounded, connection-local public wire compatibility profiles.
+"""The single OmniDuplex v2 public wire and diagnostic subscriptions.
 
-Legacy clients retain their existing event contract. od-v2 removes only
-known redundant aliases and makes optional diagnostic delivery explicit.
-It is an OmniDuplex profile, not a claim of full OpenAI API compatibility.
+The protocol uses the GA event vocabulary plus declared OmniDuplex extensions.
+No legacy negotiation, alias conversion, or duplicate event delivery.
 """
 import json
 from dataclasses import dataclass, field
 
-PROFILES = {"legacy", "od-v2"}
+PROTOCOL = "od-v2"
+RETIRED_EVENTS = frozenset({"conversation.item.created", "response.text.delta", "response.text.done",
+                            "response.audio.delta", "response.audio.done",
+                            "response.audio_transcript.delta", "response.audio_transcript.done",
+                            "conversation.item.input_audio_transcription.done",
+                            "input_audio_transcript.done", "asr.transcript"})
 DIAGNOSTICS = {"performance", "mcp"}
 
 
 @dataclass
 class WireProfile:
-    name: str = "legacy"
-    diagnostics: frozenset[str] = field(default_factory=lambda: frozenset(DIAGNOSTICS))
-    previous_added: tuple | None = None
+    diagnostics: frozenset[str] = field(default_factory=frozenset)
     ga_session: bool = False
     ga_audio_requested: bool = False
     ga_audio_confirmed: bool = False
@@ -26,15 +28,12 @@ class WireProfile:
         diagnostics = params.getlist("diagnostics")
         if len(names) > 1 or len(diagnostics) > 1:
             raise ValueError("invalid_wire_profile")
-        name = names[0] if names else "legacy"
-        if name not in PROFILES or (diagnostics and name != "od-v2"):
+        if names and names[0] != PROTOCOL:
             raise ValueError("invalid_wire_profile")
-        if name == "legacy":
-            return cls()
         channels = diagnostics[0].split(",") if diagnostics and diagnostics[0] else []
         if len(set(channels)) != len(channels) or set(channels) - DIAGNOSTICS:
             raise ValueError("invalid_wire_diagnostics")
-        return cls(name, frozenset(channels))
+        return cls(frozenset(channels))
 
     def normalize_upload(self, event):
         """Normalize the explicitly supported GA-shaped subset before policy.
@@ -43,8 +42,6 @@ class WireProfile:
         an explicit 16 kHz PCM input format before accepting its audio; this
         profile does not silently resample or implement every GA option.
         """
-        if self.name != "od-v2":
-            return
         if event["type"] == "input_audio_buffer.append" and self.ga_session:
             if (not self.ga_audio_confirmed or event.get("sample_rate_hz", 16000) != 16000
                     or event.get("sample_rate", 16000) != 16000
@@ -107,49 +104,45 @@ class WireProfile:
             raise ValueError("unsupported_ga_audio_format")
 
     def project(self, raw: str, kind: str | None = None) -> str | None:
-        if self.name == "legacy":
-            return raw
-        # Audio and most lifecycle events need no second JSON decode; the
-        # Gateway has already parsed and validated their kind.
+        # Noncanonical events cannot be forwarded; do not translate or double
+        # publish them. The matching Native patch removes them at the source.
+        if kind in RETIRED_EVENTS:
+            return None
         if kind is not None and kind not in {
-            "session.created", "session.updated", "conversation.item.added", "conversation.item.created",
+            "session.created", "session.updated", "response.created",
             "rate_limits.updated", "response.output_audio_transcript.delta",
         }:
-            self.previous_added = None
             return raw
         event = json.loads(raw)
         kind = event["type"]
-        item = event.get("item")
-        item_id = item.get("id") if isinstance(item, dict) else None
-        previous = self.previous_added
-        self.previous_added = None
-        signature = (item, event.get("previous_item_id"))
-        if kind in {"session.created", "session.updated"} and self.ga_session:
+        if kind in RETIRED_EVENTS:
+            return None
+        if kind in {"session.created", "session.updated"}:
             session = event.get("session")
             if isinstance(session, dict):
                 if kind == "session.updated" and self.ga_audio_requested:
                     audio = session.get("audio")
                     input_config = audio.get("input") if isinstance(audio, dict) else None
                     format_ = input_config.get("format") if isinstance(input_config, dict) else None
-                    self.ga_audio_confirmed = format_ == {"type":"audio/pcm","rate":16000}
+                    # Output-only hot updates need not repeat an already
+                    # confirmed input format. A new input declaration reset
+                    # that confirmation before the ACK; a mismatched explicit
+                    # readback always invalidates it.
+                    if format_ is not None:
+                        self.ga_audio_confirmed = format_ == {"type":"audio/pcm","rate":16000}
                 modes = session.get("modalities")
                 if isinstance(modes, list) and modes:
                     session["output_modalities"] = ["audio"] if "audio" in modes else ["text"]
+                    return json.dumps(event, allow_nan=False, separators=(",", ":"))
+        if kind == "response.created":
+            response = event.get("response")
+            modes = response.get("modalities") if isinstance(response, dict) else None
+            if isinstance(modes, list) and modes:
+                response["output_modalities"] = ["audio"] if "audio" in modes else ["text"]
                 return json.dumps(event, allow_nan=False, separators=(",", ":"))
-        if kind == "conversation.item.added" and isinstance(item_id, str):
-            self.previous_added = signature
-        elif kind == "conversation.item.created":
-            # Pinned Head emits the GA event immediately followed by its
-            # beta alias. If an older Head emits only created, translate it.
-            if isinstance(item_id, str) and signature == previous:
-                return None
-            event["type"] = "conversation.item.added"
-            return json.dumps(event, allow_nan=False, separators=(",", ":"))
         if kind == "rate_limits.updated" and event.get("rate_limits") == []:
-            return None  # Pinned Head does not expose a quota budget.
+            return None
         if kind == "response.output_audio_transcript.delta" and event.get("delta") == "" and not event.get("metadata"):
-            # No text, no lifecycle transition. Audio itself is a separate
-            # event. Legacy clients retain the upstream pairing convention.
             return None
         return raw
 

@@ -1,3 +1,4 @@
+import {realtimeGatewayUrl} from './realtime-wire'
 import {consoleZone,consoleDateTimeToIso} from './console-time'
 import AppMonitor from './app-monitor'
 import { useEffect, useRef, useState } from 'react'
@@ -274,8 +275,6 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const toggle=(a:App)=><Button icon={<Icon name="Power"/>} disabled={busy} onClick={()=>open('toggle',a)}>{a.enabled?'停用':'启用'}</Button>
   const state=(a:App)=><span className={'state '+(a.enabled?'active':'')}>{a.enabled?'已启用':'已停用'}</span>
   const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
-  const endpoint=new URL(location.origin)
-  endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
   const canConnect=current!==undefined&&canConnectApp(current)
   const ttsModel=ttsCatalog.data?.find(item=>item.id===current?.tts_model_id)
   const ttsBinding=ttsModel?modelName(ttsModel):
@@ -283,7 +282,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const asrModel=asrs.data?.find(item=>item.id===current?.asr_model_id)
   const asrBinding=asrModel?modelName(asrModel):current?.asr_model_id?(asrs.isPending?'读取中…':asrs.isError?'无法读取绑定':'当前绑定不可用'):localModel(inventory,current,'asr')??localName(undefined,'asr')
   const llmModel=findLlmChoice(models.choices,current?.provider_model_id??null,!!(current?.asr_model_id||current?.tts_model_id))
-  const wsUrl=endpoint.origin+'/v1/realtime?model='+current?.model
+  const wsUrl=realtimeGatewayUrl(location.origin,current?.model??'').toString()
   // Keep retry available after transient failures, but never display cached app details after a denial.
   const transientReadFailure=list.error instanceof TypeError||list.error instanceof ApiError&&list.error.status>=500
   const showQuickReadError=!!current&&tab===''&&transientReadFailure

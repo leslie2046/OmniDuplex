@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import re
 import subprocess
 import sys
@@ -41,6 +42,9 @@ class Fixture:
 
     async def __call__(self, ws):
         self.connections += 1
+        query=parse_qs(urlsplit(ws.request.path).query)
+        assert query.get("protocol")==["od-v2"]
+        diagnostics=query.get("diagnostics")==["performance"]
         if ws.request.headers.get("Authorization") != "Bearer " + KEY:
             if self.fault == "auth_accepts":
                 await ws.send(json.dumps({"type": "session.created", "session": {"id": "leaked"}}))
@@ -74,15 +78,18 @@ class Fixture:
                 event = json.loads(frame)
                 kind = event["type"]
                 if kind == "session.update":
-                    session = dict(id=sid, model="cascade", modalities=["text"])
+                    assert event["session"]["type"]=="realtime" and event["session"]["output_modalities"]==["text"]
+                    session = dict(id=sid, model="cascade", type="realtime", output_modalities=["text"])
                     await emit("session.created", session=session)
                     if self.fault == "missing_updated":
                         continue
                     if self.fault == "unconfirmed_modality":
-                        session["modalities"] = ["audio", "text"]
+                        session["output_modalities"] = ["audio"]
                     if self.fault == "unexpected_session_tools":
                         session["tools"] = [{"name": "external"}]
                     await emit("session.updated", session=session)
+                    if self.fault=="unsolicited_diagnostics":
+                        await emit("console.performance.response",trace={"id":"fixture","status":"completed"})
                 elif kind == "session.close":
                     if self.fault == "missing_close_ack":
                         continue
@@ -108,8 +115,11 @@ class Fixture:
                     item = dict(event["item"])
                     if self.fault == "foreign_user_ack":
                         item["id"] = "foreign"
+                    if self.fault=="retired_alias":
+                        await emit("conversation.item.created",item=item)
+                        continue
                     await emit("conversation.item.added", item=item)
-                    await emit("conversation.item.created", item=item)
+                    await emit("conversation.item.done", item={**item,"status":"completed"})
                 elif kind == "response.create":
                     self.requests += 1
                     turn += 1
@@ -130,8 +140,10 @@ class Fixture:
                     out_id = "item_" + rid
                     response = {"id": rid, "status": "in_progress"}
                     if self.fault != "transcript_missing_mode":
-                        response["modalities"] = ["text"]
+                        response["output_modalities"] = ["text"]
                     await emit("response.created", response=response)
+                    if self.fault!="missing_assistant_added":
+                        await emit("conversation.item.added",item={"id":out_id,"type":"message","role":"assistant","content":[]})
                     await emit("response.output_item.added", response_id=rid,
                                item={"id": out_id, "type": "message", "role": "assistant"})
                     if self.fault and self.fault.startswith("transcript"):
@@ -163,11 +175,11 @@ class Fixture:
                         if self.fault == "transcript_late":
                             await emit("response.output_audio_transcript.delta", response_id=rid, item_id=out_id, delta="late")
                         continue
-                    await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "text", "text": ""})
+                    await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "output_text", "text": ""})
                     # The two sessions' client-visible intervals overlap.
                     await asyncio.sleep(.07)
                     if self.fault == "unexpected_audio":
-                        await emit("response.audio.delta", response_id=rid, delta="AAAA")
+                        await emit("response.output_audio.delta", response_id=rid, delta="AAAA")
                     if self.fault == "unexpected_tool":
                         await emit("response.function_call_arguments.done", response_id=rid, name="external")
                     await emit("response.output_text.delta", response_id=rid if self.fault != "foreign_id" else "foreign",
@@ -178,15 +190,21 @@ class Fixture:
                     if self.fault == "after_text_done":
                         await emit("response.output_text.delta", response_id=rid, item_id=out_id, delta="late")
                     await emit("response.content_part.done", response_id=rid, item_id=out_id,
-                               part={"type": "text", "text": "wrong" if self.fault == "part_mismatch" else answer})
+                               part={"type": "output_text", "text": "wrong" if self.fault == "part_mismatch" else answer})
                     await emit("response.output_item.done", response_id=rid,
                                item={"id": out_id, "type": "message", "role": "assistant",
                                      "content": [{"type": "output_text", "text": "wrong" if
                                                   self.fault == "item_mismatch" else answer}]})
+                    if self.fault!="missing_assistant_done":
+                        await emit("conversation.item.done",item={"id":out_id,"type":"message","role":"assistant",
+                                   "content":[{"type":"output_text","text":answer}]})
                     final = "incorrect" if self.fault == "final_mismatch" else answer
                     await emit("response.done", response={"id": rid, "status": "completed" if self.fault != "failed_terminal" else "failed",
                                "output": [{"id": out_id, "type": "message", "content": [{"type": "output_text", "text": final}]}]})
-                    await emit("rate_limits.updated", rate_limits=[])
+                    if diagnostics and self.fault!="missing_diagnostics":
+                        await emit("console.performance.response",trace={"id":"fixture-trace-"+rid,"status":"completed"})
+                    if self.fault=="empty_rate_limit":
+                        await emit("rate_limits.updated",rate_limits=[])
                     if held_gate:
                         self.response_gate.release()
                         held_gate = False
@@ -324,6 +342,13 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         c01 = next(c for c in report["cases"] if c["id"] == "C01")
         self.assertEqual(c01["checks"]["matching_distinct_answers"], 2)
         self.assertTrue(c01["checks"]["observed_response_overlap"])
+        t01=next(c for c in report["cases"] if c["id"]=="T01")
+        self.assertTrue(t01["checks"]["performance_diagnostics_observed"])
+        self.assertEqual(t01["wire_traffic"]["downstream"]["console.performance.response"]["count"],2)
+        self.assertNotIn("console.performance.response",c01["wire_traffic"]["downstream"])
+        self.assertEqual(report["wire_traffic"]["upstream"]["response.create"]["count"],4)
+        self.assertGreater(report["wire_traffic"]["upstream"]["response.create"]["utf8_bytes"],0)
+        self.assertNotIn("fixture-session",json.dumps(report["wire_traffic"]))
 
     async def test_smoke_graceful_close_avoids_detached_capacity(self):
         fixture = Fixture(capacity=2, retain_detached=True, native_limit=True)
@@ -400,32 +425,37 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(report["cases"][0]["reason"], reason)
                 self.assertEqual(fixture.requests, 1)
 
-    async def test_native_transcript_only_projection(self):
-        code, report = await self.run_fixture(Fixture(fault="transcript"), "--case", "T01", "--case", "C01")
-        self.assertEqual(code, 0, report)
-        self.assertEqual([c["status"] for c in report["cases"]], ["PASS", "PASS"])
-        self.assertEqual(report["actual_turn_send_attempts"], 4)
-        for c in report["cases"]:
-            self.assertTrue(all(t["expected_answer_matched"] for t in c["turns"]))
-            self.assertNotIn("response.output_audio.delta", c["events"])
-
-    async def test_transcript_projection_rejects_audio_and_inconsistent_text(self):
-        for fault, reason in (
-            ("transcript_missing_mode", "unexpected_response_modalities"),
-            ("transcript_pcm", "unexpected_audio"),
-            ("transcript_mixed", "mixed_text_channels"),
-            ("transcript_mismatch", "answer_mismatch"),
-            ("transcript_missing_done", "missing_transcript_terminal"),
-            ("transcript_media_part", "unexpected_audio"),
-            ("transcript_duration", "unexpected_audio"),
-            ("transcript_late", "late_response_event"),
-        ):
+    async def test_native_wrong_transcript_projection_is_no_longer_accepted(self):
+        # Text-only replies must use canonical output_text, not the prior
+        # audio-transcript workaround, even when no PCM arrives.
+        for fault in ("transcript","transcript_pcm","transcript_mixed","transcript_mismatch",
+                      "transcript_missing_done","transcript_media_part","transcript_duration","transcript_late"):
             with self.subTest(fault=fault):
-                fixture = Fixture(fault=fault)
-                code, report = await self.run_fixture(fixture, "--case", "T01")
-                self.assertEqual(code, 1, report)
-                self.assertEqual(report["cases"][0]["reason"], reason)
-                self.assertEqual(fixture.requests, 1)
+                fixture=Fixture(fault=fault)
+                code,report=await self.run_fixture(fixture,"--case","T01")
+                self.assertEqual(code,1,report)
+                self.assertEqual(report["cases"][0]["reason"],"unexpected_audio")
+                self.assertEqual(fixture.requests,1)
+
+    async def test_single_protocol_rejects_retired_alias_and_missing_lifecycle(self):
+        for fault,reason,requests in (
+            ("retired_alias","retired_protocol_event",0),
+            ("transcript_missing_mode","unexpected_response_modalities",1),
+            ("missing_assistant_added","output_item_out_of_order",1),
+            ("missing_assistant_done","incomplete_response_lifecycle",1),
+            ("missing_diagnostics","diagnostic_response_missing_or_duplicate",1),
+            ("empty_rate_limit","empty_rate_limit_event",1),
+        ):
+            fixture=Fixture(fault=fault)
+            code,report=await self.run_fixture(fixture,"--case","T01")
+            self.assertEqual(code,1,report)
+            self.assertEqual(report["cases"][0]["reason"],reason)
+            self.assertEqual(fixture.requests,requests)
+        fixture=Fixture(fault="unsolicited_diagnostics")
+        code,report=await self.run_fixture(fixture,"--case","P01")
+        self.assertEqual(code,1,report)
+        self.assertEqual(report["cases"][0]["reason"],"unsolicited_diagnostics")
+        self.assertEqual(fixture.requests,0)
 
     async def test_missing_or_foreign_input_ack_blocks_create(self):
         for fault, reason in (("missing_input_ack", "case_timeout"),

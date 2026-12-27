@@ -110,9 +110,9 @@ class Reply:
                 if not isinstance(part, dict):
                     continue
                 if part.get("type") in ("text", "output_text"):
-                    self.receive({"type":"response.text.delta", "delta":part.get("text")})
+                    self.receive({"type":"response.output_text.delta", "delta":part.get("text")})
                 elif part.get("type") in ("audio", "output_audio"):
-                    self.receive({"type":"response.audio_transcript.delta", "delta":part.get("transcript")})
+                    self.receive({"type":"response.output_audio_transcript.delta", "delta":part.get("transcript")})
         return self.text if self.text.strip() else self.transcript
 
 

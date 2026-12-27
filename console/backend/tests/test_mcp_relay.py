@@ -70,7 +70,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
         send("session.updated", session=event["session"])
         assert receive()["type"] == "response.create"
         send("response.created", response={"id": "r1"})
-        send("response.output_audio.delta", response_id="r1", audio=base64.b64encode(bytes(960)).decode())
+        send("response.output_audio.delta", response_id="r1", delta=base64.b64encode(bytes(960)).decode())
         for cid, name in [("cloud", "test__lookup"), ("local", "clock")]:
             send("response.output_item.added", response_id="r1",
                  item={"type": "function_call", "call_id": cid, "name": name})
@@ -93,7 +93,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
                     assert "cloud-result" in item["output"]
                 else:
                     assert cid == "local" and item["output"] == "local-result"
-                send("conversation.item.created", item=item)
+                send("conversation.item.added", item=item)
             elif event["type"] == "playback.ack":
                 acknowledged = True
             elif event["type"] == "response.create":
@@ -116,7 +116,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
         thread.start()
         try:
             with TestClient(create_app(setup)) as proxy, proxy.websocket_connect(
-                "/v1/realtime?model=" + model, headers={"authorization": "Bearer " + issued["secret"]}
+                "/v1/realtime?model=" + model + "&diagnostics=mcp", headers={"authorization": "Bearer " + issued["secret"]}
             ) as ws:
                 ws.send_json({"type": "session.update", "session": {"model": model,
                     "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}})
@@ -258,12 +258,12 @@ def test_late_clear_and_tool_output_cannot_advance_or_cancel_next_batch(monkeypa
         await batch("new")
         await publish("output_audio_buffer.cleared", response_id="old")
         await relay.input({"type":"response.cancel","response_id":"old"})
-        await publish("conversation.item.created", item={"type":"function_call_output","call_id":"call-old"})
+        await publish("conversation.item.added", item={"type":"function_call_output","call_id":"call-old"})
         release.set()
         await asyncio.wait_for(asyncio.gather(*list(relay.tasks)), 2)
         assert [event["item"]["call_id"] for event in sent] == ["call-new"]
         assert [event["response_id"] for event in browser if event["type"]=="console.mcp.completed"] == ["new"]
-        await publish("conversation.item.created", item={"type":"function_call_output","call_id":"call-new"})
+        await publish("conversation.item.added", item={"type":"function_call_output","call_id":"call-new"})
         assert [event["type"] for event in sent] == ["conversation.item.create","response.create"]
         await relay.close()
 

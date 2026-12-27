@@ -5,26 +5,23 @@ Head 私有协议及 Provider WebSocket。参考 [OpenAI Realtime GA 客户端�
 [服务端事件](https://developers.openai.com/api/reference/resources/realtime/server-events)
 和 Dockerfile.unified 的 vLLM-Omni 固定源码。OmniDuplex 是 GA 风格的有界子集并支持全双工扩展，不是 OpenAI API 的完全替代。Provider、模型、工具和服务器控制权限仍由应用决定。
 
-## 连接和兼容
+## 唯一协议及订阅
 
-旧客户端不加参数，等价于 `protocol=legacy`，保留已有 Item 双别名、性能和 MCP 通知。
-新接入使用：
+**本版是破坏性协议升级。** 只支持 od-v2，省略 protocol 同样为 od-v2；
+`protocol=legacy` 拒绝。不再双发、转译或容忍历史事件别名。升级 Native Head、
+Console API、Console Web 和测试客户端为同一批，旧 SDK 必须重新适配，独立 WebUI
+已不维护，不保证兼容。
 
 ```
 wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2
 wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance,mcp
 ```
 
-协议版本和诊断订阅在认证前严格解析，同一连接内不可更改；不影响应用 Key、
-浏览器票据或 tool 权限。重复、未知参数拒绝。诊断默认关闭（仅 od-v2）。
-`performance` 订阅首包、被忽略轮、完整性能详情；`mcp` 订阅服务端工具进度。
-订阅并不扩大权限，SDK 无法因此读到浏览器专有工具原始内容或内部 Stage 数据，
-也不会改变性能入库、工具执行或取消。
-
-已有 Playground 使用 legacy，本批不改 UI 或独立 WebUI。后续切换到 od-v2 时可
-显式订阅两类诊断以保留现有功能。Native 的静音帧去通知及纯文本类型修正适用于所有
-版本：旧客户端应同时识别 audio_transcript 与 text 事件，不应把仅文本回复误当作音频。
-在旧版兼容期内，不要求现有客户端立即改 Session 字段。
+协议参数和诊断订阅在认证前严格解析，同一连接内不可更改；不影响应用 Key、
+浏览器票据或 tool 权限。重复、未知参数拒绝。诊断默认关闭。
+`performance` 订阅首包（现有浏览器能力）、被忽略轮、完整性能详情；
+`mcp` 订阅服务端工具进度。订阅不扩大权限、不改变性能入库、工具执行或取消。
+Console Playground 明确请求两类诊断；普通 SDK 不订阅即可保持轻量。
 
 ## 上行
 
@@ -69,8 +66,8 @@ output_text.delta / done 与最终 response.done，最后 session.close 等 sess
 od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM format 声明输入并收到实际 session.updated 格式确认后
 才接受音频 append，且拒绝冲突 packet rate。暂不提供经验证的 24k 输入重采样、
 无限 token、转写专用 session、外部 voice/降噪参数或任意 response.create overrides；
-不支持的字段拒绝，后续单独扩展，而非静默忽略。旧格式默认不变。服务端实际确认值
-包含历史字段和扩展，不保证第三方 GA SDK 可不经适配直接使用。
+不支持的字段拒绝，后续单独扩展，而非静默忽略。服务端实际确认值
+包含实际模型/应用的 OmniDuplex 扩展参数，不保证第三方 GA SDK 可不经适配直接使用。
 
 ## 下行与保留原则
 
@@ -80,7 +77,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | session.closed / expired / heartbeat_ack | 双工明确关闭、过期、租约 | 保留 |
 | input_audio_buffer.speech_started / stopped / committed / cleared | VAD 边沿、输入提交、清理 | 保留 |
 | input_audio_buffer.processed | Native input-clock 流控确认（支持该模式时） | 保留，不当作无意义的通用逐帧 ACK |
-| conversation.item.added / created / done | GA added、旧版 created、GA done | 仅相邻且 Item/previous_item_id 完全相同的 alias 去重，旧 Head 仅发 created 时转换为 added；done 保留 |
+| conversation.item.added / done | GA Item 新增及完成 | 保留，Native 不再产生旧版 created，Gateway 不转译该别名 |
 | conversation.item.deleted / truncated | Item 清除、播放截断确认 | 保留 |
 | conversation.item.input_audio_transcription.completed / failed | 最终识别与错误 | 保留 |
 | conversation.item.input_audio_transcription.partial | OmniDuplex 可修订累计识别快照（不像 GA delta 追加）；revision/discarded | 保留并仅在流式 ASR 已授权且绑定确认时透传 |
@@ -92,7 +89,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | response.function_call_arguments.delta / done | 客户端 FC，call_id 关联 | 保留，MCP 执行器独立守护 |
 | response.listen | 双工扩展，Judge 结果或显式空提交 | 逐静音 append 的无归属通知从 Native 源头消除；有归属的拒答、显式空提交保留 |
 | response.speak / overlap.decision / output_audio_buffer.cleared / playback.acknowledged | 双工播放与打断、回执 | 保留 |
-| rate_limits.updated | GA 配额 | 仅不含配额的空列表不发送，非空仍发送 |
+| rate_limits.updated | GA 配额 | Native 不再产生空额度通知，非空仍发送 |
 | error | GA 形状或 Gateway 稳定原因，按实际连接与轮次区分 | 保留 |
 | console.performance.first_packet / ignored / response | 首包、Judge 统计、响应 trace | 可订阅，采集与落库不变 |
 | console.mcp.started / completed | 服务端已授权工具的运行状态 | 可订阅，不影响执行或续轮 |
@@ -120,10 +117,9 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 - Native 源码/构建 CI：使用 Dockerfile.unified 固定 pin，应用实际补丁并执行
   `OMNI_WIRE_PINNED_SOURCE=/path/to/pinned/vllm_omni PYTHONPATH=plugins python -m unittest discover -s tests -p test_realtime_wire_projection.py -v`。
   使用 pinned 投影与真实 typed event serializer，执行静音 append 分支，不需 GPU。
-- 线上/实机：升级兼容的 Native Head 与 Console API 后，用同一无工具测试应用与同一
-  WAV、相同并发，分别连接 legacy / od-v2；记录每类事件计数、UTF-8 JSON 字节、
-  每轮及每秒的聚合、延迟和播放/取消行为。静音无逐帧 listen，显式拒答保持关联，
-  纯文本无 audio transcript/音频，语音事件及最终状态完整，诊断关闭仍记录服务端
-  性能且工具一次正常续轮。此部分及黑盒脚本集成与现有 SDK 迁移仍需现场验证；
-  不覆盖并行开发中的 #321 / #322 当前改动，暂不改其脚本。
-
+- 两个无参数验收/性能入口根据原有 `.env.test` 自动选择唯一 od-v2；分别
+  按需订阅 performance 并记录每类上下行包数、UTF-8 JSON 字节，按会话检查实际
+  ACK、输出样式、Item/Response 归属、事件终态与并发。不再接受旧别名、仅文本
+  回复中的语音转写、空 quota 通知。性能测试检查静音不逐帧产生无关联 listen。
+  原有预算、费用确认和自动停止策略保持。仍需升级同批组件后用授权测试应用现场验证。
+  不包含其他会话独立开发中的 C03 并发取消用例。

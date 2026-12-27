@@ -14,8 +14,7 @@ type Event=RealtimeInputReference & {type:string;response_id?:string;item_id?:st
 type Anchor={asr?:number;endpoint?:number}
 type Pending={start:number;received:number;input?:string}
 const MAX_MS=120000
-const ASR_EVENTS=new Set(['conversation.item.input_audio_transcription.completed',
-  'conversation.item.input_audio_transcription.done','input_audio_transcript.done','asr.transcript'])
+const ASR_EVENTS=new Set(['conversation.item.input_audio_transcription.completed'])
 const validId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=256
 function put<K,V>(map:Map<K,V>,key:K,value:V,limit:number){
   map.delete(key);map.set(key,value)

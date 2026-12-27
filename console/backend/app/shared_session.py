@@ -97,8 +97,7 @@ class SharedSession:
                     if isinstance(item, dict) and item.get("type") == "function_call":
                         self._call(item.get("call_id"), True)
             self.cancelled = False
-        elif kind.startswith(("response.audio.", "response.output_audio.", "response.text.",
-                              "response.output_text.", "response.audio_transcript.",
+        elif kind.startswith(("response.output_audio.", "response.output_text.",
                               "response.output_audio_transcript.", "response.output_item.",
                               "response.function_call_arguments.", "response.content_part.")):
             if not self.streaming or self.cancelled or rid != self.current:

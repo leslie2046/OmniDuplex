@@ -21,11 +21,29 @@ RUNNER_EDITS = [(
                 await self._maybe_commit_vad_turn(vad_result)''',
 )]
 
-EVENT_EDITS = [(
-    '''        if has_text:
+EVENT_EDITS = [
+    (
+        """    return [
+        ItemAdded(previous_item_id=previous_item_id, item=snapshot),
+        ItemCreated(previous_item_id=previous_item_id, item=snapshot),
+    ]""",
+        """    return [ItemAdded(previous_item_id=previous_item_id, item=snapshot)]""",
+    ),
+    (
+        '        return [ItemCreated(item=created_raw if isinstance(created_raw, Mapping) else {})]',
+        '        return []  # A malformed internal Item must not publish a legacy alias.',
+    ),
+    (
+        """    # vLLM-Omni does not expose a Realtime-specific quota budget; emit the
+    # terminal event with an empty list so clients that sequence on it work.
+    events.append(RateLimitsUpdated())""",
+        """    # No Realtime quota budget: do not emit an empty rate-limit event.""",
+    ),
+    (
+        """        if has_text:
             _append_response_transcript(state, response_id, cast("str", text))
-        # Keep the audio.delta + transcript.delta pair invariant''',
-    '''        # The engine can emit text inside its audio-capable internal event
+""",
+        """        # The engine can emit text inside its audio-capable internal event
         # even for a text-only response. Project the actual response modality,
         # not model capability or the (possibly hot-updated) session modality.
         projection = _response_state(state, response_id)
@@ -38,8 +56,17 @@ EVENT_EDITS = [(
             return events
         if has_text:
             _append_response_transcript(state, response_id, cast("str", text))
-        # Keep the audio.delta + transcript.delta pair invariant''',
-)]
+""",
+    ),
+    (
+        """        # Keep the audio.delta + transcript.delta pair invariant even for
+        # text-less units so clients that treat the pair as unit-complete work.
+        if has_text or has_audio_delta:""",
+        """        # Audio packets are independently complete. Publish a transcript
+        # delta only when new text exists.
+        if has_text:""",
+    ),
+]
 
 
 def patch():

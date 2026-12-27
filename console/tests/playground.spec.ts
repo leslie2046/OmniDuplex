@@ -25,7 +25,7 @@ test('Playground 临时 VAD 正确传入、确认、锁定及恢复继承',async
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
   const requests:any[]=[]
   let frames=0,confirmTurn=true,rejectedFrames=0
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     let rejected=false
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -90,7 +90,7 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     let typedId=''
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -103,15 +103,17 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
       if(event.type==='conversation.item.create'&&event.item.content?.[0]?.text==='通话内的文字')typedId=event.item.id
       if(event.type==='response.create'&&typedId){
         ws.send(JSON.stringify({type:'response.created',response:{id:'typed',metadata:{duplex_event:{input_item_id:typedId}}}}))
-        ws.send(JSON.stringify({type:'response.text.delta',response_id:'typed',delta:'**通话内的回复**'}))
+        ws.send(JSON.stringify({type:'response.output_text.delta',response_id:'typed',delta:'**通话内的回复**'}))
         ws.send(JSON.stringify({type:'response.done',response:{id:'typed',status:'completed'}}))
       }
       if(event.type==='input_audio_buffer.append'&&++frames===1) {
         expect(Buffer.from(event.audio,'base64')).toHaveLength(640)
-        for(let i=0;i<201;i++)ws.send(JSON.stringify({type:'response.listen',index:i}))
+        for(let i=0;i<201;i++)ws.send(JSON.stringify({type:'extension.notice',index:i}))
         ws.send(JSON.stringify({type:'conversation.item.input_audio_transcription.completed',item_id:'i',transcript:'测试输入'}))
-        ws.send(JSON.stringify({type:'response.text.delta',response_id:'r',delta:'测试回复'}))
-        ws.send(JSON.stringify({type:'response.audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')}))
+        ws.send(JSON.stringify({type:'response.created',response:{id:'r',metadata:{duplex_event:{input_item_id:'i'}}}}))
+        ws.send(JSON.stringify({type:'response.output_audio_transcript.delta',response_id:'r',delta:'测试回复'}))
+        ws.send(JSON.stringify({type:'response.output_audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')}))
+        ws.send(JSON.stringify({type:'response.done',response:{id:'r',status:'completed'}}))
       }
     })
   })
@@ -122,7 +124,7 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   await expect.poll(()=>acks).toBe(1)
   await page.getByRole('button',{name:'查看 Realtime 事件'}).click()
   const events=page.getByLabel('Realtime 事件记录')
-  await expect(events.locator('summary').filter({hasText:'response.listen'})).toHaveCount(201)
+  await expect(events.locator('summary').filter({hasText:'extension.notice'})).toHaveCount(201)
   const firstEvent=events.locator('summary').first()
   await expect(firstEvent.locator('time')).toHaveText(/\d{2}:\d{2}:\d{2}\.\d{3}/)
   await expect(firstEvent.locator('span')).toHaveText('发送')
@@ -134,10 +136,10 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   expect(download.suggestedFilename()).toMatch(/^realtime-events-.*Z\.json$/)
   const exported=JSON.parse(await readFile(await download.path(),'utf8')) as {at:string;direction:string;type:string;raw:string}[]
   expect(exported[0]).toEqual({at:expect.stringMatching(/^\d{2}:\d{2}:\d{2}\.\d{3}$/),direction:'发送',type:'session.update',raw:expect.any(String)})
-  expect(exported.filter(event=>event.type==='response.listen').map(event=>JSON.parse(event.raw).index)).toEqual(Array.from({length:201},(_,index)=>index))
-  expect(JSON.parse(exported.find(event=>event.type==='response.audio.delta')!.raw)).toEqual({type:'response.audio.delta',response_id:'r',delta:{omitted:'media',characters:1280}})
+  expect(exported.filter(event=>event.type==='extension.notice').map(event=>JSON.parse(event.raw).index)).toEqual(Array.from({length:201},(_,index)=>index))
+  expect(JSON.parse(exported.find(event=>event.type==='response.output_audio.delta')!.raw)).toEqual({type:'response.output_audio.delta',response_id:'r',delta:{omitted:'media',characters:1280}})
   expect(exported.find(event=>event.type==='input_audio_buffer.append')?.raw).not.toMatch(/["']audio["']:["']/)
-  for(const [type,bytes] of [['input_audio_buffer.append',640],['response.audio.delta',960]] as const){
+  for(const [type,bytes] of [['input_audio_buffer.append',640],['response.output_audio.delta',960]] as const){
     const row=events.locator('details').filter({hasText:type}).first()
     await row.locator('summary').click()
     const packet=JSON.parse(await row.locator('pre').innerText())
@@ -177,13 +179,13 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     disconnect=()=>{void ws.close()}
     sendEvent=raw=>ws.send(raw)
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       if(e.type==='session.update'){
-        expect(e.session).toMatchObject({model:app.model,modalities:['text'],turn_detection:null,
+        expect(e.session).toMatchObject({type:'realtime',model:app.model,output_modalities:['text'],turn_detection:null,
           instructions:'简短回复',extra_body:{auto_response:false}})
         ws.send(JSON.stringify(playgroundOpened(e)))
       }else if(e.type==='conversation.item.create'){
@@ -194,7 +196,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
         expect(messages).toHaveLength(++turns)
         ws.send(JSON.stringify({type:'response.output_text.delta',delta:'回答'}))
         finish=()=>{
-          ws.send(JSON.stringify({type:'response.text.delta',delta:String(turns)}))
+          ws.send(JSON.stringify({type:'response.output_text.delta',delta:String(turns)}))
           ws.send(JSON.stringify({type:'response.done',response:{status:'completed'}}))
         }
       }
@@ -325,7 +327,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
     expect(route.request().postDataJSON()).toEqual({app_id:aura.id})
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=aura',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=aura&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     let audioReceived=false
     let textReceived=false
     ws.onMessage(raw=>{
@@ -334,7 +336,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
       switch(event.type){
         case 'session.update':
           expect(event.session).toMatchObject({
-            model:'aura',modalities:++sessions===1?['text']:['text','audio'],
+            type:'realtime',model:'aura',output_modalities:++sessions===1?['text']:['audio'],
             extra_body:{auto_response:false,presence_penalty:0,repetition_penalty:1}
           })
           send(playgroundOpened(event))
@@ -400,7 +402,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
     {id:'1',name:'juhe__get_weather',server:'聚合数据',selected:true,available:true,icon_data:logo}
   ]}}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       const send=(event:object)=>ws.send(JSON.stringify(event))
@@ -478,13 +480,13 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,version}]}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let initialized=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       if(event.type==='session.update'){
         expect(event.session).not.toHaveProperty('instructions')
         expect(event.session).not.toHaveProperty('temperature')
-        expect(event.session).not.toHaveProperty('max_tokens')
+        expect(event.session).not.toHaveProperty('max_output_tokens')
         initialized=true
         ws.send(JSON.stringify(playgroundOpened(event)))
       }
@@ -533,7 +535,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
 
 test('Playground 展示真实响应性能并保留未上报字段',async({page})=>{
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       const send=(e:object)=>ws.send(JSON.stringify(e))
@@ -570,7 +572,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   const first={omni_observed_submit_ms:10,omni_observed_first_ms:70,omni_observed_finish_ms:260,omni_llm_output_tokens:5}
   const missing={omni_observed_submit_ms:8}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     let turn=0,input=''
     const send=(e:object)=>ws.send(JSON.stringify(e))
     const performance=(i:number,inputRef:string)=>{
@@ -590,8 +592,8 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
         const i=++turn,id='r-'+i
         send({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:input}}}})
         if(i!==2){
-          send({type:'response.text.delta',response_id:id,delta:'回复'+i+' · '})
-          send({type:'response.text.delta',response_id:id,delta:'流式续写'})
+          send({type:'response.output_text.delta',response_id:id,delta:'回复'+i+' · '})
+          send({type:'response.output_text.delta',response_id:id,delta:'流式续写'})
         }
         send({type:'response.done',response:{id,status:i===2?'cancelled':'completed'}})
         // Reverse the observation arrival order: unrelated and second response arrive before first.
@@ -659,7 +661,7 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
   let sent=false, observed=false
   let publish=()=>{}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     publish=()=>{
       observed=true
@@ -683,7 +685,7 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
         send({type:'response.done',response:{id:'r1',status:'completed'}})
         send({type:'conversation.item.input_audio_transcription.completed',item_id:'voice-two',transcript:'准备打断的第二轮'})
         send({type:'response.created',response:{id:'r2'}})
-        send({type:'response.audio.delta',response_id:'r2',delta:Buffer.alloc(48000).toString('base64'),
+        send({type:'response.output_audio.delta',response_id:'r2',delta:Buffer.alloc(48000).toString('base64'),
           metadata:{vllm_omni:{omniduplex_input_item_id:'voice-two'}}})
       }
       if(event.type==='output_audio_buffer.clear'){
@@ -721,7 +723,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[320,'dar
     await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
     let emit:(event:object)=>void=()=>{}
     const commands:Record<string,unknown>[]=[]
-    await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
       emit=event=>ws.send(JSON.stringify(event))
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))
@@ -789,7 +791,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   ]}}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let emit:(value:Record<string,unknown>)=>void=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     emit=value=>ws.send(JSON.stringify(value))
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -842,7 +844,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   await expect(page.getByLabel('系统提示词')).toHaveValue('仅调试临时提示')
   await page.getByRole('button',{name:'开始通话'}).click()
   await expect(page.getByRole('button',{name:'结束通话'})).toBeVisible()
-  expect(session).toMatchObject({temperature:0.35,max_tokens:480,overlap_policy:'barge_in_on_speech',instructions:'仅调试临时提示',extra_body:{tts_speaker:'Serena',tts_instruct:'温柔朗读'}})
+  expect(session).toMatchObject({temperature:0.35,max_output_tokens:480,overlap_policy:'barge_in_on_speech',instructions:'仅调试临时提示',extra_body:{tts_speaker:'Serena',tts_instruct:'温柔朗读'}})
   expect(persistentWrites).toEqual([])
   await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
   await expect(wave).toBeVisible()
@@ -857,7 +859,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   await expect.poll(height).toBe(.46)
   await expect(wave).toHaveAttribute('data-muted','true')
   await expect(wave).toHaveAttribute('data-active','false')
-  emit({type:'response.audio.delta',response_id:'fake-response',delta:Buffer.alloc(960,32).toString('base64')})
+  emit({type:'response.output_audio.delta',response_id:'fake-response',delta:Buffer.alloc(960,32).toString('base64')})
   await expect.poll(height).toBe(.46)
   await page.getByRole('button',{name:'取消静音'}).click()
   await expect.poll(height).toBeGreaterThan(.75)
@@ -886,7 +888,7 @@ for(const [remoteAsr,remoteTts] of [[false,false],[false,true],[true,false],[tru
       '9':{omni_observed_submit_ms:175},
     }
     await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
-    await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))
         const send=(e:object)=>ws.send(JSON.stringify(e))

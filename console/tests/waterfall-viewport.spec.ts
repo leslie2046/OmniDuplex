@@ -42,7 +42,7 @@ for(const viewport of [{width:1440,height:920},{width:390,height:844},{width:320
       await page.route('**/api/me/apps/app_demo/mcp',r=>r.fulfill({json:{executor_enabled:true,tools:[]}}))
       await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
       let round=0
-      await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+      await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
         const send=(event:object)=>ws.send(JSON.stringify(event))
         ws.onMessage(raw=>{
           const event=JSON.parse(String(raw))

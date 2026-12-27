@@ -6,7 +6,7 @@ export function playgroundOpened(event:{session?:Record<string,unknown>},
   const mode=extra?.console_playground_mode
   if(typeof mode?.id!=='string'||typeof mode.audio!=='boolean')throw new Error('Missing Playground mode in session.update fixture')
   const audio=appliedAudio??mode.audio
-  return {type:'session.updated',session:{modalities:audio?['text','audio']:['text'],...session},
+  return {type:'session.updated',session:{type:'realtime',output_modalities:audio?['audio']:['text'],...session},
     console_playground_output:{request_id:mode.id,audio,can_update:session.omniduplex_semantic_interrupt!==true}}
 }
 

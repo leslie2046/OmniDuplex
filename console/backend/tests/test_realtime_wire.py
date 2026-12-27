@@ -28,31 +28,28 @@ def encoded(kind, **fields):
 
 class WireProfileTest(unittest.TestCase):
     def test_negotiation(self):
-        self.assertEqual(profile("").name, "legacy")
-        self.assertTrue(profile("").wants("mcp"))
+        self.assertEqual(profile("").diagnostics, profile().diagnostics)
+        self.assertFalse(profile("").wants("mcp"))
         self.assertFalse(profile().wants("performance"))
+        self.assertTrue(profile("diagnostics=mcp").wants("mcp"))
         self.assertTrue(profile("protocol=od-v2&diagnostics=performance,mcp").wants("mcp"))
-        for invalid in ("protocol=bad", "protocol=od-v2&protocol=legacy", "diagnostics=mcp",
+        for invalid in ("protocol=bad", "protocol=legacy", "protocol=od-v2&protocol=legacy",
                         "protocol=od-v2&diagnostics=mcp,mcp", "protocol=od-v2&diagnostics=internal",
                         "protocol=od-v2&diagnostics=mcp&diagnostics=performance"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 profile(invalid)
 
-    def test_exact_alias_and_terminal_independent_sessions(self):
+    def test_retired_aliases_never_translated_and_terminal_independent_sessions(self):
         a, b = profile(), profile()
         item = {"id": "i", "status": "in_progress"}
         added = encoded("conversation.item.added", item=item)
-        alias = encoded("conversation.item.created", item=item)
         done = encoded("conversation.item.done", item={**item, "status":"completed"})
-        self.assertEqual(a.project(added), added)
-        self.assertIsNone(a.project(alias))
-        self.assertEqual(a.project(done), done)
-        # Same ID in a different connection is not a duplicate.
-        self.assertEqual(json.loads(b.project(alias))["type"], "conversation.item.added")
-        a.project(added)
-        changed = encoded("conversation.item.created", item={**item, "content": [{"text":"changed"}]})
-        self.assertIsNotNone(a.project(changed))
-        self.assertEqual(profile("").project(alias), alias)
+        for lane in (a,b):
+            self.assertEqual(lane.project(added), added)
+            self.assertIsNone(lane.project(encoded("conversation.item.created", item=item)))
+            self.assertIsNone(lane.project(encoded("response.text.delta", delta="abc")))
+            self.assertIsNone(lane.project(encoded("response.audio.delta", delta="abc")))
+            self.assertEqual(lane.project(done), done)
 
     def test_empty_transcript_and_controls(self):
         w = profile()
@@ -89,6 +86,8 @@ class WireProfileTest(unittest.TestCase):
         ack = json.loads(w.project(encoded("session.updated",session={"modalities":["text","audio"],
               "audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}})))
         self.assertEqual(ack["session"]["output_modalities"],["audio"])
+        w.normalize_upload({"type":"input_audio_buffer.append","audio":"AAAA"})
+        w.project(encoded("session.updated",session={"modalities":["text"]}))
         w.normalize_upload({"type":"input_audio_buffer.append","audio":"AAAA"})
         with self.assertRaises(ValueError):
             w.normalize_upload({"type":"input_audio_buffer.append","audio":"AAAA","sample_rate_hz":24000})
@@ -239,14 +238,14 @@ class GatewayWireTest(unittest.IsolatedAsyncioTestCase):
             async def send_json(event):
                 visible.append(event)
             socket = Box(receive=receive,send_text=send_text,send_json=send_json)
-            trace = Mock(close=AsyncMock(),drain=Mock(side_effect=[[]]*7+[[{"id":"row"}]]),
-                         drain_latency=Mock(side_effect=[[]]*7+[[{"type":"console.performance.first_packet"}]]),
+            trace = Mock(close=AsyncMock(),drain=Mock(side_effect=[[]]*6+[[{"id":"row"}]]),
+                         drain_latency=Mock(side_effect=[[]]*6+[[{"type":"console.performance.first_packet"}]]),
                          live_event=Mock(return_value={"type":"console.performance.response"}))
             traces[session_id] = trace
             result = await asyncio.wait_for(gateway.relay(socket,Upstream(),None,cfg,grant,wire),2)
             self.assertEqual(result,("upstream_closed",1000))
             self.assertEqual(len(sent),1)
-            self.assertEqual(trace.observe.call_count,len(incoming))
+            self.assertEqual(trace.observe.call_count,len(incoming)-1)
             trace.live_event.assert_called_once()  # cleanup for non-subscribers too
             return [event["type"] for event in visible],sum(len(json.dumps(event,ensure_ascii=False).encode()) for event in visible)
         # A single lexical patch wraps all concurrent relays. Patching the
@@ -256,24 +255,25 @@ class GatewayWireTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(gateway,"TraceWriter",side_effect=lambda _, session_id, **kw: traces[session_id]):
             async with asyncio.TaskGroup() as group:
                 compact_task = group.create_task(exercise("compact",profile()))
-                legacy_task = group.create_task(exercise("legacy",profile("")))
+                default_task = group.create_task(exercise("default",profile("")))
                 diagnostic_task = group.create_task(exercise("diagnostic",profile("protocol=od-v2&diagnostics=performance")))
             compact,compact_bytes = compact_task.result()
-            legacy,legacy_bytes = legacy_task.result()
+            default,default_bytes = default_task.result()
             diagnostic,diagnostic_bytes = diagnostic_task.result()
         self.assertIs(gateway.TraceWriter, TraceWriter)
-        self.assertEqual(set(traces), {"compact","legacy","diagnostic"})
+        self.assertEqual(set(traces), {"compact","default","diagnostic"})
         for trace in traces.values():
             trace.close.assert_awaited_once()
         self.assertNotIn("conversation.item.created",compact)
         self.assertNotIn("response.output_audio_transcript.delta",compact)
         self.assertNotIn("console.performance.response",compact)
-        self.assertIn("conversation.item.created",legacy)
-        self.assertIn("console.performance.response",legacy)
+        self.assertEqual(default,compact)
+        self.assertEqual(default_bytes,compact_bytes)
+        self.assertNotIn("conversation.item.created",diagnostic)
         self.assertIn("console.performance.response",diagnostic)
         self.assertEqual(compact[-2:],["conversation.item.done","response.done"])
         self.assertLess(compact_bytes,diagnostic_bytes)
-        self.assertLess(diagnostic_bytes,legacy_bytes)
+
 
 
 if __name__ == "__main__":

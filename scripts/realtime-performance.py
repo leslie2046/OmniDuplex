@@ -25,11 +25,11 @@ from pathlib import Path
 import re
 import sys
 import time
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import uuid
 import wave
 
-VERSION = 1
+VERSION = 2
 RATE = 16000
 CHUNK = RATE * 20 // 1000  # 20 ms, PCM16 mono
 MAX_FRAME = 4 << 20
@@ -37,12 +37,17 @@ MAX_EVENTS = 8192
 LOCAL_KEY = "OD_PERF_LOCAL_KEY"
 API_KEY = "OD_PERF_API_KEY"
 KEY = re.compile(r"od_sk_[A-Za-z0-9_-]{4,512}\Z")
-ASR_FINAL = {"conversation.item.input_audio_transcription.completed",
-             "conversation.item.input_audio_transcription.done",
-             "input_audio_transcript.done", "asr.transcript"}
-AUDIO = {"response.output_audio.delta", "response.audio.delta"}
-TEXT = {"response.output_text.delta", "response.text.delta",
-        "response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+ASR_FINAL = {"conversation.item.input_audio_transcription.completed"}
+AUDIO = {"response.output_audio.delta"}
+TEXT = {"response.output_audio_transcript.delta"}
+# OD-v2 has one event vocabulary; the voice benchmark also disallows the
+# text-only modality, which is not an audio transcript.
+OLD_ALIASES = {"conversation.item.input_audio_transcription.done", "input_audio_transcript.done",
+               "asr.transcript", "response.audio.delta", "response.audio.done",
+               "response.audio_transcript.delta", "response.audio_transcript.done",
+               "response.text.delta", "response.text.done"}
+VOICE_DISALLOWED = {"response.output_text.delta", "response.output_text.done"}
+SAFE_UPSTREAM_EVENTS = {"session.update", "session.close", "input_audio_buffer.append", "playback.ack"}
 SAFE_ERRORS = {"capacity_exhausted", "service_maintenance", "no_healthy_instance",
                "authorization_error", "invalid_frame", "upstream_error",
                "semantic_interrupt_unavailable", "llm_route_unconfirmed",
@@ -64,7 +69,10 @@ SAFE_EVENTS = ASR_FINAL | AUDIO | TEXT | {
     "response.function_call_arguments.done", "response.output_item.added",
     "response.output_item.done", "console.mcp.started", "console.mcp.completed",
     "console.performance.response", "console.performance.first_packet",
-    "console.performance.ignored", "error",
+    "console.performance.ignored", "error", "response.output_audio.done",
+    "response.output_audio_transcript.done", "response.content_part.added", "response.content_part.done",
+    "conversation.item.added", "conversation.item.done", "response.speak", "overlap.decision",
+    "input.processed", "input_audio_buffer.cleared", "session.heartbeat.ack",
 }
 STAGES = {
     "local": {"0": "Local ASR", "1": "Response Judge (local)", "2": "Local LLM",
@@ -82,7 +90,7 @@ FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end"
          "response_before_input", "unexpected_stage", "authorization_error",
          "service_maintenance", "no_healthy_instance", "llm_route_unconfirmed",
          "asr_route_unconfirmed", "tts_route_unconfirmed", "semantic_interrupt_unavailable",
-         "unsupported_turn_detection"}
+         "unsupported_turn_detection", "legacy_protocol_event", "unexpected_output_modality"}
 
 
 class Check(Exception):
@@ -154,6 +162,39 @@ def has_tool(e):
                    for v in obj(e.get("response")).get("output", []) or []))
 
 
+def empty_wire_traffic():
+    return {"upstream": {}, "downstream": {}}
+
+
+def count_wire(traffic, direction, event, byte_count):
+    known = SAFE_UPSTREAM_EVENTS if direction == "upstream" else SAFE_EVENTS | OLD_ALIASES | VOICE_DISALLOWED
+    event = event if event in known else "other"
+    bucket = traffic[direction].setdefault(event, {"count": 0, "utf8_bytes": 0})
+    bucket["count"] += 1
+    bucket["utf8_bytes"] += byte_count
+
+
+def aggregate_wire(rows):
+    total = empty_wire_traffic()
+    for row in rows:
+        for direction, events in row.get("connection_wire_traffic", {}).items():
+            for event, value in events.items():
+                bucket = total[direction].setdefault(event, {"count": 0, "utf8_bytes": 0})
+                bucket["count"] += value["count"]
+                bucket["utf8_bytes"] += value["utf8_bytes"]
+    return total
+
+
+def aggregate_wire_groups(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        if "connection_wire_traffic" in row:
+            groups[(row["profile"], row["requested_concurrency"])].append(row)
+    return [{"profile": profile, "requested_concurrency": concurrency,
+             "wire_traffic": aggregate_wire(group)}
+            for (profile, concurrency), group in sorted(groups.items())]
+
+
 def validate_url(url):
     try:
         p = urlsplit(url)
@@ -167,6 +208,14 @@ def validate_url(url):
             and not any(c.isspace() or ord(c) < 32 for c in url), "invalid_target")
     require(p.scheme == "wss" or p.hostname in ("127.0.0.1", "::1"), "insecure_remote_target")
     return url
+
+
+def protocol_url(url):
+    # Validate the configured base independently; never accept credentials or
+    # arbitrary query overrides from user input. Negotiation is runner-owned.
+    p = urlsplit(validate_url(url))
+    query = "&".join(filter(None, (p.query, "protocol=od-v2", "diagnostics=performance")))
+    return urlunsplit((p.scheme, p.netloc, p.path, query, ""))
 
 
 @dataclass(frozen=True)
@@ -328,6 +377,7 @@ def summarize(rows):
                           "outcomes": dict(Counter(r["outcome"] for r in members)),
                           "reasons": dict(Counter(r["reason"] for r in members if r.get("reason"))),
                           "trace_status": dict(Counter(r.get("metrics_status", "NOT_OBSERVED") for r in ok)),
+
                           **{metric: describe([r.get(metric) for r in ok]) for metric in TURN_METRICS},
                           "stages": stage_summaries})
     return summaries
@@ -360,16 +410,27 @@ class Client:
         self.admission_evidence = {"phase": "connect", "received_event_counts": {}}
         self.close_status = "NOT_OBSERVED"
         self.closed = False
+        self.wire_traffic = empty_wire_traffic()
 
     async def send(self, kind, **fields):
-        await self.ws.send(json.dumps({"type": kind, "event_id": uuid.uuid4().hex, **fields},
-                                      allow_nan=False, separators=(",", ":")))
+        raw = json.dumps({"type": kind, "event_id": uuid.uuid4().hex, **fields},
+                         allow_nan=False, separators=(",", ":"))
+        await self.ws.send(raw)
+        count_wire(self.wire_traffic, "upstream", kind, len(raw.encode("utf-8")))
 
     async def receive(self, evidence, *, closing=False):
         raw = await self.ws.recv()
         stamp = time.monotonic()
-        e = decode(raw)
+        try:
+            e = decode(raw)
+        except Check:
+            if isinstance(raw, str):
+                count_wire(self.wire_traffic, "downstream", "other", len(raw.encode("utf-8")))
+            raise
         kind = e["type"]
+        count_wire(self.wire_traffic, "downstream", kind, len(raw.encode("utf-8")))
+        require(kind not in OLD_ALIASES, "legacy_protocol_event")
+        require(kind not in VOICE_DISALLOWED, "unexpected_output_modality")
         event_key = kind if kind in SAFE_EVENTS else "other"
         counts = evidence.setdefault("received_event_counts", {})
         counts[event_key] = counts.get(event_key, 0) + 1
@@ -395,24 +456,22 @@ class Client:
         return stamp, e
 
     def requested_session(self):
-        return {"model": "cascade", "modalities": ["text", "audio"], "tools": [],
-                # Configure both test apps identically. Overrides may be locked.
-                "input_audio_format": "pcm16", "output_audio_format": "pcm16", "sample_rate_hz": RATE,
-                "audio": {"input": {"sample_rate_hz": RATE}, "output": {"sample_rate_hz": 24000}},
-                "turn_detection": {"type": "semantic_vad", "create_response": True,
-                                   "interrupt_response": False, "candidate_silence_ms": 500,
-                                   "max_silence_ms": 1500, "completion_threshold": .5},
-                # Native model auto-response is for continuous model-native duplex,
-                # not Cascade. The VAD itself creates the response after commit.
+        return {"type": "realtime", "model": "cascade", "output_modalities": ["audio"], "tools": [],
+                "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE},
+                                    "turn_detection": {"type": "semantic_vad", "create_response": True,
+                                        "interrupt_response": False, "candidate_silence_ms": 500,
+                                        "max_silence_ms": 1500, "completion_threshold": .5}},
+                          "output": {"format": {"type": "audio/pcm", "rate": 24000}}},
+                # Native model auto-response does not mean natural VAD commit.
                 "playback_commit_policy": "ack_only",
-                "max_tokens": self.args.max_output_tokens, "extra_body": {"auto_response": False}}
+                "max_output_tokens": self.args.max_output_tokens, "extra_body": {"auto_response": False}}
 
     async def open(self):
         from websockets.asyncio.client import connect
         class FixedTarget(connect):
             def process_redirect(self, exc):
                 return exc
-        self.ws = await FixedTarget(self.url, additional_headers={"Authorization": "Bearer "+self.key},
+        self.ws = await FixedTarget(protocol_url(self.url), additional_headers={"Authorization": "Bearer "+self.key},
                                     proxy=None, open_timeout=self.args.timeout, close_timeout=1,
                                     max_size=MAX_FRAME, max_queue=16)
         self.admission_evidence["phase"] = "session_update"
@@ -431,8 +490,8 @@ class Client:
                         break
         require(created is not None and updated is not None
                 and ident(created.get("id")) and created.get("id") == updated.get("id")
-                and updated.get("model") == "cascade"
-                and set(updated.get("modalities", [])) == {"audio", "text"}, "session_contract")
+                and updated.get("type") == "realtime" and updated.get("model") == "cascade"
+                and updated.get("output_modalities") == ["audio"], "session_contract")
         # This is a pre-input configuration refusal, distinct from observing
         # an actual function-call event. Never echo tools or permit a call.
         self.admission_evidence["phase"] = "session_contract"
@@ -441,25 +500,27 @@ class Client:
         require(not updated.get("tools"), "unexpected_session_tools")
         # Echoes are optional in the public session shape. If supplied, compare
         # only the shared requested fields; never store prompt or tool contents.
-        turn = updated.get("turn_detection")
-        if turn is None:
-            turn = obj(obj(updated.get("audio")).get("input")).get("turn_detection")
-        required = body["turn_detection"]
+        input_config = obj(obj(updated.get("audio")).get("input"))
+        output = obj(obj(updated.get("audio")).get("output"))
+        expected_input = body["audio"]["input"]["format"]
+        expected_output = body["audio"]["output"]["format"]
+        require(input_config.get("format") == expected_input and output.get("format") == expected_output,
+                "session_contract")
+        turn = input_config.get("turn_detection")
+        required = body["audio"]["input"]["turn_detection"]
         observed = isinstance(turn, dict) and all(k in turn for k in required)
         if isinstance(turn, dict):
             require(all(k not in turn or turn[k] == v for k, v in required.items()), "session_contract")
         observed_auto = obj(updated.get("extra_body")).get("auto_response")
         if "auto_response" in obj(updated.get("extra_body")):
             require(observed_auto is False, "session_contract")
-        if "max_tokens" in updated:
-            require(updated["max_tokens"] == body["max_tokens"], "session_contract")
-        output = obj(obj(updated.get("audio")).get("output"))
-        rate = obj(output.get("format")).get("rate") or output.get("sample_rate_hz") or updated.get("output_sample_rate_hz")
-        if type(rate) is int and 8000 <= rate <= 96000:
-            self.output_rate = rate
+        if "max_output_tokens" in updated:
+            require(updated["max_output_tokens"] == body["max_output_tokens"], "session_contract")
+        self.output_rate = expected_output["rate"]
         self.session_report = {"vad_readback": "confirmed" if observed else "NOT_OBSERVED",
                                "turn_based_readback": "confirmed" if observed_auto is False else "NOT_OBSERVED",
-                               "output_cap_readback": "confirmed" if "max_tokens" in updated else "NOT_OBSERVED",
+                               "output_cap_readback": "confirmed" if "max_output_tokens" in updated else "NOT_OBSERVED",
+                               "audio_format_readback": "confirmed",
                                "route_identity": "operator_configured_not_verified"}
         self.admission_evidence["phase"] = "ready"
 
@@ -481,7 +542,7 @@ class Client:
                                 _, event = await self.receive(evidence, closing=True)
                                 if event["type"] == "session.closed":
                                     if (event.get("reason") == "client_close"
-                                            and event.get("session_id", self.session_id) == self.session_id):
+                                            and event.get("session_id") == self.session_id):
                                         self.close_status = "confirmed"
                                     break
             except Exception:
@@ -553,35 +614,54 @@ class Client:
                 elif kind == "input_audio_buffer.committed":
                     stamps.setdefault("committed", at)
                 elif kind in ASR_FINAL:
-                    text = e.get("transcript") or e.get("text") or e.get("delta")
+                    text = e.get("transcript")
                     if isinstance(text, str) and text.strip():
-                        item = ident(e.get("item_id")) or ident(e.get("input_item_id"))
+                        item = ident(e.get("item_id"))
                         require(item is not None and input_id in (None, item), "duplicate_input")
                         input_id, asr_final = item, asr_final if asr_final is not None else at
                         evidence["final_transcript_nonempty"] = True
                         stamps.setdefault("asr_final", at)
                 elif kind == "response.created":
+                    require(obj(e.get("response")).get("output_modalities") == ["audio"], "unexpected_output_modality")
                     require(erid and erid not in self.seen_responses and rid in (None, erid), "duplicate_response")
                     rid = erid
                     stamps.setdefault("response_created", at)
                 elif kind == "response.listen":
+                    # Native Listen._wire_fields puts the entire internal event
+                    # in canonical response.metadata; no legacy reason aliases.
                     metadata = obj(obj(e.get("response")).get("metadata"))
-                    source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
-                    # Native turn-based mode may report unassociated silent/noise
-                    # microphone chunks before onset or after a committed turn.
-                    # This is not a Judge rejection or an end-of-response event.
-                    if e.get("reason") == "silence_or_noise" and erid is None and source is None:
-                        evidence["silence_or_noise_events"] = evidence.get("silence_or_noise_events", 0) + 1
-                        continue
-                    evidence["listen_source"] = source if source in ("asr_empty", "response_judge") else "other"
+                    duplex = obj(metadata.get("duplex_event"))
+                    containers = (e, obj(e.get("metadata")), metadata, duplex)
+                    sources = [v for v in (obj(metadata.get("vllm_omni")).get("listen_source"),
+                                           metadata.get("reason")) if v is not None]
+                    source = next((v for v in sources if v in ("asr_empty", "response_judge")), None)
+                    # Check both public association and the native event echoed
+                    # under metadata. Never discard an owned input rejection.
+                    associated = erid is not None or any(
+                        c.get(k) is not None for c in containers
+                        for k in ("response_id", "input_item_id", "realtime_item_id", "item_id")) or any(
+                        obj(c.get("vllm_omni")).get("omniduplex_input_item_id") is not None for c in containers)
+                    if not associated and source is None:
+                        if sources and all(v == "silence_or_noise" for v in sources):
+                            evidence["silence_or_noise_events"] = evidence.get("silence_or_noise_events", 0) + 1
+                            continue
+                        if not any(k in stamps for k in ("speech_started", "endpoint", "committed", "asr_final", "response_created")):
+                            # Only before seeing any owned utterance; unknown
+                            # listening notifications after onset remain failures.
+                            evidence["unassociated_pre_input_listen_events"] = evidence.get("unassociated_pre_input_listen_events", 0) + 1
+                            continue
+                    evidence["listen_source"] = source if source is not None else "other"
                     raise Check("judge_no_response" if source == "response_judge" else
                                 "asr_empty" if source == "asr_empty" else "no_response")
                 elif kind in AUDIO:
                     require(rid is not None and erid == rid and done is None, "foreign_response")
-                    b64 = e.get("delta") or e.get("audio")
+                    b64 = e.get("delta")
+                    require(isinstance(b64, str), "invalid_audio")
                     if not b64:
                         continue
-                    require(isinstance(b64, str), "invalid_audio")
+                    # Explicit non-PCM formats must never be counted as PCM16
+                    # merely because their decoded byte length is even.
+                    require(e.get("format") is None or e.get("format") == "pcm16", "invalid_audio")
                     try:
                         pcm = base64.b64decode(b64, validate=True)
                     except (ValueError, binascii.Error):
@@ -714,6 +794,7 @@ def plan(args, fixture):
             "wav_sha256": hashlib.sha256(fixture.pcm).hexdigest(),
             "speech_end_sample": fixture.speech_end_sample, "tail_ms": args.tail_ms,
             "audio_rate": RATE, "frame_ms": 20,
+            "protocol": "od-v2", "diagnostics": "performance", "output_modalities": ["audio"],
             "workload": "synchronized_closed_loop_same_fixture_one_turn_per_session_per_round",
             "route_identity": "operator_configured_not_verified",
             "turn_mode": "cascade_turn_based_natural_vad",
@@ -787,7 +868,12 @@ async def run_group(args, fixture, key, profile, concurrency, rows):
     finally:
         await asyncio.gather(*(c.close() for c in clients), return_exceptions=True)
         for row in rows:
-            row["session_close_status"] = clients[row["client"]-1].close_status
+            client = clients[row["client"]-1]
+            row["session_close_status"] = client.close_status
+            # Record each connection once, including admission, warmup, failed
+            # turns and close. Never repeat its bytes for every round.
+            if row["round"] == 1:
+                row["connection_wire_traffic"] = client.wire_traffic
         # Do not advance to the next load group if a known session's close
         # cannot be confirmed: a detached lease would contaminate its load.
         if any(c.close_status == "unconfirmed" for c in clients):
@@ -940,7 +1026,8 @@ def run(argv=None):
         status = "complete" if complete_metrics else "partial" if success else "failed"
         report = {"version": VERSION, "mode": "live_test_gateway", "status": status,
                   "stop_reason": outcome, "plan": configuration, "elapsed_s": round(time.monotonic()-started, 3),
-                  "rows": rows, "summary": summaries}
+                  "rows": rows, "summary": summaries, "wire_traffic": aggregate_wire(rows),
+                  "wire_traffic_groups": aggregate_wire_groups(rows)}
         write_report(report, args.report_dir)
         for s in summaries:
             latency = s["e2e_ttfa_estimate_ms"]

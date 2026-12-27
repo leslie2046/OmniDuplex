@@ -263,15 +263,15 @@ class McpRelay:
         elif kind in RESET_OUTPUT and not pending_semantic_commit(event):
             if kind != "output_audio_buffer.cleared" or not rid or rid == self.response:
                 self.reset(new_turn=True)
-        elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response and rid:
-            data = event.get("delta") or event.get("audio")
+        elif kind == "response.output_audio.delta" and rid == self.response and rid:
+            data = event.get("delta")
             rate = event.get("sample_rate_hz", 24000)
             if isinstance(data, str) and type(rate) is int and 8000 <= rate <= 96000:
                 self.audio_ms += len(base64.b64decode(data, validate=True)) * 500 / rate
         elif kind in {"response.output_item.added", "response.output_item.done",
                       "response.function_call_arguments.done", "response.function_call_arguments.delta"} and rid == self.response and rid:
             self.observe_call(event, item)
-        elif kind in {"conversation.item.created", "conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
+        elif kind in {"conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
             cid = item.get("call_id")
             call = self.calls.get(cid) if isinstance(cid, str) else None
             if call and call["submitted"]:

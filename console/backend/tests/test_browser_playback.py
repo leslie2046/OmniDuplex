@@ -66,7 +66,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     {"type":"response.created","response":{"id":"private-response",
                        "metadata":{"duplex_event":{"input_item_id":"private-input"}}}},
                     {"type":"response.output_text.delta","response_id":"private-response","delta":"private-reply"},
-                    {"type":"response.audio.delta","response_id":"private-response","delta":"AAAAAA=="},
+                    {"type":"response.output_audio.delta","response_id":"private-response","delta":"AAAAAA=="},
                     {"type":"response.done","response":{"id":"private-response","status":"completed"}},
                 ]
                 for event in events:
@@ -94,9 +94,9 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                 assert ws.receive_json()["type"]=="session.updated"
                 ws.send_json({"type":"response.create"})
                 for kind in ("input_audio_buffer.speech_stopped","conversation.item.input_audio_transcription.completed",
-                             "response.created","response.output_text.delta","response.audio.delta","response.done"):
+                             "response.created","response.output_text.delta","response.output_audio.delta","response.done"):
                     assert ws.receive_json()["type"]==kind
-                    if live and kind in ("response.output_text.delta", "response.audio.delta"):
+                    if live and kind in ("response.output_text.delta", "response.output_audio.delta"):
                         sample=ws.receive_json()
                         assert set(sample)=={"type", "response_id", "ttft_ms", "ttfa_ms"}
                         assert sample["type"]=="console.performance.first_packet"
@@ -112,7 +112,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                 assert "private-reply" not in str(event) and "secret-text" not in str(event)
                 return event
             with TestClient(create_app(setup)) as proxy:
-                with proxy.websocket_connect("/v1/realtime",headers=browser) as ws:
+                with proxy.websocket_connect("/v1/realtime?diagnostics=performance",headers=browser) as ws:
                     event=reply(ws,live=True)
                     assert event["playback_response_id"]=="private-response"
                     ref=event["trace"]["id"]
@@ -126,7 +126,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     with pytest.raises(WebSocketDisconnect) as closed:
                         ws.receive_text()
                     assert closed.value.code==1000
-                with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
+                with proxy.websocket_connect("/v1/realtime?diagnostics=performance",headers=sdk) as ws:
                     event=reply(ws)
                     assert "playback_response_id" not in event
                     ws.send_json({**report,"response_ref":event["trace"]["id"]})

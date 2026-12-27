@@ -120,6 +120,20 @@ class Units(unittest.TestCase):
             with self.assertRaises(bench.Check):
                 bench.validate_url(url)
 
+    def test_protocol_query_and_utf8_wire_bucket(self):
+        base="wss://test/v1/realtime?model=cascade"
+        self.assertEqual(bench.protocol_url(base),base+"&protocol=od-v2&diagnostics=performance")
+        with self.assertRaisesRegex(bench.Check,"invalid_target"):
+            bench.protocol_url(base+"&diagnostics=performance")
+        traffic=bench.empty_wire_traffic()
+        raw='{ "type":"response.output_audio_transcript.delta","delta":"中文" }'
+        bench.count_wire(traffic,"downstream","response.output_audio_transcript.delta",len(raw.encode("utf-8")))
+        bench.count_wire(traffic,"downstream","private-event-name",10)
+        self.assertEqual(traffic["downstream"]["response.output_audio_transcript.delta"],
+                         {"count":1,"utf8_bytes":len(raw)+4})
+        self.assertEqual(traffic["downstream"]["other"],{"count":1,"utf8_bytes":10})
+        self.assertNotIn("private-event-name",str(traffic))
+
     def test_reporting_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)/"report"
@@ -152,8 +166,16 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             config = json.loads(await ws.recv())
             self.assertEqual(config["type"],"session.update")
             body = config["session"]
-            self.assertEqual(body["turn_detection"]["type"], "semantic_vad")
-            self.assertIs(body["turn_detection"]["create_response"], True)
+            self.assertIn("protocol=od-v2&diagnostics=performance", ws.request.path)
+            self.assertEqual(body["type"], "realtime")
+            self.assertEqual(body["output_modalities"], ["audio"])
+            self.assertEqual(body["audio"]["input"]["format"], {"type":"audio/pcm","rate":16000})
+            self.assertEqual(body["audio"]["output"]["format"], {"type":"audio/pcm","rate":24000})
+            self.assertNotIn("modalities", body)
+            self.assertNotIn("turn_detection", body)
+            self.assertNotIn("max_tokens", body)
+            self.assertEqual(body["audio"]["input"]["turn_detection"]["type"], "semantic_vad")
+            self.assertIs(body["audio"]["input"]["turn_detection"]["create_response"], True)
             self.assertIs(body["extra_body"]["auto_response"], False)
             self.assertEqual(body["playback_commit_policy"], "ack_only")
             for typ in ("session.created", "session.updated"):
@@ -176,7 +198,15 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                         max_active[profile] = max(max_active[profile],active[profile])
                         round_index += 1
                         replied=False
-                        await ws.send(json.dumps({"type":"response.listen", "reason":"silence_or_noise"}))
+                        # Pinned protocol Listen._wire_fields: details in metadata,
+                        # no response_id before the detector hears the user.
+                        await ws.send(json.dumps({"type":"response.listen", "session_id":session, "epoch":0,
+                            "response":{"object":"realtime.response","status":"listening","metadata":{
+                                "type":"response.listen","session_id":session,"epoch":0,"reason":"silence_or_noise"}}}))
+                        await ws.send(json.dumps({"type":"response.listen","response":{
+                            "object":"realtime.response","status":"listening","metadata":{}}}))
+                        await ws.send(json.dumps({"type":"input_audio_buffer.speech_started","audio_start_ms":0,
+                                                   "item_id":f"{session}-input-{round_index}"}))
                     total += len(data)//2
                     self.assertEqual(event["audio_end_ms"], total/16)
                     frames[(session,round_index)] = frames.get((session,round_index),b"")+data
@@ -184,12 +214,28 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                         inp=f"{session}-input-{round_index}"
                         rid=f"{session}-response-{round_index}"
                         await asyncio.sleep(.005)
-                        events=[{"type":"input_audio_buffer.speech_stopped","item_id":inp},
-                                {"type":"conversation.item.input_audio_transcription.completed","item_id":inp,"transcript":"private"},
-                                {"type":"response.created","response":{"id":rid}},
-                                {"type":"response.output_audio.delta","response_id":rid,"sample_rate_hz":24000,
+                        # Public ASR snapshots can be revised. Only the final
+                        # transcription is the performance correlation anchor.
+                        partials=[{"type":"conversation.item.input_audio_transcription.partial","item_id":inp,
+                                   "content_index":0,"partial_transcript":"private draft","revision":1,"discarded":False},
+                                  {"type":"conversation.item.input_audio_transcription.partial","item_id":inp,
+                                   "content_index":0,"partial_transcript":"private revised draft","revision":2,"discarded":False}] if profile == "api" else []
+                        events=partials+[{"type":"input_audio_buffer.speech_stopped","audio_end_ms":20,"item_id":inp},
+                                {"type":"input_audio_buffer.committed","item_id":inp,"previous_item_id":None,
+                                 "event":{"type":"input.committed","realtime_item_id":inp}},
+                                {"type":"response.created","response_id":rid,"response":{"id":rid,"status":"in_progress","output_modalities":["audio"],
+                                 "metadata":{"duplex_event":{"type":"response.created","input_item_id":inp}}}},
+                                {"type":"conversation.item.input_audio_transcription.completed","item_id":inp,"content_index":0,"transcript":"private"},
+                                {"type":"response.output_audio_transcript.delta","response_id":rid,"item_id":"private-output",
+                                 "output_index":0,"content_index":0,"delta":"测试文本"},
+                                {"type":"response.output_audio.delta","response_id":rid,"item_id":"private-output",
+                                 "output_index":0,"content_index":0,"format":"pcm16","sample_rate_hz":24000,
                                  "delta":base64.b64encode(b"\x01\0"*100).decode()},
-                                {"type":"response.done","response":{"id":rid,"status":"completed"}},
+                                {"type":"response.output_audio_transcript.delta","response_id":rid,"item_id":"private-output",
+                                 "output_index":0,"content_index":0,"delta":""},
+                                {"type":"response.output_audio_transcript.done","response_id":rid,"item_id":"private-output",
+                                 "output_index":0,"content_index":0,"transcript":"private"},
+                                {"type":"response.done","response_id":rid,"response":{"id":rid,"status":"completed","output":[]}},
                                 {"type":"console.performance.response","trace":trace(profile,rid,inp,session)}]
                         for e in events:
                             await ws.send(json.dumps(e))
@@ -208,8 +254,20 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connections,{"local":2,"api":2})
         self.assertEqual(explicit, {"local":2,"api":2})
         self.assertTrue(all(r["session_close_status"]=="confirmed" for r in rows))
-        self.assertTrue(all(r["turn_based_readback"]=="confirmed" for r in rows))
+        self.assertTrue(all(r["turn_based_readback"]=="confirmed" and r["audio_format_readback"]=="confirmed" for r in rows))
+        self.assertEqual(len([r for r in rows if "connection_wire_traffic" in r]),4)
+        traffic=bench.aggregate_wire(rows)
+        self.assertEqual(traffic["upstream"]["session.update"]["count"],4)
+        self.assertEqual(traffic["upstream"]["session.close"]["count"],4)
+        self.assertEqual(traffic["upstream"]["input_audio_buffer.append"]["count"],36)
+        self.assertEqual(traffic["downstream"]["response.listen"]["count"],24)
+        self.assertEqual(traffic["downstream"]["response.done"]["count"],12)
+        self.assertEqual(len(bench.aggregate_wire_groups(rows)),2)
+        self.assertNotIn("测试文本",json.dumps(traffic, ensure_ascii=False))
         self.assertTrue(all(r["diagnostics"]["silence_or_noise_events"]==1 for r in rows))
+        self.assertTrue(all(r["diagnostics"]["unassociated_pre_input_listen_events"]==1 for r in rows))
+        self.assertTrue(all(r["diagnostics"]["received_event_counts"]["input_audio_buffer.committed"]==1 for r in rows))
+        self.assertTrue(all(r["diagnostics"]["final_transcript_nonempty"] and r["diagnostics"]["input_feed_complete"] for r in rows))
         self.assertEqual(max_active,{"local":2,"api":2})
         self.assertTrue(all(pcm == fixture.pcm for pcm in frames.values()))
         self.assertEqual(len(rows),12)
@@ -245,7 +303,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                     for event in (
                         {"type":"input_audio_buffer.speech_stopped","item_id":inp},
                         {"type":"conversation.item.input_audio_transcription.completed","item_id":inp,"transcript":"private"},
-                        {"type":"response.created","response":{"id":rid}},
+                        {"type":"response.created","response":{"id":rid,"output_modalities":["audio"]}},
                         {"type":"response.output_audio.delta","response_id":rid,"sample_rate_hz":24000,
                          "delta":base64.b64encode(b"\x01\0"*100).decode()},
                         {"type":"response.done","response":{"id":rid,"status":"completed"}},
@@ -347,6 +405,12 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             (["stopped","committed","final","created","audio"], "timeout", "await_response_done"),
             (["stopped","committed","final","created","judge"], "judge_no_response", "listen_decision"),
             (["stopped","committed","created","empty"], "asr_empty", "listen_decision"),
+            (["started","unknown"], "no_response", "listen_decision"),
+            (["stopped","committed","unknown"], "no_response", "listen_decision"),
+            (["owned_noise"], "no_response", "listen_decision"),
+            (["stopped","committed","final","created","wrong_pcm"], "invalid_audio", "await_first_audio"),
+            (["stopped","committed","final","created","old_audio"], "legacy_protocol_event", "await_first_audio"),
+            (["stopped","committed","final","created","output_text"], "unexpected_output_modality", "await_first_audio"),
         )
         for events,reason,phase in cases:
             with self.subTest(phase=phase, reason=reason):
@@ -367,13 +431,19 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                         if count!=fixture.frames:
                             continue
                         wire={
+                            "started":{"type":"input_audio_buffer.speech_started","audio_start_ms":0,"item_id":"private"},
                             "stopped":{"type":"input_audio_buffer.speech_stopped","item_id":"private"},
                             "committed":{"type":"input_audio_buffer.committed","item_id":"private"},
                             "final":{"type":"conversation.item.input_audio_transcription.completed","item_id":"private","transcript":"private"},
-                            "created":{"type":"response.created","response":{"id":"private"}},
+                            "created":{"type":"response.created","response":{"id":"private","output_modalities":["audio"]}},
                             "audio":{"type":"response.output_audio.delta","response_id":"private","delta":"AQABAA=="},
                             "judge":{"type":"response.listen","response":{"id":"private","metadata":{"vllm_omni":{"listen_source":"response_judge"}}}},
                             "empty":{"type":"response.listen","response":{"id":"private","metadata":{"reason":"asr_empty"}}},
+                            "unknown":{"type":"response.listen","response":{"status":"listening","metadata":{}}},
+                            "owned_noise":{"type":"response.listen","response":{"status":"listening","metadata":{"reason":"silence_or_noise","realtime_item_id":"private"}}},
+                            "wrong_pcm":{"type":"response.output_audio.delta","response_id":"private","delta":"AQABAA==","format":"wav"},
+                            "old_audio":{"type":"response.audio.delta","response_id":"private","delta":"AQABAA=="},
+                            "output_text":{"type":"response.output_text.delta","response_id":"private","delta":"private"},
                         }
                         for k in events:
                             await ws.send(json.dumps(wire[k]))

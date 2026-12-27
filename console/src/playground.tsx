@@ -34,7 +34,7 @@ type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
 type PositionedTool=ToolRecord & {afterLine?:string}
 const EventRow=memo(function EventRow({entry,zone}:{entry:WireEvent;zone:ConsoleTimeZone}){
-  const [open,setOpen]=useState(!['input_audio_buffer.append','response.audio.delta','response.output_audio.delta'].includes(entry.type))
+  const [open,setOpen]=useState(!['input_audio_buffer.append','response.output_audio.delta'].includes(entry.type))
   return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary><Icon name="ChevronRight" size={16}/><time dateTime={entry.at}>{zonedClock(entry.at,zone,true)}</time><span data-send={entry.direction==='发送'}>{entry.direction}</span>
       <code>{entry.type}</code></summary>

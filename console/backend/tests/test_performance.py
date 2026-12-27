@@ -192,7 +192,7 @@ def test_history_content_limits_and_terminal_only_reply():
     from app.session_history import LIMIT
     output = []
     collector = Collector("session", output.append, history=True)
-    collector.observe({"type":"input_audio_transcript.done","transcript":"unlinked"})
+    collector.observe({"type":"conversation.item.input_audio_transcription.completed","transcript":"unlinked"})
     collector.observe({"type":"response.created","response":{"id":"wire"}})
     collector.observe({"type":"response.done","response":{"id":"wire","status":"completed","output":[
         {"type":"function_call","arguments":"private"},
@@ -210,8 +210,8 @@ def test_partial_reply_kept_on_close_without_duplicate_final_text():
     output = []
     collector = Collector("session", output.append, history=True)
     collector.observe({"type":"response.created","response":{"id":"wire"}})
-    collector.observe({"type":"response.text.delta","response_id":"wire","delta":"hello"})
-    collector.observe({"type":"response.text.done","response_id":"wire","text":"hello world"})
+    collector.observe({"type":"response.output_text.delta","response_id":"wire","delta":"hello"})
+    collector.observe({"type":"response.output_text.done","response_id":"wire","text":"hello world"})
     collector.close()
     assert output[0][0]=="message" and output[0][1]["content"]=="hello world"
     assert output[1][1]["status"]=="incomplete"

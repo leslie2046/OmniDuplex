@@ -61,6 +61,7 @@ test('D-12、D-57 从快速接入到站内文档，保留权限和占位符',asy
   await page.getByRole('link',{name:'查看接入文档'}).click()
   await expect(page).toHaveURL('/guide/app_own')
   await expect(page.getByRole('heading',{name:'开发文档'})).toBeVisible()
+  await expect(page.getByLabel('Realtime 接入示例')).toContainText('protocol=od-v2')
   await expect(page.getByLabel('Realtime 接入示例')).toContainText('Authorization: Bearer <APP_API_KEY>')
   await expect(page.getByLabel('客户端 Function 注册示例')).toContainText('session.update')
   await expect(page.getByRole('link',{name:'管理当前应用密钥'})).toBeVisible()
