@@ -1138,7 +1138,7 @@ def parser():
     p.add_argument("--interrupt-negative-wav", type=Path)
     p.add_argument("--interrupt-negative-expected-asr")
     p.add_argument("--parallel", type=int, default=2)
-    p.add_argument("--expect-capacity", type=int, choices=range(1,9))
+    p.add_argument("--expect-capacity", type=int, choices=range(1,extension("realtime_acceptance_recovery").MAX_DECLARED_CAPACITY+1))
     p.add_argument("--v04-fixture-confirmed", type=int, choices=(0,1), default=0)
     p.add_argument("--v04-fixture-port", type=int, default=18199)
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
@@ -1166,13 +1166,16 @@ def prepare(args):
     if all_cases:
         require(args.mode == "staging" or (args.dry_run and not args.mode),
                 "unified_staging_required", blocked=True)
+    capacity_range=range(1,extension("realtime_acceptance_recovery").MAX_DECLARED_CAPACITY+1)
+    require(args.expect_capacity is None or args.expect_capacity in capacity_range,
+            "declared_capacity_out_of_range",blocked=True)
     if not all_cases:
-        require("C02" not in cases or args.expect_capacity in range(1,9),
+        require("C02" not in cases or args.expect_capacity in capacity_range,
                 "single_slot_precondition_required", blocked=True)
         if "C02" in cases:
             require(args.mode == "staging", "declared_capacity_staging_required", blocked=True)
         if "R02" in cases:
-            require(cases == ("R02",) and args.expect_capacity in range(1,9) and args.mode == "staging",
+            require(cases == ("R02",) and args.expect_capacity in capacity_range and args.mode == "staging",
                     "single_slot_staging_required", blocked=True)
     if not all_cases and "R02" in cases:
         require(args.timeout >= extension("realtime_acceptance_recovery").MIN_RECOVERY_TIMEOUT
@@ -1192,7 +1195,8 @@ def prepare(args):
             setattr(args, attr, planned)
     for value, lo, hi in ((args.timeout, 1, 180), (args.global_timeout, 1, 600),
                           (args.release_wait, 0, 10), (args.max_turns, 0, 32),
-                          (args.max_connections, 1, 64)):
+                          # All at N=16 and ordinary parallel limit=8 needs exactly 67 attempts.
+                          (args.max_connections, 1, 67 if all_cases else 64)):
         require(isinstance(value,(int,float)) and math.isfinite(value) and lo <= value <= hi,
                 "invalid_budget", blocked=True)
     if planned_turns > args.max_turns or planned_conn > args.max_connections:
