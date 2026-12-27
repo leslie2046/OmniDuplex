@@ -18,7 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, capacity_from_env
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSError
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSError, TTSTiming
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
 from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
@@ -121,11 +121,14 @@ def create_app(resolver, *, max_concurrent=4):
         lease = None
         provider = None
         outcome = "failed"
-        started = time.monotonic()
+        diagnostic = TTSTiming()
+        started = diagnostic.started
         timings = {}
         try:
             await ws.accept()
+            diagnostic.mark("accepted_ms")
             first = await asyncio.wait_for(ws.receive_text(), 5)
+            diagnostic.mark("first_frame_ms")
             initial, done, session, overrides, route = input_frame(first, first=True)
             http = ws.app.state.http
             if route is None:
@@ -134,13 +137,15 @@ def create_app(resolver, *, max_concurrent=4):
                 return
             lease = connections.begin(session)
             closing = asyncio.create_task(lease.closing.wait())
-            resolution = asyncio.create_task(resolver.select(route, http))
+            diagnostic.mark("resolver_start_ms")
+            resolution = asyncio.create_task(resolver.select(route, http, timing=diagnostic))
             await asyncio.wait((resolution, closing), return_when=asyncio.FIRST_COMPLETED)
             if closing.done():
                 outcome = "cancelled"
                 await ws.close(code=1000)
                 return
             selected, active_env, active_voices = await resolution
+            diagnostic.mark("resolver_end_ms")
             request_profile, request_voice, request_language, request_instruct, request_mode, fallback = selected
             provider = request_profile.name
             if overrides:
@@ -153,7 +158,9 @@ def create_app(resolver, *, max_concurrent=4):
                 request_profile = replace(request_profile, parameters=values)
                 request_language, request_instruct = values.get("language"), values.get("instructions", "")
             scope = connection_scope(route, request_profile, request_voice, request_language, request_instruct, active_env)
+            diagnostic.mark("pool_start_ms")
             await connections.take(lease, provider, scope)
+            diagnostic.mark("pool_end_ms")
             if lease.session_closed:
                 outcome = "cancelled"
                 await ws.close(code=1000)
@@ -161,7 +168,7 @@ def create_app(resolver, *, max_concurrent=4):
             primary = ADAPTERS[request_profile.name](request_profile, request_voice, request_language, request_instruct,
                                                      lease.pool, env=active_env, http=http, managed=True,
                                                      reuse_meta=lease.meta)
-            response = ResponseTTS(primary)
+            response = ResponseTTS(primary, timing=diagnostic)
 
             async def metric(name, **fields):
                 timings[name] = round((time.monotonic() - started) * 1000)
@@ -246,6 +253,15 @@ def create_app(resolver, *, max_concurrent=4):
                     await connections.finish(lease, outcome == "success")
             finally:
                 capacity.release()
+                diagnostic.mark("total_ms")
+                summary = {"request_ref": diagnostic.ref, "connection_id": diagnostic.connection_id,
+                           "provider": provider, "outcome": outcome, "reused": diagnostic.reused,
+                           **diagnostic.points}
+                logger.info("API TTS timing %s", json.dumps(summary, separators=(",", ":")))
+                otel_logs.emit_detail("tts", "provider.request.timing.finished", provider=provider,
+                                      request_ref=diagnostic.ref, connection_id=diagnostic.connection_id,
+                                      reused=diagnostic.reused, outcome=outcome,
+                                      timing=diagnostic.points, duration_ms=diagnostic.points["total_ms"])
                 otel_logs.emit("tts", "request.finished", outcome=outcome,
                                duration_ms=(time.monotonic() - started) * 1000)
 

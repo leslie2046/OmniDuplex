@@ -311,6 +311,10 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         assert resolved.is_success, resolved.text
         assert resolved.json()["config"]["env"]["OMNI_TTS_API_KEY"] == "fixture-tts-key"
         assert custom["id"] in resolved.json()["config"]["voices"]
+        timings = resolved.json()["timings"]
+        assert set(timings) == {"resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
+                                "resolver_config_ms", "resolver_lookup_ms"}
+        assert all(type(v) is int and v >= 0 for v in timings.values())
         assert "account-test" not in resolved.json()["config"]["voices"]
 
         if shared:

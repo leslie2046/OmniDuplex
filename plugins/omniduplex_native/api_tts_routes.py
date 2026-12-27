@@ -57,7 +57,7 @@ class TTSResolver:
             raise ValueError("Invalid TTS resolver configuration")
         self.endpoint, self.token = endpoint, token
 
-    async def select(self, value, http):
+    async def select(self, value, http, *, timing=None):
         try:
             route = descriptor(value)
             async with asyncio.timeout(3), http.stream("POST", self.endpoint, json=route,
@@ -74,7 +74,10 @@ class TTSResolver:
             if (result["descriptor"] != route or env["OMNI_TTS_API_MODEL"] != route["model_id"]
                     or not isinstance(voices, list) or any(not isinstance(voice, str) for voice in voices)):
                 raise ValueError("Invalid TTS route response")
-            return settings_from_config(env), env, voices
+            selected = settings_from_config(env)
+            if timing is not None:
+                timing.resolver(result.get("timings"))
+            return selected, env, voices
         except (httpx.HTTPError, TimeoutError, TypeError, KeyError, ValueError, AttributeError, RecursionError):
             raise TTSError("TTS model unavailable or stale") from None
 
