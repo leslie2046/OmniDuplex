@@ -19,6 +19,8 @@ class TTSWorkerError(RuntimeError):
 
 async def close_realtime_tts(session):
     """Best-effort close of the private Worker pool at real session teardown."""
+    from omniduplex_native.api_resolver_prewarm import close
+    await close(session)
     from omniduplex_native.api_tts_routes import TTS_INFO
     if TTS_INFO not in session.runtime_config:
         return

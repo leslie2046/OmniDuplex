@@ -2,6 +2,7 @@
 import asyncio
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -17,6 +18,7 @@ VALIDATED_HEADER = "X-OD-Resolver-Validated"
 MAX_ENTRIES = 256
 _PROOF = re.compile(r"[A-Za-z0-9_-]{1,2048}\.[0-9a-f]{64}")
 logger = logging.getLogger("uvicorn.error")
+PREWARM_LOOKUP = ContextVar("resolver_prewarm_lookup", default=False)
 
 
 @dataclass(frozen=True, repr=False)
@@ -34,6 +36,7 @@ class _Slot:
     entry: _Entry | None = None
     filling: asyncio.Event | None = None
     legacy: bool = False
+    warm_marker: object | None = None
 
 
 @dataclass(repr=False)
@@ -121,19 +124,61 @@ class ResolverCache:
         if slot is not None and slot.filling is not None:
             slot.filling.set()
 
-    def begin(self, route, variant=None):
-        self.sweep()
+    def _key(self, route, variant):
         # Signed route embeds the issuer/provider/model versions; include all
         # authorized params and actual voice. Never use a caller-supplied alias
         # alone, and never cache the Gateway's app/session authorization.
-        key = (route["route"], json.dumps(route, sort_keys=True, ensure_ascii=True,
+        return (route["route"], json.dumps(route, sort_keys=True, ensure_ascii=True,
                                        separators=(",", ":")), variant)
+
+    def needs_warmup(self, route, variant=None):
+        self.sweep()
+        slot = self.slots.get(self._key(route, variant))
+        return bool(self.ttl and (slot is None or (slot.entry is None and not slot.legacy
+                                                and slot.filling is None and slot.warm_marker is None)))
+
+    def reserve_warmup(self, route, variant=None):
+        # A speculative fill never becomes the foreground singleflight leader.
+        # Foreground begins invalidate this marker (and never wait on it).
+        if not self.needs_warmup(route, variant):
+            return None
+        key = self._key(route, variant)
+        slot = self.slots.get(key)
+        if slot is None:
+            # Background work must not evict a real task or warm credential.
+            if len(self.slots) >= self.limit:
+                return None
+            slot = _Slot(route["route"], self.now())
+            self.slots[key] = slot
+        marker = object()
+        slot.warm_marker = marker
+        return key, slot, marker
+
+    def finish_warmup(self, reservation, entry):
+        key, slot, marker = reservation
+        if self.slots.get(key) is not slot or slot.warm_marker is not marker:
+            return
+        slot.warm_marker = None
+        if entry is not None and entry.expires > self.now():
+            slot.entry = entry
+        elif slot.entry is None:
+            self._remove(key)
+
+    def peek_warmed(self, route, variant=None):
+        self.sweep()
+        slot = self.slots.get(self._key(route, variant))
+        return slot.entry if slot is not None else None
+
+    def begin(self, route, variant=None):
+        self.sweep()
+        key = self._key(route, variant)
         slot = self.slots.get(key)
         if slot is None:
             slot = _Slot(route["route"], self.now())
             self.slots[key] = slot
             while len(self.slots) > self.limit:
                 self._remove(next(iter(self.slots)))
+        slot.warm_marker = None
         self.slots.move_to_end(key)
         return Ticket(self, key, slot, slot.entry, self.now())
 
@@ -183,4 +228,5 @@ async def cache_lifespan():
 
 def cache_event(kind, status):
     # Fixed fields only, never route IDs, proof, voice, credentials or body.
-    logger.info("API resolver cache kind=%s action=%s", kind, status)
+    prefix = "API resolver prewarm lookup" if PREWARM_LOOKUP.get() else "API resolver cache"
+    logger.info("%s kind=%s action=%s", prefix, kind, status)

@@ -86,12 +86,18 @@ class TTSResolver:
             if compact:
                 headers[TTS_COMPACT_HEADER] = compact_voice_header(requested_voice)
                 if cache is not None:
+                    if timing is not None:
+                        timing.mark("resolver_cache_wait_start_ms")
                     async with asyncio.timeout_at(deadline):
                         ticket = await cache.acquire(route, headers[TTS_COMPACT_HEADER])
+                    if timing is not None:
+                        timing.mark("resolver_cache_wait_end_ms")
                     headers.update(ticket.headers())
             hit = False
             proof = None
             ttl_headers = ()
+            if timing is not None:
+                timing.mark("resolver_http_dispatch_ms")
             async with asyncio.timeout_at(deadline), http.stream("POST", self.endpoint, json=route,
                     headers=headers,
                     extensions={"trace": trace} if timing is not None else None) as response:
@@ -110,10 +116,15 @@ class TTSResolver:
                     timing.points["resolver_body_bytes"] = len(raw)
                     # Server timings are durations, not client-clock offsets.
                     server_headers = {}
-                    for name in ("encode", "handler"):
+                    for name, field in (("encode", "resolver_server_encode_ms"),
+                                        ("handler", "resolver_server_handler_ms"),
+                                        ("queue", "resolver_queue_ms"),
+                                        ("lookup", "resolver_lookup_ms"),
+                                        ("input", "resolver_server_input_ms"),
+                                        ("return", "resolver_server_return_ms")):
                         value = response.headers.get("X-OD-Resolver-" + name + "-Ms", "")
                         if re.fullmatch(r"[0-9]{1,8}", value):
-                            server_headers["resolver_server_" + name + "_ms"] = int(value)
+                            server_headers[field] = int(value)
                     timing.resolver(server_headers)
                 hit = response.status_code == 204
                 if hit:
@@ -154,6 +165,8 @@ class TTSResolver:
                 if not hit:
                     ticket.commit(raw, config, proof, ttl_headers)
                 cache_event("tts", "hit" if hit else "full")
+                if timing is not None:
+                    timing.cache_hit = hit if (hit or ticket.slot.entry is not None) else None
             return selected, env, voices
         except (httpx.HTTPError, TimeoutError, TypeError, KeyError, ValueError, AttributeError, RecursionError):
             if ticket is not None:

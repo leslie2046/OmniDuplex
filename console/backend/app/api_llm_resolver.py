@@ -25,8 +25,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
 
     def lookup(descriptor, queued, timings, compact, voice, cache, proof):
         started = monotonic()
-        if tts_timing:
-            timings["resolver_queue_ms"] = round((started - queued) * 1000)
+        timings["resolver_queue_ms"] = round((started - queued) * 1000)
         issued = None
         with Session(engine) as db:
             status = "refresh" if proof is None else validation.validate(db, cfg, kind, descriptor, compact, voice, proof, ttl=ttl)
@@ -45,8 +44,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
                 if result is not None and observations:
                     issued = validation.issue(cfg, kind, descriptor, compact, voice, *observations[0], ttl=ttl)
         finished = monotonic()
-        if tts_timing:
-            timings["resolver_lookup_ms"] = round((finished - started) * 1000)
+        timings["resolver_lookup_ms"] = round((finished - started) * 1000)
         return result, finished, status, issued
 
     @api.post(path, include_in_schema=False)
@@ -87,18 +85,23 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
             return Response(status_code=400)
         timings = {}
         queued = monotonic()
-        if tts_timing:
-            timings["resolver_server_input_ms"] = round((queued - entered) * 1000)
+        timings["resolver_server_input_ms"] = round((queued - entered) * 1000)
         config, finished, status, issued = await run_in_threadpool(
             lookup, descriptor, queued, timings, compact, voice, cache, proof)
-        if tts_timing:
-            timings["resolver_server_return_ms"] = round((monotonic() - finished) * 1000)
+        timings["resolver_server_return_ms"] = round((monotonic() - finished) * 1000)
+        # Supply only bounded durations on 204: no config or proof in body.
+        phase_headers = {
+            "X-OD-Resolver-Queue-Ms": str(timings["resolver_queue_ms"]),
+            "X-OD-Resolver-Lookup-Ms": str(timings["resolver_lookup_ms"]),
+            "X-OD-Resolver-Input-Ms": str(timings["resolver_server_input_ms"]),
+            "X-OD-Resolver-Return-Ms": str(timings["resolver_server_return_ms"]),
+        }
         if status == "hit":
             # Distinct from a full JSON success or a rejected/stale route.
             # POST uses 204 (not conditional GET's 304).
             headers = {"Cache-Control": "no-store", validation.VALIDATED_HEADER: "1"}
-            if tts_timing:
-                headers["X-OD-Resolver-Handler-Ms"] = str(round((monotonic() - entered) * 1000))
+            headers.update(phase_headers)
+            headers["X-OD-Resolver-Handler-Ms"] = str(round((monotonic() - entered) * 1000))
             return Response(status_code=204, headers=headers)
         if config is None:
             return Response(status_code=409)
@@ -106,17 +109,16 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
         if tts_timing:
             result["timings"] = timings
         encoding = monotonic()
-        headers = {"Cache-Control": "no-store"}
+        headers = {"Cache-Control": "no-store", **phase_headers}
         if issued is not None:
             headers[validation.PROOF_HEADER] = issued
             headers[TTL_HEADER] = str(ttl)
         response = JSONResponse(result, headers=headers)
-        if tts_timing:
-            encoded = monotonic()
-            # The JSON was encoded exactly once. Measure its construction and
-            # complete route handler locally; avoid recoding credentials/body.
-            response.headers["X-OD-Resolver-Encode-Ms"] = str(round((encoded - encoding) * 1000))
-            response.headers["X-OD-Resolver-Handler-Ms"] = str(round((encoded - entered) * 1000))
+        encoded = monotonic()
+        # The JSON was encoded exactly once. Measure its construction and
+        # complete route handler locally; avoid recoding credentials/body.
+        response.headers["X-OD-Resolver-Encode-Ms"] = str(round((encoded - encoding) * 1000))
+        response.headers["X-OD-Resolver-Handler-Ms"] = str(round((encoded - entered) * 1000))
         return response
 
     return api

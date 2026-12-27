@@ -231,6 +231,7 @@ class TTSTiming:
         self.points = dict.fromkeys(otel_logs.TTS_TIMING_FIELDS)
         self.connection_id = None
         self.reused = None
+        self.cache_hit = None
 
     def mark(self, name):
         if self.points[name] is None:
