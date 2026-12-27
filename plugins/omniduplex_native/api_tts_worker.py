@@ -224,6 +224,10 @@ def create_app(resolver, *, max_concurrent=4):
             logger.info("API TTS completed provider=%s %s", provider, timings)
             await connections.finish(lease, True)
             lease = None
+            # This terminal metadata travels with this exact private Stage request.
+            # It cannot be inferred from round index, wall-clock logs or PCM.
+            from omniduplex_native.tts_performance import from_worker
+            timings.update(from_worker(diagnostic))
             await ws.send_json({"done": True, "timings": timings})
             outcome = "success"
         except (WebSocketDisconnect, OSError):
@@ -273,7 +277,12 @@ def create_app(resolver, *, max_concurrent=4):
                 otel_logs.emit("tts", "request.finished", outcome=outcome,
                                duration_ms=(time.monotonic() - started) * 1000)
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status),
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, tts_input
+    warm = WarmupEndpoint(lambda app: app.state.resolver_cache if isinstance(resolver, TTSResolver) else None,
+        lambda app, route, voice, temporary: resolver.select(route, app.state.resolver_http, compact=True,
+                                                 requested_voice=voice, cache=temporary), tts_input)
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status),
                              Route("/session/close", close_session, methods=["POST"]),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)
 

@@ -123,10 +123,15 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
     return json.dumps(event, allow_nan=False, separators=(",", ":"))
 
 
-def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
+def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None, *, parsed_audio=None) -> str:
     if model == 'cascade' and 'odr1_' in raw:
         raw = redact(raw)
-    event = parse_event(raw)
+        parsed_audio = None
+    # Gateway has already parsed and checked the exact audio delta. Do not
+    # decode the same large Base64 JSON frame again on the event loop. All
+    # other events, including any route proof redaction, take the normal path.
+    event = parsed_audio if (isinstance(parsed_audio, dict) and
+                             parsed_audio.get("type") == "response.output_audio.delta") else parse_event(raw)
     if has_private(event):
         strip_private(event)
         raw = json.dumps(event, allow_nan=False, separators=(",", ":"))

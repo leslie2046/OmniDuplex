@@ -537,7 +537,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     turn_ready.set()
                 raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
-                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)), event["type"])
+                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick),
+                                            parsed_audio=event if event["type"] == "response.output_audio.delta" else None),
+                                  event["type"])
                 await send_metrics()
                 continue
             async with mcp.lock:

@@ -33,7 +33,7 @@ APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
 
 
-def test_private_resolver_http_timing_only_after_authorized_tts_lookup():
+def test_private_resolver_http_timing_only_after_authorized_lookup():
     from app.api_llm_resolver import resolver_router
     service = FastAPI()
     engine = create_engine("sqlite://")
@@ -69,7 +69,8 @@ def test_private_resolver_http_timing_only_after_authorized_tts_lookup():
                 assert int(result.headers[field]) >= 0
             other = client.post("/llm", json={"model": "fixture"}, headers=auth)
             assert other.json() == {"descriptor": {"model": "fixture"}, "config": {"model": "fixture"}}
-            assert "X-OD-Resolver-Encode-Ms" not in other.headers
+            for phase in ("Queue", "Lookup", "Input", "Return", "Encode", "Handler"):
+                assert other.headers["X-OD-Resolver-"+phase+"-Ms"].isdigit()
     finally:
         engine.dispose()
 

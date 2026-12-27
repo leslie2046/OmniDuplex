@@ -76,6 +76,8 @@ def test_hit_reads_one_authoritative_query_no_decrypt(authority):
                 hit=client.post("/resolve",json=desc,headers=checked)
                 assert hit.status_code==204 and hit.content==b""
                 assert hit.headers[validation.VALIDATED_HEADER]=="1"
+                for phase in ("Queue", "Lookup", "Input", "Return", "Handler"):
+                    assert hit.headers["X-OD-Resolver-"+phase+"-Ms"].isdigit()
                 assert len(reads)==before+1
         assert not any("tts_voice_snapshot" in sql or "provider_voices" in sql for sql in reads)
     finally:

@@ -16,6 +16,8 @@ def adopted_turn(control, public):
     No model execution or lazy backend loading is implied.
     """
     session = control._ctx.session
+    from omniduplex_native.api_resolver_prewarm import schedule
+    schedule(session)
     if session.runtime_config.get(RUNTIME) is not True:
         return
     config, detector = control._config, control._detector

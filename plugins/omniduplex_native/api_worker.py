@@ -158,7 +158,13 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, route_input
+    from omniduplex_native.api_routes import route_descriptor
+    from dataclasses import replace
+    warm = WarmupEndpoint(lambda app: getattr(app.state.resolver, "cache", None),
+        lambda app, route, _voice, temporary: replace(app.state.resolver, cache=temporary).select(route), route_input(route_descriptor))
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
                      lifespan=lifespan)
 
 

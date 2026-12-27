@@ -290,3 +290,16 @@ def test_completed_round_keeps_cancelled_prefix_and_filters_by_last_end(setup):
             assert [tuple(x) for x in rows] == [(90,120),(None,None)]
     finally:
         engine.dispose()
+
+
+def test_api_stage_classification_is_explicit_and_bounded():
+    from app.performance import merge_stages
+    from omniduplex_native.tts_performance import CACHE_HIT, WS_REUSED, TEXT, AUDIO, DELAY
+    obs = {CACHE_HIT:True,WS_REUSED:False,TEXT:12,AUDIO:112,DELAY:100}
+    target={}
+    merge_stages(target, {"5":{**obs,"secret":"not public"},"2":obs,
+                          "0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":10,"omni_asr_streaming":False}})
+    assert target["5"] == obs and not target["2"]
+    assert target["0"]["omni_asr_streaming"] is False
+    from app.performance_api import StageMetadata
+    assert StageMetadata(stages=target).stages["5"] == obs

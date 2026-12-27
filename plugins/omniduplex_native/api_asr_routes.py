@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from omniduplex_native.api_resolver_http import request_client
+from omniduplex_native.api_resolver_http import request_client, ResolverTiming
 from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, cache_event, PROOF_HEADER
 from omniduplex_native.api_resolver_cache_policy import TTL_HEADER
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
@@ -95,23 +95,28 @@ class ASRResolver:
             yield replace(self, http_client=client, cache=cache)
 
     async def select(self, descriptor):
+        timing = ResolverTiming("asr")
         ticket = None
         try:
             descriptor = asr_descriptor(descriptor)
             deadline = asyncio.get_running_loop().time() + 3
             if self.cache is not None:
+                timing.mark("cache_wait_start_ms")
                 async with asyncio.timeout_at(deadline):
                     ticket = await self.cache.acquire(descriptor)
+                timing.mark("cache_wait_end_ms")
             headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json"}
             if ticket is not None:
                 headers.update(ticket.headers())
             hit = False
             proof = None
             ttl_headers = ()
+            timing.mark("http_dispatch_ms")
             async with asyncio.timeout_at(deadline):
                 async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
-                            headers=headers) as response:
+                            headers=headers, extensions={"trace": timing.trace}) as response:
+                        timing.headers(response)
                         if response.status_code not in (200, 204):
                             failure = ApiASRError("ASR model unavailable or stale")
                             failure.http_status = response.status_code
@@ -121,6 +126,8 @@ class ASRResolver:
                             if len(raw) + len(chunk) > MAX_RESPONSE:
                                 raise ValueError
                             raw.extend(chunk)
+                        timing.mark("body_ms")
+                        timing.points["body_bytes"] = len(raw)
                         hit = response.status_code == 204
                         if hit:
                             if ticket is None:
@@ -145,6 +152,8 @@ class ASRResolver:
                 if not hit:
                     ticket.commit(raw, config, proof, ttl_headers)
                 cache_event("asr", "hit" if hit else "full")
+            timing.outcome = "hit" if hit else "full"
+            timing.mark("validated_ms")
             return selected
         except (TimeoutError, httpx.TimeoutException):
             if ticket is not None:
@@ -161,6 +170,7 @@ class ASRResolver:
         finally:
             if ticket is not None:
                 ticket.release()
+            timing.finish()
 
 
 def resolver_from_env():

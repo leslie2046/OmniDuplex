@@ -27,6 +27,7 @@ EVENTS = {
     "provider.request.started": "Provider request started",
     "provider.request.finished": "Provider request finished",
     "provider.request.timing.finished": "API TTS worker phase timing finished",
+    "provider.resolver.timing.finished": "API worker resolver phase timing finished",
     "provider.connection.opened": "Provider connection opened",
     "provider.connection.reused": "Provider connection reused",
     "provider.connection.closed": "Provider connection closed",
@@ -320,13 +321,24 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
                     "append_end_ms", "wire_text_start_ms", "wire_text_sent_ms", "first_pcm_ms",
                     "total_ms", "resolver_queue_ms", "resolver_available_ms", "resolver_choice_ms",
                     "resolver_config_ms", "resolver_lookup_ms",
-                    "resolver_http_start_ms", "resolver_tcp_start_ms", "resolver_tcp_end_ms", "resolver_tls_start_ms",
+                    "resolver_http_start_ms", "resolver_cache_wait_start_ms", "resolver_cache_wait_end_ms",
+                    "resolver_http_dispatch_ms", "resolver_tcp_start_ms", "resolver_tcp_end_ms", "resolver_tls_start_ms",
                     "resolver_tls_end_ms", "resolver_request_sent_ms", "resolver_headers_ms", "resolver_body_ms",
                     "resolver_json_ms", "resolver_validated_ms", "resolver_server_input_ms", "resolver_server_return_ms",
                     "resolver_server_encode_ms", "resolver_server_handler_ms", "resolver_body_bytes",
             ):
                 key = "omniduplex_tts_" + field
                 n = bounded_number(fields.get(key), 0, 2**20 if field == "resolver_body_bytes" else 86_400_000)
+                if n is not None:
+                    safe[key] = n
+        if event == "provider.resolver.timing.finished" and safe.get("service_name") in ("omniduplex-asr-api", "omniduplex-llm-api"):
+            for field in ("cache_wait_start_ms", "cache_wait_end_ms", "http_dispatch_ms",
+                          "tcp_start_ms", "tcp_end_ms", "tls_start_ms", "tls_end_ms",
+                          "request_sent_ms", "headers_ms", "body_ms", "validated_ms", "total_ms",
+                          "server_queue_ms", "server_lookup_ms", "server_input_ms", "server_return_ms",
+                          "server_encode_ms", "server_handler_ms", "body_bytes"):
+                key = "omniduplex_resolver_" + field
+                n = bounded_number(fields.get(key), 0, 2**20 if field == "body_bytes" else 86_400_000)
                 if n is not None:
                     safe[key] = n
         if event in ("stage.error", "runtime.error") and fields.get("omniduplex_source") in ("vllm", "vllm_omni"):

@@ -307,7 +307,12 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                 capacity.release()
                 observation.finish(outcome)
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status),
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, route_input
+    from dataclasses import replace
+    warm = WarmupEndpoint(lambda app: getattr(app.state.resolver, "cache", None),
+        lambda app, route, _voice, temporary: replace(app.state.resolver, cache=temporary).select(route), route_input(asr_descriptor))
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status),
                             Route("/transcribe", recognize, methods=["POST"]),
                             Route("/session/close", close_session, methods=["POST"]),
                             WebSocketRoute("/stream", stream_recognition)],

@@ -92,6 +92,10 @@ class RichWireTest(unittest.TestCase):
                         otel_logs.emit_detail("asr", "provider.result", request_ref=ref, result_kind="partial", text="实际识别中")
                     otel_logs.emit_detail("asr", "provider.result", request_ref=ref, result_kind="final", text="实际识别完成")
                     otel_logs.emit_detail("asr", "provider.request.finished", request_ref=ref, outcome="success")
+                    otel_logs.emit_detail("asr", "provider.resolver.timing.finished",
+                                          phase="task_hit", timing={"cache_wait_end_ms": 0,
+                                          "http_dispatch_ms": 1, "body_bytes": 0, "server_lookup_ms": 8,
+                                          "server_handler_ms": -1, "private_text": "PRIVATE"})
                     otel_logs.emit_detail("tts", "provider.result", result_kind="audio_first", audio_bytes=640,
                                           text="RAW_TTS_AUDIO")
                     otel_logs.emit_detail("tts", "provider.request.finished", provider="volcengine_seed3",
@@ -178,6 +182,13 @@ class RichWireTest(unittest.TestCase):
         self.assertNotIn("omniduplex.tts_provider_ready_ms", timing)
         self.assertNotIn("omniduplex.tts_ws_open_end_ms", timing)
         self.assertNotIn("PRIVATE", str(timing))
+        resolver = next(a for a in records if a.get("omniduplex.event") == "provider.resolver.timing.finished")
+        self.assertEqual(resolver["omniduplex.phase"], "task_hit")
+        self.assertEqual(resolver["omniduplex.resolver_cache_wait_end_ms"], 0)
+        self.assertEqual(resolver["omniduplex.resolver_body_bytes"], 0)
+        self.assertEqual(resolver["omniduplex.resolver_server_lookup_ms"], 8)
+        self.assertNotIn("omniduplex.resolver_server_handler_ms", resolver)
+        self.assertNotIn("PRIVATE", str(resolver))
         stage_errors = [a for a in records if a.get("omniduplex.event") == "stage.error"]
         self.assertTrue(all(a["omniduplex.source"] == "vllm_omni" and a["omniduplex.source_line"] > 0
                             for a in stage_errors))

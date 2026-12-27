@@ -157,6 +157,22 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(totals[rid], sum(chunks[:i + 1]) * 1000 // rate, (rid, i))
         self.assertEqual(totals["api"], 1800)
 
+    def test_actual_api_tts_diagnostics_are_request_local_at_terminal(self):
+        from omniduplex_native.tts_performance import CACHE_HIT, WS_REUSED, TEXT, AUDIO, DELAY
+        from omniduplex_native.request_trace import request_trace_snapshot
+        plane = self.projection(lambda *_: "encoded")
+        plane.configure(2,4,api_tts_stage=5)
+        metrics = {CACHE_HIT:True,WS_REUSED:False,TEXT:10,AUDIO:150,DELAY:140}
+        for rid in ("a","b"):
+            plane.set_request(rid, ("audio",), [])
+            plane.requests[rid].tts_configuration = {"route":"api"}
+        def project(rid, mm):
+            event, = plane.project_output(NS(request_id=rid,stage_id=5,finished=True,multimodal_output=mm),None)
+            return request_trace_snapshot(event)
+        actual = project("a", {"_omni_api_tts_performance":metrics})
+        assert actual["stages"]["5"] == metrics
+        assert project("b", {}) is None
+
     def test_only_emitted_samples_count_and_remainder_stays_with_request(self):
         encoded = iter(["", "first", "last", "fresh"])
         plane = self.projection(lambda *_: next(encoded))
