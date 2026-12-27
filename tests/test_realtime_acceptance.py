@@ -175,7 +175,7 @@ class Fixture:
                         if self.fault == "transcript_late":
                             await emit("response.output_audio_transcript.delta", response_id=rid, item_id=out_id, delta="late")
                         continue
-                    await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "output_text", "text": ""})
+                    await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "output_text" if self.fault == "crossed_part_added" else "text", "text": ""})
                     # The two sessions' client-visible intervals overlap.
                     await asyncio.sleep(.07)
                     if self.fault == "unexpected_audio":
@@ -190,10 +190,10 @@ class Fixture:
                     if self.fault == "after_text_done":
                         await emit("response.output_text.delta", response_id=rid, item_id=out_id, delta="late")
                     await emit("response.content_part.done", response_id=rid, item_id=out_id,
-                               part={"type": "output_text", "text": "wrong" if self.fault == "part_mismatch" else answer})
+                               part={"type": "output_text" if self.fault == "crossed_part_done" else "text", "text": "wrong" if self.fault == "part_mismatch" else answer})
                     await emit("response.output_item.done", response_id=rid,
                                item={"id": out_id, "type": "message", "role": "assistant",
-                                     "content": [{"type": "output_text", "text": "wrong" if
+                                     "content": [{"type": "text" if self.fault == "crossed_item_snapshot" else "output_text", "text": "wrong" if
                                                   self.fault == "item_mismatch" else answer}]})
                     if self.fault!="missing_assistant_done":
                         await emit("conversation.item.done",item={"id":out_id,"type":"message","role":"assistant",
@@ -440,6 +440,9 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_protocol_rejects_retired_alias_and_missing_lifecycle(self):
         for fault,reason,requests in (
             ("retired_alias","retired_protocol_event",0),
+            ("crossed_part_added","unexpected_content_part",1),
+            ("crossed_part_done","unexpected_content_part",1),
+            ("crossed_item_snapshot","unexpected_content_part",1),
             ("transcript_missing_mode","unexpected_response_modalities",1),
             ("missing_assistant_added","output_item_out_of_order",1),
             ("missing_assistant_done","incomplete_response_lifecycle",1),
