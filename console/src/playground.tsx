@@ -8,7 +8,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Alert, Checkbox, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice, Tag } from './ui'
 import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
@@ -246,14 +246,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [textOnly,setTextOnly]=useState(false)
   const [outputDraft,setOutputDraft]=useState<boolean>()
   const [speechEnabled,setSpeechEnabled]=useState(false)
-  const [showSpeech,setShowSpeech]=useState(false)
-  const [speechText,setSpeechText]=useState('')
-  const [queueSpeech,setQueueSpeech]=useState(false)
   const [outputMode,setOutputMode]=useState<OutputMode>()
   const [outputNotice,setOutputNotice]=useState('')
   const [soundBlocked,setSoundBlocked]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const [draft,setDraft]=useState('')
+  const draftRevision=useRef(0)
+  const speechDraftRevision=useRef<number|undefined>(undefined)
   const [lines,setLines]=useState<Line[]>([])
   const [conversationNotices,setConversationNotices]=useState<{id:number;afterLine?:string;message:string;kind:'output'|'error' }[]>([])
   const [instructions,setInstructions]=useState<string>()
@@ -291,9 +290,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const incompatible=(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'))
-  const speechReason=!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
+  const speechReason=!app?'应用不可用或无权访问，请重新选择。':!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
     outputMode?.pending||outputMode?.unknown?'等待语音输出确认':!speechEnabled?'当前会话未确认播报能力。':
-      lines.some(line=>line.speech?.active)?'已有播报任务':''
+      lines.some(line=>line.speech?.active)?'已有播报任务':!draft.trim()?'请先输入要播报的文字':''
   const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
   useEffect(()=>{
     const leave=()=>active.current?.stop()
@@ -334,6 +333,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     const call=new Call({
       waiting:setWaiting,
       speechCapability:setSpeechEnabled,
+      // An explicit rejection before a response starts restores only an untouched draft.
+      speechRejected:text=>{
+        if(speechDraftRevision.current===draftRevision.current)setDraft(previous=>previous||text)
+        speechDraftRevision.current=undefined
+      },
       playbackDiagnostics:metrics=>{playbackDiagnostics.current=metrics},
       interruptible:setInterruptible,
       level:rms=>{level.current.rms=rms;level.current.sampledAt=performance.now()},
@@ -378,9 +382,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         const endedAt=performance.now()
         setTools(previous=>previous.map(t=>t.status==='running'?{...t,status:'cancelled',endedAt}:t))
         setSpeechEnabled(false)
-        setShowSpeech(false)
-        setSpeechText('')
-        setQueueSpeech(false)
+        speechDraftRevision.current=undefined
         active.current=null
         setActiveTurn(undefined)
         setPhase('已结束')
@@ -415,6 +417,14 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function submitText(){
     if(pendingSend||!draft.trim())return
     if(active.current?.sendText(draft))setDraft('')
+  }
+
+  function submitSpeech(){
+    if(speechReason)return
+    if(active.current?.speak(draft)){
+      speechDraftRevision.current=draftRevision.current
+      setDraft('')
+    }
   }
 
   function toggleOutput(){
@@ -583,7 +593,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
           <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} value={draft}
-            placeholder={connected?'输入消息…':'可先写草稿，开始通话后发送'} onChange={event=>setDraft(event.target.value)}
+            placeholder={connected?'输入消息…':'可先写草稿，开始通话后发送'} onChange={event=>{draftRevision.current++;setDraft(event.target.value)}}
             onKeyDown={event=>{
               if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){event.preventDefault();submitText()}
             }}/>
@@ -603,8 +613,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               aria-disabled={outputMode?.pending===true||!canChangeOutput} disabled={!canChangeOutput}
               title={!canChangeOutput?'当前配置不支持切换语音输出':audioOn?'关闭语音输出':'开启语音输出'}
               icon={<Icon name={audioOn?'Volume2':'VolumeX'} size={16}/>} onClick={toggleOutput}/>
-            <Button type="text" aria-label="文字播报" title={speechReason||'文字播报'} disabled={!!speechReason}
-              icon={<Icon name="TextSpeech" size={20}/>} onClick={()=>setShowSpeech(true)}/>
+            <Button type="text" htmlType="button" aria-label="文字播报" title={speechReason||'文字播报（直接朗读输入内容）'} disabled={!!speechReason}
+              icon={<Icon name="TextSpeech" size={20}/>} onClick={submitSpeech}/>
             <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
           </div></div>
           <small className="pgOutputNotice" role="status">{outputMode?.message||outputNotice||
@@ -612,24 +622,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
           {soundBlocked&&<Button type="link" onClick={()=>void active.current?.enablePlayback()}>启用声音</Button>}
         </form>
-        <Dialog open={showSpeech} title="文字播报" okText="开始播报" onCancel={()=>setShowSpeech(false)}
-          okButtonProps={{disabled:!speechText.trim()||!!speechReason}}
-          onOk={()=>{
-            if(active.current?.speak(speechText,queueSpeech)){
-              setShowSpeech(false)
-              setSpeechText('')
-              setQueueSpeech(false)
-            }
-          }}>
-          <div className="pgSpeechForm">
-            <small>使用当前应用的音色直接朗读，不调用大模型。</small>
-            <label>播报内容<Input.TextArea autoFocus rows={5} maxLength={500} value={speechText}
-              placeholder="输入要朗读的文字…" onChange={e=>setSpeechText(e.target.value)}/></label>
-            <div className="title"><Checkbox checked={queueSpeech} onChange={e=>setQueueSpeech(e.target.checked)}>忙时排队，最多 10 秒</Checkbox>
-              <small>{speechText.length} / 500</small></div>
-            {speechReason&&<Notice>{speechReason}</Notice>}
-          </div>
-        </Dialog>
+
       </section>
       {config&&<div className="labConfig" id="labControls">
         <section className="panel">

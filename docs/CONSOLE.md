@@ -414,7 +414,7 @@ Stage 运维表保留「Stage」和「操作」两列；确认后仅目标行显
 
 ### Playground 文字播报
 
-[已批准的独立入口和弹窗](design/console/playground-speech-review.html)位于原发送按钮左侧。已连接且确认[文字播报能力](REALTIME_WIRE.md#文字播报)后，弹窗可提交最多 500 字的独立草稿，可选择忙时排队。播报按助手消息单独显示状态和取消操作，保留普通输入草稿与发送控件。票据仅授权当前连接，结束通话清空播报草稿。API 示例见[文档原型](design/console/realtime-api-review.html#speech)。
+[已批准的直接发送入口](design/console/playground-speech-review.html)位于原发送按钮左侧。已连接且确认[文字播报能力](REALTIME_WIRE.md#文字播报)后，在普通消息输入框输入最多 500 字，点击文字播报图标直接提交朗读，无需弹窗，不调用 LLM；普通发送按钮和 Enter 仍发送普通消息。Playground 使用默认忙时拒绝策略；API 仍可显式选择忙时排队。提交后清空输入框，响应开始前明确拒绝且输入框未被编辑时恢复原文；已有新草稿则不覆盖。播报按助手消息单独显示状态和取消操作。票据仅授权当前连接。API 示例见[文档原型](design/console/realtime-api-review.html#speech)。
 
 ### Playground 逐轮数据归属
 

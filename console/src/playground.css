@@ -204,7 +204,5 @@
 .pgModels dd { text-align:start }
 .pgModels dd,.pgToolGrants code { overflow-wrap:anywhere }
 .pgOverrideFields dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--od-space-2) }
-.pgSpeechForm { display:grid;gap:var(--od-space-4) }
-.pgSpeechForm>label { display:grid;gap:var(--od-space-2) }
 .pgSpeechStatus { color:var(--od-link) }
 .pgSpeechText { white-space:pre-wrap }
