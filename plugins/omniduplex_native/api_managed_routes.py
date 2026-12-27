@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from omniduplex_native.api_resolver_http import request_client
+from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, cache_event, PROOF_HEADER
 
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError, ApiLLMTimeout
 from omniduplex_native.api_routes import route_descriptor
@@ -33,6 +34,7 @@ class ManagedResolver:
     include_usage: bool = True
     transport: object = field(default=None, repr=False, compare=False)
     http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    cache: ResolverCache | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         url = urlsplit(self.endpoint)
@@ -45,26 +47,41 @@ class ManagedResolver:
 
     @asynccontextmanager
     async def lifespan(self):
-        async with request_client(transport=self.transport) as client:
-            yield replace(self, http_client=client)
+        async with request_client(transport=self.transport) as client, cache_lifespan() as cache:
+            yield replace(self, http_client=client, cache=cache)
 
     async def select(self, descriptor):
+        ticket = None
         try:
             descriptor = route_descriptor(descriptor)
             if not managed_route(descriptor) or not descriptor["connection_ref"].startswith("model:"):
                 raise ValueError
-            async with asyncio.timeout(RESOLVE_TIMEOUT):
+            deadline = asyncio.get_running_loop().time() + RESOLVE_TIMEOUT
+            if self.cache is not None:
+                async with asyncio.timeout_at(deadline):
+                    ticket = await self.cache.acquire(descriptor)
+            headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json"}
+            if ticket is not None:
+                headers.update(ticket.headers())
+            hit = False
+            proof = None
+            async with asyncio.timeout_at(deadline):
                 async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
-                            headers={"Authorization": "Bearer " + self.token,
-                                     "Accept": "application/json"}) as response:
-                        if response.status_code != 200:
+                            headers=headers) as response:
+                        if response.status_code not in (200, 204):
                             raise ApiLLMError("Managed API model unavailable or stale")
                         raw = bytearray()
                         async for chunk in response.aiter_bytes(chunk_size=4096):
                             if len(raw) + len(chunk) > MAX_RESPONSE:
                                 raise ValueError
                             raw.extend(chunk)
+                        hit = response.status_code == 204
+                        if hit:
+                            if ticket is None:
+                                raise ValueError
+                            raw = ticket.hit(response, raw)
+                        proof = response.headers.get(PROOF_HEADER)
             value = json.loads(raw)
             if (not isinstance(value, dict) or set(value) != {"descriptor", "config"}
                     or value["descriptor"] != descriptor):
@@ -77,11 +94,28 @@ class ManagedResolver:
                     or not config["base_url"] or len(config["base_url"]) > 1024
                     or len(config["api_key"]) > 8192):
                 raise ValueError
-            return ApiLLMConfig(**config, timeout=self.timeout, include_usage=self.include_usage)
+            selected = ApiLLMConfig(**config, timeout=self.timeout, include_usage=self.include_usage)
+            if ticket is not None:
+                ticket.check_current()
+                if not hit:
+                    ticket.commit(raw, config, proof)
+                cache_event("llm", "hit" if hit else "full")
+            return selected
         except (TimeoutError, httpx.TimeoutException):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiLLMTimeout("Managed API resolver timeout") from None
+        except ApiLLMError:
+            if ticket is not None:
+                ticket.invalidate()
+            raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiLLMError("Managed API resolver unavailable or invalid response") from None
+        finally:
+            if ticket is not None:
+                ticket.release()
 
 
 def resolver_from_env(spec):

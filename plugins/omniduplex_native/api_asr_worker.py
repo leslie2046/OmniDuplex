@@ -183,6 +183,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
         work = watcher = closing = None
         lease = None
         settled_session = None
+        session = None
         phase = "worker_request"
         try:
             await websocket.accept()
@@ -298,6 +299,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                 await asyncio.gather(*tasks, return_exceptions=True)
                 if lease is not None:
                     await connections.finish(lease, False)
+                if phase == "route_resolve" and session is not None:
+                    await connections.retire_session(session)
                 if settled_session is not None and outcome not in ("success", "empty"):
                     await connections.close_session(settled_session)
             finally:

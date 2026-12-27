@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from omniduplex_native.api_resolver_http import request_client
+from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, cache_event, PROOF_HEADER
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
 
@@ -77,6 +78,7 @@ class ASRResolver:
     token: str = field(repr=False)
     transport: object = field(default=None, repr=False, compare=False)
     http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    cache: ResolverCache | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         u = urlsplit(self.endpoint)
@@ -88,18 +90,27 @@ class ASRResolver:
 
     @asynccontextmanager
     async def lifespan(self):
-        async with request_client(transport=self.transport) as client:
-            yield replace(self, http_client=client)
+        async with request_client(transport=self.transport) as client, cache_lifespan() as cache:
+            yield replace(self, http_client=client, cache=cache)
 
     async def select(self, descriptor):
+        ticket = None
         try:
             descriptor = asr_descriptor(descriptor)
-            async with asyncio.timeout(3):
+            deadline = asyncio.get_running_loop().time() + 3
+            if self.cache is not None:
+                async with asyncio.timeout_at(deadline):
+                    ticket = await self.cache.acquire(descriptor)
+            headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json"}
+            if ticket is not None:
+                headers.update(ticket.headers())
+            hit = False
+            proof = None
+            async with asyncio.timeout_at(deadline):
                 async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
-                            headers={"Authorization": "Bearer " + self.token,
-                                     "Accept": "application/json"}) as response:
-                        if response.status_code != 200:
+                            headers=headers) as response:
+                        if response.status_code not in (200, 204):
                             failure = ApiASRError("ASR model unavailable or stale")
                             failure.http_status = response.status_code
                             raise failure
@@ -108,6 +119,12 @@ class ASRResolver:
                             if len(raw) + len(chunk) > MAX_RESPONSE:
                                 raise ValueError
                             raw.extend(chunk)
+                        hit = response.status_code == 204
+                        if hit:
+                            if ticket is None:
+                                raise ValueError
+                            raw = ticket.hit(response, raw)
+                        proof = response.headers.get(PROOF_HEADER)
             value = json.loads(raw)
             if not isinstance(value, dict) or set(value) != {"descriptor", "config"} or value["descriptor"] != descriptor:
                 raise ValueError
@@ -119,11 +136,28 @@ class ASRResolver:
                     or config["model"] != descriptor["model_id"]
                     or config.get("parameters") != descriptor.get("parameters")):
                 raise ValueError
-            return ASRConfig(**config)
+            selected = ASRConfig(**config)
+            if ticket is not None:
+                ticket.check_current()
+                if not hit:
+                    ticket.commit(raw, config, proof)
+                cache_event("asr", "hit" if hit else "full")
+            return selected
         except (TimeoutError, httpx.TimeoutException):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiASRTimeout("ASR resolver timeout") from None
+        except ApiASRError:
+            if ticket is not None:
+                ticket.invalidate()
+            raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiASRError("ASR resolver unavailable or invalid response") from None
+        finally:
+            if ticket is not None:
+                ticket.release()
 
 
 def resolver_from_env():

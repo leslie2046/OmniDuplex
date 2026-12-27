@@ -201,6 +201,18 @@ class ASRSessionConnections:
         finally:
             lease.finished.set()
 
+    async def retire_session(self, session):
+        # Authorization failed before checkout. Do not park any older active
+        # lease, and retire its idle socket without tombstoning the entire
+        # Realtime session after a transient resolver failure.
+        for lease in list(self.active.get(session, ())):
+            lease.valid = False
+        entry = self.idle.pop(session, None)
+        if entry is not None:
+            await self._stop_watch(entry)
+            await entry.connection.close(graceful=entry.connection.usable)
+            LOGGER.info("stream_asr_pool action=close reason=authorization_failed")
+
     async def close_session(self, session):
         self._forget_closed()
         self.closed[session] = self.now() + CLOSED_SECONDS

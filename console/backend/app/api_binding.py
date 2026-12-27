@@ -112,7 +112,7 @@ def monitor_rows(db, cfg, binding, kind):
     """Read current route metadata, deliberately excluding the voice snapshot."""
     model_columns = (ProviderModel.id, ProviderModel.provider_id, ProviderModel.kind,
                      ProviderModel.model_id, ProviderModel.alias, ProviderModel.version,
-                     ProviderModel.credential_ciphertext)
+                     ProviderModel.credential_ciphertext, ProviderModel.enable_thinking)
     provider_columns = (ModelProvider.id, ModelProvider.issuer, ModelProvider.name,
                         ModelProvider.preset_id, ModelProvider.base_url, ModelProvider.version,
                         ModelProvider.connection_ref, ModelProvider.credential_ciphertext,
@@ -145,11 +145,11 @@ def validation_digest(m, p):
     return hashlib.sha256(json.dumps([
         p.issuer, p.id, p.name, p.version, p.preset_id, p.base_url, p.connection_ref,
         p.credential_ciphertext, p.voice_catalog_ciphertext,
-        m.id, m.provider_id, m.kind, m.model_id, m.alias, m.version, m.credential_ciphertext,
+        m.id, m.provider_id, m.kind, m.model_id, m.alias, m.version, m.credential_ciphertext, m.enable_thinking,
     ], separators=(",", ":")).encode()).digest()
 
 
-def managed_route_config(db, cfg, descriptor):
+def managed_route_config(db, cfg, descriptor, *, observe_validation=None):
     """Re-resolve the exact provider and model versions attached to the session."""
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
@@ -169,16 +169,22 @@ def managed_route_config(db, cfg, descriptor):
             or binding.connection_ref != descriptor["connection_ref"]
             or binding.model_id != descriptor["model_id"]):
         return None
+    keys = []
+    options = {"observe_key": keys.append} if observe_validation is not None else {}
     try:
         if model.credential_ciphertext:
             key = decrypt(cfg.provider_key_dir, provider.issuer, model_identity(provider.id, model.id),
-                          model.credential_ciphertext)
+                          model.credential_ciphertext, **options)
         else:
-            key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
+            key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext, **options)
     except CredentialError:
         # Never fall back to the provider when an explicit override cannot be decrypted.
         return None
     result = managed_config(provider, model, key)
     # The original row pair came from the same authorized query. Check current
     # issuer/enable/version before returning, not an ORM identity-map lookup.
-    return result if binding_is_current(db, cfg, binding, "llm") else None
+    if result is None or not binding_is_current(db, cfg, binding, "llm"):
+        return None
+    if observe_validation is not None:
+        observe_validation(binding, RouteValidation(validation_digest(model, provider), keys[0] if keys else None))
+    return result

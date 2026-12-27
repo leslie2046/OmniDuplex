@@ -101,7 +101,7 @@ def recheck_asr(db, cfg, app, llm_binding, binding, validation):
     return resolve_asr(db, cfg, app, llm_binding) == binding
 
 
-def managed_asr_config(db, cfg, descriptor):
+def managed_asr_config(db, cfg, descriptor, *, observe_validation=None):
     if (not isinstance(descriptor, dict) or set(descriptor) not in ({"route", "connection_ref", "model_id"}, {"route","connection_ref","model_id","parameters"})
             or not all(isinstance(descriptor.get(k), str) for k in ("route","connection_ref","model_id"))
             or not ASR_ROUTE.fullmatch(descriptor["route"])
@@ -120,10 +120,12 @@ def managed_asr_config(db, cfg, descriptor):
     binding = binding_for(cfg, m, p)
     if (binding.worker_route != descriptor["route"] or binding.model_id != descriptor["model_id"]):
         return None
+    keys = []
+    options = {"observe_key": keys.append} if observe_validation is not None else {}
     try:
         key = decrypt(cfg.provider_key_dir, p.issuer,
                       model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
-                      m.credential_ciphertext or p.credential_ciphertext)
+                      m.credential_ciphertext or p.credential_ciphertext, **options)
     except CredentialError:
         return None
     result = {"provider": p.preset_id, "base_url": p.base_url, "model": m.model_id, "api_key": key}
@@ -142,4 +144,6 @@ def managed_asr_config(db, cfg, descriptor):
     # an authoritative scalar version check before returning.
     if not binding_is_current(db, cfg, binding, "asr"):
         return None
+    if observe_validation is not None:
+        observe_validation(binding, RouteValidation(validation_digest(m, p), keys[0] if keys else None))
     return result
