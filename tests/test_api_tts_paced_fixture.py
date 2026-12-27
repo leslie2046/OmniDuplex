@@ -1,10 +1,13 @@
 import asyncio
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import socket
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -12,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import uvicorn
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 from omniduplex_native.api_tts import VllmTTS, settings_from_config
 from omniduplex_native.api_tts_profile import SpeechUpdate
@@ -19,7 +23,7 @@ from omniduplex_native.api_tts_transport import TTSStageTransport
 from omniduplex_native.api_tts_worker import create_app
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from realtime_paced_tts_fixture import PacedTTSFixture
+from realtime_paced_tts_fixture import PacedTTSFixture, STAGING_MODEL
 
 
 def unix_socket_available():
@@ -179,3 +183,175 @@ class PacedFixtureTest(unittest.IsolatedAsyncioTestCase):
                         server.should_exit = True
                         await asyncio.wait_for(task, 3)
                         stack.close()
+
+
+# Synthetic deterministic token only. Never use a real key in the tests.
+FIXTURE_KEY = "od_fixture_" + "a" * 64
+FIXTURE_CLI = Path(__file__).resolve().parents[1] / "scripts" / "realtime-v04-tts-fixture.py"
+
+
+def staging_fixture(**options):
+    return PacedTTSFixture(duration_ms=80, model=STAGING_MODEL,
+                           staging_token=FIXTURE_KEY, **options)
+
+
+class StagingFixtureTest(unittest.IsolatedAsyncioTestCase):
+    def test_reject_real_key_and_nonpreset_configuration(self):
+        for kwargs in ({"staging_token": "real-provider-not-allowed", "model": STAGING_MODEL},
+                       {"staging_token": FIXTURE_KEY}, {"staging_token": FIXTURE_KEY, "model": STAGING_MODEL,
+                                                      "language": "English"}):
+            with self.assertRaisesRegex(ValueError, "Invalid synthetic staging fixture configuration"):
+                PacedTTSFixture(**kwargs)
+
+    async def test_authentication_actual_adapter_and_total_utterance_budget(self):
+        async with staging_fixture() as fixture:
+            self.assertTrue(fixture.base_url.startswith("http://127.0.0.1:"))
+            for headers in (None, {"Authorization": "Bearer wrong"},
+                            {"Authorization": "Bearer od_fixture_" + "b" * 64},
+                            [("Authorization", "Bearer " + FIXTURE_KEY),
+                             ("Authorization", "Bearer " + FIXTURE_KEY)]):
+                async with connect(fixture.endpoint, proxy=None, additional_headers=headers) as ws:
+                    await asyncio.wait_for(ws.wait_closed(), 1)
+                    self.assertEqual(ws.close_code, 1008)
+            self.assertEqual(fixture.rejected, 4)
+            self.assertEqual(fixture.connections, 0)
+            env = {"OMNI_TTS_API_PROVIDER": "vllm", "OMNI_TTS_API_MODEL": STAGING_MODEL,
+                   "OMNI_TTS_API_VOICE": "vivian", "OMNI_TTS_API_BASE_URL": fixture.base_url,
+                   "OMNI_TTS_API_LANGUAGE": "Chinese", "OMNI_TTS_API_KEY": FIXTURE_KEY}
+            profile, voice, language, instruct, *_ = settings_from_config(env)
+            pool, meta = {}, {}
+            for index in range(5):
+                adapter = VllmTTS(profile, voice, language, instruct, pool, env=env,
+                                  managed=True, reuse_meta=meta)
+                try:
+                    await adapter.start()
+                    await adapter.append_text("fixture-only")
+                    if index < 4:
+                        await adapter.finish()
+                        async with asyncio.timeout(2):
+                            output = [frame async for frame in adapter.receive_audio()]
+                        record = fixture.utterances[-1]
+                        self.assertEqual(record.index, index)
+                        self.assertTrue(record.completed)
+                        self.assertEqual(output, [record.pcm(20)] * 4)
+                        await adapter.release()
+                    else:
+                        with self.assertRaises(ConnectionClosed):
+                            async with asyncio.timeout(2):
+                                async for _ in adapter.receive_audio():
+                                    self.fail("PCM after exhausted fixture budget")
+                finally:
+                    await adapter.cancel()
+            self.assertEqual(fixture.connections, 1)
+            self.assertEqual(len(fixture.utterances), 4)
+            await until(lambda: fixture.active_connections == 0)
+
+    async def test_connection_and_concurrency_budget(self):
+        async with staging_fixture() as fixture:
+            hdr = {"Authorization": "Bearer " + FIXTURE_KEY}
+            first = await connect(fixture.endpoint, proxy=None, additional_headers=hdr)
+            second = await connect(fixture.endpoint, proxy=None, additional_headers=hdr)
+            try:
+                await until(lambda: fixture.active_connections == 2)
+                async with connect(fixture.endpoint, proxy=None, additional_headers=hdr) as ws:
+                    await asyncio.wait_for(ws.wait_closed(), 1)
+                    self.assertEqual(ws.close_code, 1008)
+            finally:
+                await first.close()
+                await second.close()
+            await until(lambda: fixture.active_connections == 0)
+            for index in range(2, 8):
+                async with connect(fixture.endpoint, proxy=None, additional_headers=hdr):
+                    await until(lambda: fixture.connections == index + 1)
+                await until(lambda: fixture.active_connections == 0)
+            async with connect(fixture.endpoint, proxy=None, additional_headers=hdr) as ws:
+                await asyncio.wait_for(ws.wait_closed(), 1)
+                self.assertEqual(ws.close_code, 1008)
+            self.assertEqual(fixture.connections, 8)
+            self.assertEqual(fixture.rejected, 2)
+
+    def test_cli_requires_explicit_staging_and_interactive_terminal(self):
+        for args, expected in (([], "--confirm-staging is required"),
+                               (["--confirm-staging"], "An interactive terminal is required")):
+            result = subprocess.run([sys.executable, str(FIXTURE_CLI), *args], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, check=False, timeout=3)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn("od_fixture_", result.stdout + result.stderr)
+
+    async def test_cli_tty_only_token_and_timeout_close(self):
+        spec = importlib.util.spec_from_file_location("fixture_cli_test", FIXTURE_CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        stdout, tty = io.StringIO(), io.StringIO()
+        with patch.object(cli.secrets, "token_hex", return_value="a" * 64), redirect_stdout(stdout):
+            await cli.staging(tty, ttl=.05)
+        out = stdout.getvalue()
+        self.assertEqual(tty.getvalue(), "Fixture-only API key: " + FIXTURE_KEY + "\n")
+        self.assertNotIn(FIXTURE_KEY, out)
+        self.assertIn("V04 fixture stopped", out)
+        summary = json.loads(next(line.removeprefix("V04 fixture summary: ") for line in out.splitlines()
+                                  if line.startswith("V04 fixture summary: ")))
+        self.assertEqual(summary, {"authorized_connections": 0, "accepted_utterances": 0,
+                                   "completed_utterances": 0, "cancelled_utterances": 0,
+                                   "pcm_samples_sent": 0, "pcm_bytes_sent": 0,
+                                   "rejected": 0, "active_connections": 0})
+        base = next(line.removeprefix("Base URL: ") for line in out.splitlines()
+                    if line.startswith("Base URL: "))
+        with self.assertRaises(OSError):
+            await connect(base.replace("http://", "ws://") + "/audio/speech/stream",
+                          proxy=None, open_timeout=1)
+
+
+    async def test_cli_cancellation_closes_active_stream_and_summarizes(self):
+        spec = importlib.util.spec_from_file_location("fixture_cli_cancel_test", FIXTURE_CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        stdout, tty = io.StringIO(), io.StringIO()
+        with patch.object(cli.secrets, "token_hex", return_value="a" * 64), redirect_stdout(stdout):
+            task = asyncio.create_task(cli.staging(tty))
+            try:
+                await until(lambda: "Expires within" in stdout.getvalue())
+                base = next(line.removeprefix("Base URL: ") for line in stdout.getvalue().splitlines()
+                            if line.startswith("Base URL: "))
+                env = {"OMNI_TTS_API_PROVIDER": "vllm", "OMNI_TTS_API_MODEL": STAGING_MODEL,
+                       "OMNI_TTS_API_VOICE": "vivian", "OMNI_TTS_API_BASE_URL": base,
+                       "OMNI_TTS_API_KEY": FIXTURE_KEY}
+                profile, voice, language, instruct, *_ = settings_from_config(env)
+                adapter = VllmTTS(profile, voice, language, instruct, {}, env=env)
+                try:
+                    await adapter.start()
+                    await adapter.append_text("secret-like-test-data-not-real")
+                    await adapter.finish()
+                    async with asyncio.timeout(2):
+                        stream = adapter.receive_audio()
+                        first = await anext(stream)
+                        await stream.aclose()
+                    self.assertEqual(len(first), 960)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    with self.assertRaises(ConnectionClosed):
+                        async with asyncio.timeout(1):
+                            while True:
+                                await adapter.ws.recv()
+                finally:
+                    await adapter.cancel()
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        out = stdout.getvalue()
+        self.assertNotIn(FIXTURE_KEY, out)
+        self.assertNotIn("secret-like-test-data-not-real", out)
+        self.assertEqual(tty.getvalue(), "Fixture-only API key: " + FIXTURE_KEY + "\n")
+        summary = json.loads(next(line.removeprefix("V04 fixture summary: ") for line in out.splitlines()
+                                  if line.startswith("V04 fixture summary: ")))
+        self.assertEqual(summary["authorized_connections"], 1)
+        self.assertEqual(summary["accepted_utterances"], 1)
+        self.assertEqual(summary["completed_utterances"], 0)
+        self.assertEqual(summary["cancelled_utterances"], 1)
+        self.assertEqual(summary["active_connections"], 0)
+        self.assertGreaterEqual(summary["pcm_bytes_sent"], 960)
+        self.assertEqual(summary["pcm_samples_sent"] * 2, summary["pcm_bytes_sent"])
+        self.assertIn("V04 fixture stopped", out)

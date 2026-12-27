@@ -64,6 +64,7 @@ on:
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
       - 'scripts/realtime_paced_tts_fixture.py'
+      - 'scripts/realtime-v04-tts-fixture.py'
       - 'plugins/omniduplex_native/otel_logs.py'
       - 'plugins/omniduplex_native/stage_otel.py'
       - 'plugins/omniduplex_native/patch_stage_otel.py'
