@@ -67,8 +67,11 @@ Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
 `playback_commit_policy=ack_only`、PCM16 16kHz 输入和 24kHz 输出请求口径保持不变。
 若服务器回显了 `extra_body.auto_response`，必须确认其为 false，否则零音频拒绝；
 未回显记为 `turn_based_readback=NOT_OBSERVED`，不能当作已核实。独立静音/噪声
-`response.listen`（顶层原因 `silence_or_noise` 且无响应关联）只计数，不作为拒答；
-有明确 Judge 拒答、ASR 空转写的事件仍按失败处理。
+`response.listen`（Native 投影到 `response.metadata.reason` 的 `silence_or_noise`，
+兼容旧顶层形态，且无响应或输入关联）只计数，不作为拒答；无任何关联及语音
+起止/提交/ASR final/回复证据前的未知 listen 通知单独计数，不能终止还未开始的说话。
+有明确 Judge 拒答、ASR 空转写、关联事件或起音后未知 listen 仍按失败处理。
+仅凭合法 Base64 与偶数字节数不足以识别 PCM：若音频事件显式声明非 PCM16 格式，拒绝样本。
 预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
 `--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
 若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能
