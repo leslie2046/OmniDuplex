@@ -1,4 +1,5 @@
 """Model-scoped voice directory and TTS binding shared by Console and the API worker."""
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
@@ -14,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .api_binding import Binding
+from .api_binding import Binding, binding_is_current
 from .access import lock_access
 from .models import ModelProvider, ProviderModel, ProviderVoice
 from .provider_credentials import CredentialError, decrypt, model_identity
@@ -185,7 +186,19 @@ def choice(db, m, p):
                      default_voice=default, voices=voices, parameters=rules)
 
 
-def available_tts(db, cfg, model_id=None, *, existing_model_id=None):
+@dataclass(frozen=True)
+class _TTSCandidate:
+    # Request-local only. In particular do not include the resolved key or
+    # private voice directory in repr, persist it, or share it across requests.
+    model: ProviderModel = field(repr=False)
+    provider: ModelProvider = field(repr=False)
+    adapter: str
+    voices: list[VoiceView] = field(repr=False)
+    default_voice: str = field(repr=False)
+    checked_key: str | None = field(default=None, repr=False)
+
+
+def _available_tts_candidates(db, cfg, model_id=None, *, existing_model_id=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
@@ -197,15 +210,26 @@ def available_tts(db, cfg, model_id=None, *, existing_model_id=None):
         if model_id is None and m.id != existing_model_id and not listed_tts_model(p.preset_id, m.model_id):
             continue
         adapter = adapter_for(p.preset_id, m.model_id)
-        if adapter and configured(p, m) and voice_directory(db, m, p, adapter)[1]:
-            if adapter == "volcengine_seed3":
-                try:
-                    key = tts_api_key(cfg, p, m)
-                    if not key or key.lstrip().startswith("{"):
-                        continue
-                except CredentialError:
+        if not adapter or not configured(p, m):
+            continue
+        voices, default = voice_directory(db, m, p, adapter)
+        if not default:
+            continue
+        checked_key = None
+        if adapter == "volcengine_seed3":
+            try:
+                checked_key = tts_api_key(cfg, p, m)
+                if not checked_key or checked_key.lstrip().startswith("{"):
                     continue
-            yield m, p
+            except CredentialError:
+                continue
+        yield _TTSCandidate(m, p, adapter, voices, default, checked_key)
+
+
+def available_tts(db, cfg, model_id=None, *, existing_model_id=None):
+    # Preserve the original public iterator shape and all availability checks.
+    for candidate in _available_tts_candidates(db, cfg, model_id, existing_model_id=existing_model_id):
+        yield candidate.model, candidate.provider
 
 
 def binding_for(cfg, m, p):
@@ -247,12 +271,17 @@ def validate_choice(selected, adapter, parameters):
 
 
 def upstream_env(cfg, m, p, selected):
-    adapter = adapter_for(p.preset_id, m.model_id)
-    if not adapter or not configured(p, m) or not selected.default_voice:
+    return _upstream_env(cfg, m, p, adapter_for(p.preset_id, m.model_id), selected.default_voice)
+
+
+def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None):
+    if not adapter or not configured(p, m) or not default_voice:
         raise ValueError("TTS model unavailable")
-    key = tts_api_key(cfg, p, m)
+    # Only the same request's Seed3 candidate has already decrypted/validated
+    # this specific provider/model version. Other providers decrypt exactly once.
+    key = checked_key if checked_key is not None else tts_api_key(cfg, p, m)
     env = {"OMNI_TTS_API_PROVIDER": adapter, "OMNI_TTS_API_MODEL": m.model_id,
-           "OMNI_TTS_API_VOICE": selected.default_voice, "OMNI_TTS_API_KEY": key}
+           "OMNI_TTS_API_VOICE": default_voice, "OMNI_TTS_API_KEY": key}
     host = urlsplit(p.base_url).hostname
     if adapter == "vllm":
         env["OMNI_TTS_API_BASE_URL"] = p.base_url
@@ -280,26 +309,35 @@ def managed_tts_config(db, cfg, descriptor, *, timings=None):
             or not ROUTE.fullmatch(descriptor["route"]) or not descriptor["connection_ref"].startswith(REF)):
         return None
     started = monotonic()
-    selected = next(available_tts(db, cfg, descriptor["connection_ref"][len(REF):]), None)
+    selected = next(_available_tts_candidates(db, cfg, descriptor["connection_ref"][len(REF):]), None)
     if timings is not None:
         timings["resolver_available_ms"] = round((monotonic() - started) * 1000)
     if selected is None:
         return None
-    m, p = selected
+    m, p = selected.model, selected.provider
     binding = binding_for(cfg, m, p)
     if (binding.worker_route, binding.model_id) != (descriptor["route"], descriptor["model_id"]):
         return None
     started = monotonic()
-    model = choice(db, m, p)
+    # Runtime needs only the same authorized directory's IDs and default.
+    # UI-only choice/parameter enumeration remains unchanged in choice();
+    # settings_from_config and the Worker still validate the actual voice/schema.
+    voices = [voice.id for voice in selected.voices]
     if timings is not None:
         timings["resolver_choice_ms"] = round((monotonic() - started) * 1000)
     started = monotonic()
     try:
-        env = upstream_env(cfg, m, p, model)
+        env = _upstream_env(cfg, m, p, selected.adapter, selected.default_voice,
+                            checked_key=selected.checked_key)
         settings_from_config(env)
     except (ValueError, CredentialError, TypeError):
         return None
-    result = {"env": env, "voices": [voice.id for voice in model.voices]}
+    # Under READ COMMITTED, the directory may have changed during resolution.
+    # Fresh version/enable/issuer checks reject revisions before returning;
+    # no claim of atomic revocation of an operation already in flight.
+    if not binding_is_current(db, cfg, binding, "tts"):
+        return None
+    result = {"env": env, "voices": voices}
     if timings is not None:
         timings["resolver_config_ms"] = round((monotonic() - started) * 1000)
     return result
