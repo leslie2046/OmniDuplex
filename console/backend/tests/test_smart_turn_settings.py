@@ -110,3 +110,27 @@ def test_old_preset_is_unchanged_and_revision_is_app_only(preset, timing):
         SessionDefaults(smart_turn={"preset": "custom", "parameters": custom, "preset_version": "console_v1"})
     with pytest.raises(ValidationError):
         SessionDefaults(smart_turn={"preset": "balanced", "preset_version": "future"})
+
+
+@pytest.mark.parametrize("allow_override", [True,False])
+@pytest.mark.parametrize("preset", ["fast","balanced","patient"])
+def test_performance_client_inherits_actual_application_preset(allow_override, preset):
+    # Use the benchmark entry point and real Gateway normalization/policy.
+    import runpy
+    from pathlib import Path
+    from types import SimpleNamespace
+    from app.wire_profile import WireProfile
+    root=Path(__file__).resolve().parents[3]
+    runner=runpy.run_path(str(root/"scripts"/"realtime-performance.py"))
+    client=runner["Client"]("ws://fixture","od_sk_fixture","api",SimpleNamespace(max_output_tokens=128))
+    event={"type":"session.update","session":client.requested_session()}
+    WireProfile().normalize_upload(event)
+    policy=SessionPolicy("cascade",{"allow_override":allow_override,"vad_mode":"semantic_vad",
+        "smart_turn":{"preset":preset,"preset_version":"console_v1"}},sdk=True)
+    applied=json.loads(native_event(event,"cascade",policy))["session"]
+    for field,expected in SMART_TURN_PRESETS[preset].model_dump().items():
+        assert applied["turn_detection"][field] == expected
+    assert applied["turn_detection"]["create_response"] is True
+    assert applied["extra_body"]["auto_response"] is False
+    result=runner["vad_readback"](applied)
+    assert result["vad_readback"]=="confirmed" and result["vad_readback_location"]=="top_level"
