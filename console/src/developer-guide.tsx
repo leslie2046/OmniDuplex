@@ -12,7 +12,7 @@ import source from './realtime-api.md?raw'
 import './developer-guide.css'
 
 const chapters = source.split(/^<!-- /m).slice(1).map(chunk => {
-  const [header, heading, ...lines] = chunk.trim().split('\n')
+  const [header, heading, ...lines] = chunk.trim().split(/\r?\n/)
   const [group, id] = header.split(' ')
   return {group, id, title:heading.slice(3), body:lines.join('\n').trim()}
 })

@@ -29,7 +29,9 @@ test('首帧区分输入输出，按权限预览并复制当前实际示例',asy
   await page.getByLabel('打断策略',{exact:true}).selectOption('barge_in_on_speech')
   expect(await fields()).toMatchObject({turn_detection:{interrupt_response:true}})
   await page.getByRole('button',{name:'复制',exact:true}).click()
-  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(await example.textContent())
+  // Windows converts clipboard line endings to CRLF. Keep all other whitespace exact.
+  const expected=await example.textContent()
+  await expect.poll(async()=> (await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n')).toBe(expected)
   await choose('允许客户端覆盖','禁止覆盖')
   expect(await fields()).toEqual({})
 })
