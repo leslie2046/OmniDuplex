@@ -32,7 +32,8 @@ def write_env(root, text):
 def install_copy(root):
     scripts = root / "scripts"
     scripts.mkdir()
-    for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py"):
+    for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py",
+                     "realtime_acceptance_voice.py", "realtime_acceptance_tools.py"):
         shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
 
 
@@ -242,6 +243,44 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             report = json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
             self.assertEqual(report["status"], "PASS")
             self.assertNotIn(KEY, json.dumps(report)+out+err)
+
+    async def test_acceptance_full_no_args_previews_then_continues_independent_blocks(self):
+        fixture = Fixture(full_protocol=True)
+        secret="invalid-specialized-private-test-value"
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                common=(f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                        "OD_ACCEPTANCE_SUITE=full\nOD_ACCEPTANCE_MAX_TURNS=11\n"
+                        "OD_ACCEPTANCE_MAX_CONNECTIONS=19\nOD_ACCEPTANCE_RELEASE_WAIT=0.1\n"
+                        f"OD_ACCEPTANCE_TOOL_API_KEY={secret}\n")
+                write_env(root,common)
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,0,err)
+                planned=json.loads(out)
+                self.assertEqual(planned["planned_turns"],11)
+                self.assertEqual(planned["planned_connections"],19)
+                self.assertEqual(fixture.connections,0)
+                write_env(root,common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,2,(out,err))
+                report=json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+            rows={c["id"]:c for c in report["cases"]}
+            self.assertEqual(report["status"],"BLOCKED")
+            self.assertEqual(report["reason"],"independent_cases_blocked")
+            self.assertEqual(rows["P04"]["reason"],"vad_unconfirmed")
+            self.assertEqual(rows["P04"]["attempts"]["input_turns"],0)
+            self.assertEqual(rows["V01"]["reason"],"voice_fixture_required")
+            self.assertEqual(rows["F01"]["reason"],"invalid_tool_test_key")
+            self.assertEqual(rows["T01"]["status"],"PASS")
+            self.assertEqual(rows["C01"]["status"],"PASS")
+            self.assertEqual(rows["P02"]["status"],"PASS")
+            self.assertEqual(fixture.requests,4)
+            self.assertEqual(fixture.audio_frames,0)
+            self.assertNotIn(KEY,json.dumps(report)+out+err)
+            self.assertNotIn(secret,json.dumps(report)+out+err)
 
     async def test_acceptance_no_args_budget_failure_safe_report(self):
         fixture = Fixture()

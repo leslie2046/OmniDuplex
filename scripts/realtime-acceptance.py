@@ -79,6 +79,12 @@ SAFE_ERRORS = {
 }
 ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unavailable",
                       "service_maintenance", "no_healthy_instance"}
+LOCAL_ROUTE_BLOCKERS = {"llm_route_unconfirmed", "asr_route_unconfirmed", "tts_route_unconfirmed"}
+SPECIALIZED_CASES = {"P04", "V01", "V02", "V03", "F01"}
+LOCAL_READBACK_BLOCKERS = {"vad_unconfirmed", "audio_format_unconfirmed", "manual_turn_unconfirmed",
+                           "audio_modality_unconfirmed", "text_modality_unconfirmed", "voice_modality_unconfirmed",
+                           "voice_pcm_unconfirmed", "tool_permission_unconfirmed", "unexpected_session_tools",
+                           "sdk_output_switch_rejected"}
 TERMINAL_STATUSES = {"completed", "cancelled", "failed", "incomplete"}
 SESSION_CONFIG = {
     "model": "cascade", "type": "realtime", "output_modalities": ["text"], "turn_detection": None,
@@ -394,6 +400,9 @@ class Runner:
         self.voice_keys = voice_keys or {}
         self.tool_key = tool_key
         self.voice_fixture = None
+        self.active_case = None
+        self.independent_preconditions = False
+        self.last_open_role = None
         self.budget = Budget(args.max_turns, args.max_connections)
         self.salt = secrets.token_bytes(32)
         self.sessions = set()
@@ -401,6 +410,19 @@ class Runner:
 
     def anonymous(self, value):
         return hashlib.sha256(self.salt + value.encode()).hexdigest()[:16]
+
+    def key_role(self, case, key):
+        if key == self.key:
+            return "base"
+        if case in ("P04", "V01", "V03") and key == self.voice_keys.get("voice"):
+            return "voice"
+        if case == "V02":
+            for role in ("streaming", "batch"):
+                if key == self.voice_keys.get(role):
+                    return role
+        if case == "F01" and key == self.tool_key:
+            return "tool"
+        return "base"  # unknown/missing credentials are never treated as independent
 
     @asynccontextmanager
     async def open(self, key, *, diagnostics=False, protocol="od-v2"):
@@ -411,6 +433,8 @@ class Runner:
                 return exc
 
         self.budget.connection()
+        # Only record a fixed route label, never the credential itself.
+        self.last_open_role = self.key_role(self.active_case, key)
         headers = {"Authorization": "Bearer " + key} if key else {}
         parsed = urlsplit(validate_url(self.args.url))
         query = parse_qsl(parsed.query) + [("protocol",protocol)]
@@ -664,6 +688,8 @@ class Runner:
         ev = Evidence()
         before = (self.budget.connections, self.budget.turns, self.budget.response_creates)
         name = CASES[case_id][0]
+        self.active_case = case_id
+        self.last_open_role = None
         started = time.monotonic()
         status, reason = "PASS", "all_assertions_passed"
         try:
@@ -676,6 +702,8 @@ class Runner:
         except InvalidStatus as exc:
             status, reason = "BLOCKED", "handshake_rejected"
             ev.checks["http_status"] = int(exc.response.status_code)
+            if self.last_open_role is not None:
+                ev.checks["admission_key_role"] = self.last_open_role
         except ConnectionClosed as exc:
             status, reason = "FAIL", "unexpected_socket_close"
             if exc.rcvd is not None:
@@ -749,7 +777,9 @@ class Session:
             if len(self.ev.server_errors) < 16:
                 self.ev.server_errors.append(entry)
             if not allow_error:
-                blocked = self.phase == "session_update" and code in ADMISSION_BLOCKERS
+                blocked = self.phase == "session_update" and (code in ADMISSION_BLOCKERS
+                    or (getattr(self.runner, "independent_preconditions", False)
+                        and getattr(self.runner, "active_case", None) in SPECIALIZED_CASES and code in LOCAL_ROUTE_BLOCKERS))
                 raise CheckError("server_error", blocked=blocked)
         if kind == "session.expired" or (kind == "session.closed" and not allow_session_closed):
             raise CheckError("unexpected_session_end")
@@ -824,9 +854,14 @@ class Session:
                                 "foreign_session_close")
                         self.ev.graceful_close_acks += 1
                         return
-                    if not aborting:
-                        require(event["type"] not in AUDIO_EVENTS and not event["type"].startswith("response.")
-                                and no_tool(event), "late_response_event")
+                    safe = (event["type"] not in AUDIO_EVENTS and not event["type"].startswith("response.")
+                            and no_tool(event))
+                    if aborting and not safe:
+                        # Preserve the original failure but record any late
+                        # generation during cleanup, even with a close ACK.
+                        self.ev.checks["cleanup_late_response_observed"] = True
+                    elif not aborting:
+                        require(safe, "late_response_event")
         except TimeoutError:
             raise CheckError("session_close_unconfirmed", blocked=True) from None
 
@@ -1043,6 +1078,126 @@ def prepare(args):
     return cases, planned_turns, planned_conn
 
 
+def independent_full(args, cases):
+    # A custom --case selection (even with --suite full) retains the original
+    # fail-closed execution policy. Only the complete authorized Full suite
+    # has P01 as its mandatory first admission/authentication checkpoint.
+    return args.suite == "full" and not args.case and tuple(cases) == SUITES["full"]
+
+
+def key_valid(key):
+    return isinstance(key, str) and bool(KEY_PATTERN.fullmatch(key))
+
+
+def full_case_preflight(runner, args, cases):
+    """Resolve independent prerequisites before any network calls.
+
+    Keep total planned budgets unchanged; no refund, automatic retries, or
+    switching credentials in an attempt to turn a blocked case into a PASS.
+    """
+    blocked = {}
+    voice = runner.voice_keys.get("voice")
+    if voice is not None and not key_valid(voice):
+        blocked.update({case: "invalid_voice_test_key" for case in ("P04", "V01", "V03")})
+    streaming, batch = (runner.voice_keys.get(name) for name in ("streaming", "batch"))
+    if not streaming or not batch or streaming == batch:
+        blocked["V02"] = "voice_route_keys_required"
+    elif not all(key_valid(key) for key in (streaming, batch)):
+        blocked["V02"] = "invalid_voice_route_test_key"
+    if runner.tool_key is not None and not key_valid(runner.tool_key):
+        blocked["F01"] = "invalid_tool_test_key"
+    fixture_cases = [case for case in ("V01", "V02") if case in cases and case not in blocked]
+    if fixture_cases:
+        try:
+            # Fixture validation is shared by V01/V02, but V02 route keys
+            # are checked separately above so a missing batch key cannot
+            # suppress a valid V01. Cache the validated bounded file once.
+            runner.voice_fixture = extension("realtime_acceptance_voice").preflight(
+                args, runner.voice_keys, ("V01",), require)
+        except CheckError as exc:
+            if not exc.blocked:
+                raise
+            for case in fixture_cases:
+                blocked[case] = exc.code
+    return blocked
+
+
+def local_precondition_block(result):
+    """Only explicitly known independent BLOCKED cases may continue Full.
+
+    All acquired sessions must have acknowledged close, except an explicit
+    HTTP 401/403 on a distinct specialized credential (no WebSocket session
+    was acquired). Never continue a real FAIL, capacity loss, timeout, or
+    an uncertain cleanup. A P04 failure must have sent no audio or generation.
+    """
+    case, reason = result["id"], result["reason"]
+    if result["status"] != "BLOCKED" or case not in SPECIALIZED_CASES:
+        return False
+    attempts = result["attempts"]
+    opened = attempts["connections"]
+    closed = attempts["graceful_close_acks"]
+    if (attempts["graceful_close_attempts"] != closed or attempts["ready_connections"] > closed
+            or result["checks"].get("cleanup_late_response_observed")):
+        return False
+    # A known readiness error does not excuse unsolicited/unfinished model
+    # work observed while aborting. Every earlier input must have finished a
+    # recorded response; never continue on late generation or cancellation.
+    events = result["events"]
+    completed = len(result["turns"])
+    if (attempts["input_turns"] != completed or events.get("response.created",0) != completed
+            or events.get("response.done",0) != completed
+            or events.get("response.listen",0)):
+        return False
+    if completed == 0 and any(n for k,n in events.items() if k.startswith("response.")):
+        return False
+    errors = result.get("server_errors", [])
+    if reason == "server_error":
+        if any(e.get("code") not in LOCAL_ROUTE_BLOCKERS or e.get("phase") != "session_update" for e in errors):
+            return False
+    elif reason == "sdk_output_switch_rejected":
+        if any(e.get("phase") not in ("voice_output_update",) for e in errors):
+            return False
+    elif errors:
+        return False
+    if case == "P04" and (attempts["input_turns"] or attempts["response_creates"] or
+            result["wire_traffic"]["upstream"].get("input_audio_buffer.append", {}).get("count", 0)):
+        return False
+    if reason == "handshake_rejected":
+        checks = result["checks"]
+        return (checks.get("http_status") in (401, 403)
+                and checks.get("admission_key_role") in ("voice", "streaming", "batch", "tool")
+                and opened == closed + 1)
+    if opened != closed or opened < 1:
+        return False  # even an identified reason cannot excuse a possibly retained lease
+    if reason == "server_error":
+        return result.get("server_error") in LOCAL_ROUTE_BLOCKERS
+    return reason in LOCAL_READBACK_BLOCKERS
+
+
+def block_denied_route(runner, result, blocked):
+    """Do not repeat authorization attempts using a confirmed rejected key."""
+    if result["reason"] != "handshake_rejected":
+        return
+    role = result["checks"].get("admission_key_role")
+    key = runner.tool_key if role == "tool" else runner.voice_keys.get(role)
+    if not key or key == runner.key:
+        return
+    if key == runner.voice_keys.get("voice"):
+        for case in ("P04", "V01", "V03"):
+            blocked.setdefault(case, "specialized_key_rejected")
+    if key in (runner.voice_keys.get("streaming"), runner.voice_keys.get("batch")):
+        blocked.setdefault("V02", "specialized_key_rejected")
+    if key == runner.tool_key:
+        blocked.setdefault("F01", "specialized_key_rejected")
+
+
+def preflight_row(case, reason):
+    return {"id": case, "name": CASES[case][0], "status": "BLOCKED", "reason": reason,
+            "blocked_scope": "case", "wire_traffic": empty_wire_traffic(), "checks": {}, "turns": [],
+            "attempts": {"connections":0,"input_turns":0,"response_creates":0,"ready_connections":0,
+                         "graceful_close_attempts":0,"graceful_close_acks":0}}
+
+
 def report_base(args, cases, planned_turns, planned_conn):
     return {
         "schema_version": VERSION,
@@ -1053,6 +1208,7 @@ def report_base(args, cases, planned_turns, planned_conn):
                    else "cascade-voice" if any(c in ("V01", "V02") for c in cases)
                    else "cascade-audio-control" if "P04" in cases else args.profile), "suite": args.suite,
         "selected_cases": list(cases), "planned_turns": planned_turns,
+        "execution_policy": "full_independent_preconditions" if independent_full(args,cases) else "fail_fast",
         "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27}.get(c,0) for c in cases),
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
@@ -1067,12 +1223,17 @@ def report_base(args, cases, planned_turns, planned_conn):
 
 async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
     runner = Runner(args, key, voice_keys=voice_keys, tool_key=tool_key)
+    independent = independent_full(args, cases)
+    runner.independent_preconditions = independent
+    blocked = {}
     try:
-        if any(case in ("V01", "V02", "V03") for case in cases):
+        if independent:
+            blocked = full_case_preflight(runner, args, cases)
+        elif any(case in ("V01", "V02", "V03") for case in cases):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
-            if runner.voice_fixture is not None:
-                report["voice_fixture"] = {"pcm_sha256": hashlib.sha256(runner.voice_fixture.pcm).hexdigest(),
-                                           "samples": len(runner.voice_fixture.pcm)//2, "sample_rate_hz":16000}
+        if runner.voice_fixture is not None:
+            report["voice_fixture"] = {"pcm_sha256": hashlib.sha256(runner.voice_fixture.pcm).hexdigest(),
+                                       "samples": len(runner.voice_fixture.pcm)//2, "sample_rate_hz":16000}
     except CheckError as exc:
         report.update(status="BLOCKED", reason=exc.code)
         report["cases"] = [{"id": case, "status":"BLOCKED", "reason":exc.code} for case in cases]
@@ -1081,14 +1242,25 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
     try:
         async with asyncio.timeout(args.global_timeout):
             for case_id in cases:
+                if case_id in blocked:
+                    report["cases"].append(preflight_row(case_id, blocked[case_id]))
+                    continue
                 result = await runner.case(case_id)
                 report["cases"].append(result)
                 merge_wire(report["wire_traffic"],result["wire_traffic"])
-                # Fail closed after any missing prerequisite or failure.
-                # In particular never send generation after failed auth.
-                if result["status"] != "PASS":
-                    reason = "prior_case_not_passed"
-                    break
+                if result["status"] == "PASS":
+                    continue
+                if independent and local_precondition_block(result):
+                    result["blocked_scope"] = "case"
+                    block_denied_route(runner,result,blocked)
+                    continue
+                # Any genuine failure, auth/transport/global budget error or
+                # unsafe/uncertain lease closure still stops the entire run.
+                # In particular P01 and P03 are mandatory global checkpoints.
+                if independent:
+                    result["blocked_scope"] = "global"
+                reason = "prior_case_not_passed"
+                break
     except TimeoutError:
         reason = "global_timeout"
     finally:
@@ -1097,10 +1269,15 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
         report["actual_connection_attempts"] = runner.budget.connections
     if reason:
         completed = {r["id"] for r in report["cases"]}
-        report["cases"].extend({"id": case_id, "status": "BLOCKED", "reason": reason}
+        report["cases"].extend({"id": case_id, "status": "BLOCKED", "reason": reason,
+                               **({"blocked_scope":"global"} if independent else {})}
                                for case_id in cases if case_id not in completed)
     states = {r["status"] for r in report["cases"]}
     report["status"] = "FAIL" if "FAIL" in states else "BLOCKED" if "BLOCKED" in states else "PASS"
+    if independent:
+        report["execution_stop_reason"] = reason
+        if report["status"] != "PASS":
+            report["reason"] = reason or "independent_cases_blocked"
     return 1 if report["status"] == "FAIL" else 2 if report["status"] == "BLOCKED" else 0
 
 
@@ -1172,8 +1349,9 @@ def main(argv=None):
             ("voice", "OD_ACCEPTANCE_VOICE_API_KEY"), ("streaming", "OD_ACCEPTANCE_STREAMING_API_KEY"),
             ("batch", "OD_ACCEPTANCE_BATCH_API_KEY")) if source.get(env)}
         tool_key = source.get("OD_ACCEPTANCE_TOOL_API_KEY") or None
-        for alternate in [*voice_keys.values(), tool_key]:
-            require(alternate is None or KEY_PATTERN.fullmatch(alternate), "invalid_specialized_test_key", blocked=True)
+        if not independent_full(args,cases):
+            for alternate in [*voice_keys.values(), tool_key]:
+                require(alternate is None or key_valid(alternate), "invalid_specialized_test_key", blocked=True)
         code = asyncio.run(execute(args, key, report, cases, voice_keys=voice_keys, tool_key=tool_key))
     except CheckError as exc:
         report.update(status="BLOCKED", reason=exc.code)
