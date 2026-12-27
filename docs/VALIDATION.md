@@ -152,6 +152,7 @@ python scripts/realtime-acceptance.py \
 | P02 | 未知客户端事件、断开后重连 | 按 Gateway 当前 1008 策略拒绝非法事件，不生成响应；释放后新的会话正常建立 |
 | T01 | 算术 + 多轮历史 | 先正确回答 17+25，再准确复述仅首轮提供的随机校验码；通过 canonical item.added ACK、Response 与内容生命周期、增量及终态精确一致；performance 显式订阅且仅文本无音频/工具 |
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
+| C03 | 并发取消及 peer 生存 | 两路均先收到非空文本增量才对一路原 response_id cancel；仅该回复 cancelled、另一路在取消终态后继续输出并完整结束、取消方同连接恢复；证据不足 BLOCKED |
 | C02 | 容量拒绝与释放 | 保持实际 N（1–16）个空闲专用会话，第 N+1 个返回 Gateway capacity_exhausted/1013；释放一路后重新准入并保留同组其他连接，不修改服务容量且无推理请求 |
 | T02 | 关闭会话后的历史隔离 | 原连接存入挑战并准确回忆；正常关闭后新会话接入，不再提供挑战，必须精确返回 NONE；无重用旧会话 ID |
 | R02 | 异常断线、实际容量恢复 | 独立 staging 实际 N（1–16）槽：先持有 N 路并验证真实 capacity_exhausted/1013，随后只异常中断自己的空闲 WS（1006、无 Close ACK）；立即重入，若仍遭 Gateway capacity_exhausted/1013，或未取得 session.created 且精确 Native Head limit=N 的 resource_exhausted，则只在35秒有界观察期后再试一次；其他错误不得当成暂存槽；成功 ACK + close，不主动生成。仅证明客户端可观测恢复，不宣称实际内部租约过期原因 |
@@ -166,7 +167,7 @@ python scripts/realtime-acceptance.py \
 | F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03 另行开发、真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。新增统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，15个现场已实现用例及明确未覆盖 C03/R01、独立 R01 离线结果。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。新增统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，16个现场已实现用例及明确未覆盖 R01、独立 R01 离线结果。既有 smoke 通过不覆盖语音和工具专项。
 
 ### V04 定速输出离线夹具（不调用真实 TTS）
 
@@ -226,7 +227,7 @@ PYTHONPATH=plugins:. python -B -m unittest discover -s tests -p test_realtime_ac
 ```
 
 R01 不提供真实网络故障注入 CLI；实际 Provider 故障/模型与生产资源恢复仍需另行明确授权的隔离测试环境。
-C03（用户另行安排）与 #322 量化性能保持独立。
+C03 仅验证同一客户端观察到的并发取消、peer持续生成和会话恢复；#322 性能保持独立。
 
 ### V05 连续语音 / 播放回执回归
 
