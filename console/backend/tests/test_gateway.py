@@ -661,3 +661,85 @@ def test_sdk_connection_identity_dedupes_by_app_and_displays_default(setup, gate
             assert not db.scalar(select(RealtimeSharedMessage.id).join(RealtimeSession).filter(RealtimeSession.source == "sdk"))
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_direct_speech_through_authenticated_socket_and_history(setup, browser):
+    from tests.test_playground_modes import browser_open, rid
+    sent = []
+
+    def upstream(ws):
+        for raw in ws:
+            frame = json.loads(raw)
+            sent.append(frame["type"])
+            if frame["type"] == "session.update":
+                session = frame["session"]
+                session["_omniduplex_speech_v1"] = True
+                ws.send(json.dumps({"type":"session.updated", "session":session}))
+            elif frame["type"] == "turn.signal":
+                assert frame["event"] == "omniduplex.speech"
+                assert frame["payload"] == {"request_id":"hello","text":"欢迎。","start":True,"final":True}
+                for event in (
+                    {"type":"response.created","response":{"id":"r","metadata":{"source":"speech","request_id":"hello"}}},
+                    {"type":"response.output_audio_transcript.delta","response_id":"r","delta":"欢迎。"},
+                    {"type":"response.output_audio.delta","response_id":"r","item_id":"item_r","delta":"AQAC"*32},
+                    {"type":"response.done","response":{"id":"r","status":"completed"}},
+                ):
+                    ws.send(json.dumps(event))
+            elif frame["type"] == "playback.ack":
+                ws.send(json.dumps({"type":"playback.acknowledged","event":{"item_id":"item_r","committed_ms":2}}))
+            elif frame["type"] == "session.close":
+                ws.send(json.dumps({"type":"session.closed","reason":"client_close"}))
+                return
+
+    with serve(upstream, "127.0.0.1", 0) as server:
+        setup.cascade_upstream = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = signin(setup, "owner")
+            app = legacy_app(setup, client, {"name":"voice","model":"cascade"}).json()
+            root = "/api/me/apps/" + app["id"]
+            if browser:
+                assert client.post("/v1/realtime/tickets", json={"app_id":app["id"]}).status_code == 204
+                headers = {"origin":setup.origin, "cookie":"; ".join(f"{n}={v}" for n,v in client.cookies.items())}
+                initial = browser_open(rid(), "text", True)
+            else:
+                secret = client.post(root + "/keys", json={"name":"sdk"}).json()["secret"]
+                headers = {"authorization":"Bearer " + secret}
+                initial = {"type":"session.update","session":{"type":"realtime","output_modalities":["audio"]}}
+            initial["session"]["playback_commit_policy"] = "ack_only"
+            with TestClient(create_app(setup)) as proxy, proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
+                ws.send_json(initial)
+                ack = ws.receive_json()
+                assert ack["session"]["omniduplex_speech"] == "buffered"
+                assert "_omniduplex_speech_v1" not in str(ack)
+                ws.send_json({"type":"speech_text_buffer.append","request_id":"hello","text":"欢迎。","seq":0})
+                assert ws.receive_json()["next_seq"] == 1
+                ws.send_json({"type":"speech_text_buffer.commit","request_id":"hello","seq":1})
+                assert ws.receive_json()["committed"]
+                assert ws.receive_json()["state"] == "synthesizing"
+                assert ws.receive_json()["type"] == "response.created"
+                assert ws.receive_json()["delta"] == "欢迎。"
+                assert ws.receive_json()["type"] == "response.output_audio.delta"
+                done = ws.receive_json()["response"]
+                assert done["metadata"] == {"source":"speech","request_id":"hello"}
+                ws.send_json({"type":"playback.ack","response_id":"r","item_id":"item_r","committed_ms":2,"played_ms":2})
+                assert ws.receive_json()["event"]["committed_ms"] == 2
+                ws.send_json({"type":"session.close"})
+                assert ws.receive_json()["type"] == "session.closed"
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_json()  # Wait for the Gateway to flush its bounded observation queue.
+            assert sent == ["session.update","turn.signal","playback.ack","session.close"]
+            session_id = client.get(root + "/sessions").json()["items"][0]["id"]
+            url = "/api/me/sessions/" + session_id
+            history = client.get(url + "/messages").json()["items"]
+            assert [(m["role"],m["source"],m["content"]) for m in history] == [("assistant","speech","欢迎。")]
+            trace = client.get(url + "/responses").json()["items"][0]
+            assert trace["origin"] == "speech" and trace["input_ref"] is None
+            timing = trace["trace_detail"]["speech"]
+            assert timing["confirmed_ms"] == 2 and timing["playback_ack_ms"] is not None
+            assert "欢迎" not in str(trace)
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)

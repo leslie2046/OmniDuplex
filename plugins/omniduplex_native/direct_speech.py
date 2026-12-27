@@ -19,6 +19,7 @@ async def handle(runner, command):
         runner._emit_error(code, "Direct speech unavailable", event_id=command.event_id)
 
     if (plugin.plugin_id != "omniduplex_cascade" or runner.run.closing
+            or not session.runtime_config.get("_speech_enabled")
             or "audio" not in session.config.resolved_modalities
             or session.config.playback_commit_policy != "ack_only"
             or not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key)
@@ -61,16 +62,20 @@ async def handle(runner, command):
             rid = session.active_request_id
             state = plugin.data_plane.requests.get(rid)
             if state is None or state.speech is None:
+                reject("speech_update_failed")
                 return False
             state.speech += text
-            plugin.observe_stage_append(rid, plugin.api_tts_stage, text)
-            pool = runner.ctx.stage_port.stage_pools[plugin.api_tts_stage]
+            pool = runner.stage_port.stage_pools[plugin.api_tts_stage]
             await pool.append_text(SpeechUpdate(rid, text, final))
+            if text and session.active_response_id == active[1]:
+                plugin.observe_stage_append(rid, plugin.api_tts_stage, text)
             return True
         except Exception:
             if session.active_response_id == active[1] and not runner.run.closing:
                 reject("speech_update_failed")
             return False
 
-    task = asyncio.create_task(forward())
+    task = asyncio.create_task(forward(), name="duplex-speech-append")
+    runner._background_tasks.add(task)
+    task.add_done_callback(runner._background_tasks.discard)
     runner._direct_speech = (key, active[1], task, active[3] + len(text), final)

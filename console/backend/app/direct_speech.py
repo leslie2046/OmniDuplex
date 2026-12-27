@@ -1,7 +1,6 @@
 """One output lane per authorized Realtime socket. The Head owns actual playback."""
 import asyncio
 import json
-import logging
 import re
 from dataclasses import dataclass, field
 from time import monotonic
@@ -12,7 +11,6 @@ from omniduplex_native.tts_text import spoken_text
 
 PREFIX = "speech_text_buffer."
 KEY = re.compile(r"[a-zA-Z0-9_-]{1,64}")
-logger = logging.getLogger(__name__)
 
 
 def capability(grant):
@@ -24,7 +22,8 @@ def capability(grant):
         return "disabled"
     model, adapter = grant.tts_profile
     spec = provider_catalog().get(adapter)
-    if not spec or grant.tts_binding.model_id != model.model_id:
+    if (not spec or grant.tts_binding.model_id != model.model_id
+            or model.model_id not in spec.get("models", {})):
         return "disabled"
     profile = spec.get("models", {}).get(model.model_id, {})
     incremental = profile.get("streaming_input", spec.get("streaming_input")) is True
@@ -47,6 +46,11 @@ class Speech:
     rid: str | None = None
     cancel: str | None = None
     cancel_sent: float | None = None
+    cancelling_since: float | None = None
+    commit_time: float | None = None
+
+    def expired(self, now):
+        return now - self.accepted >= (10 if self.queued else 30)
 
     def ack(self):
         state = ("cleared" if self.cancel else "synthesizing" if self.rid
@@ -57,7 +61,7 @@ class Speech:
 
 
 class SpeechLane:
-    def __init__(self, grant, send, publish, authorized, clock=monotonic):
+    def __init__(self, grant, send, publish, authorized, clock=monotonic, *, metrics=None):
         self.grant, self.send, self.publish = grant, send, publish
         self.authorized, self.clock = authorized, clock
         self.mode = "disabled"
@@ -67,11 +71,14 @@ class SpeechLane:
         self.generating = self.speaking = self.tools = False
         self.response = self.item = None
         self.samples = self.played = 0
+        self.ack_time = None
         self.playback = None
+        self.metrics = metrics
+        self.retired = set()
 
     @property
     def busy(self):
-        return (self.active or self.generating or self.speaking or self.tools
+        return (self.active is not None or self.generating or self.speaking or self.tools
                 or self.samples > 24 * self.played + 23)
 
     async def error(self, code, key=None, event_id=None):
@@ -115,6 +122,14 @@ class SpeechLane:
                 or job and (job.cancel or job.committed)
                 or not job and (commit or key in self.seen)):
             return await self.error("speech_conflict", key, eid)
+        # The timer runs independently of upload and may be awaiting a DB
+        # read. A commit at or past the deadline must never win that race.
+        if job and job.expired(self.clock()):
+            job.cancel = "speech_timeout"
+            if job is self.pending:
+                self.pending = None
+            self.changed.set()
+            return await self.error(job.cancel, key, eid)
         text = event.get("text", "")
         if append and (not isinstance(text, str) or not text.strip() or re.search(r"[\x00\ud800-\udfff]", text)
                        or event.get("busy", "reject") not in ("wait", "reject")):
@@ -140,12 +155,14 @@ class SpeechLane:
             return await self.error("speech_invalid", key, eid)
         else:
             job.committed = True
+            job.commit_time = self.clock()
         await self.publish(job.ack())
         self.changed.set()
 
     def client_event(self, event):
         kind = event["type"]
         if kind == "session.close":
+            self.active = self.playback = None
             self.mode = "disabled"
             self.pending = None
         if kind in ("response.cancel", "output_audio_buffer.clear", "playback.interrupted"):
@@ -163,6 +180,9 @@ class SpeechLane:
         response = event.get("response") or {}
         rid = event.get("response_id") or response.get("id")
         job = self.active
+        if kind.startswith(("response.output_audio", "response.output_text")) and rid and (
+                rid in self.retired or job and job.cancel and rid == job.rid):
+            return False
         if kind in ("session.created", "session.updated"):
             session = event.get("session") or {}
             supported = session.pop("_omniduplex_speech_v1", None) is True
@@ -171,12 +191,16 @@ class SpeechLane:
                 self.mode = "disabled"
                 if supported:
                     if (ready and "audio" in (session.get("modalities") or [])
+                            and session.get("output_audio_format", "pcm16") == "pcm16"
                             and session.get("playback_commit_policy") == "ack_only"):
                         self.mode = capability(self.grant)
                     session["omniduplex_speech"] = self.mode
                 if self.mode == "disabled":
                     if job:
                         job.cancel = "speech_unavailable"
+                    if self.playback:
+                        await self.send(json.dumps({"type": "output_audio_buffer.clear", "response_id": self.playback.rid}))
+                        self.playback = None
                     if self.pending:
                         pending, self.pending = self.pending, None
                         await self.error("speech_unavailable", pending.key)
@@ -193,6 +217,9 @@ class SpeechLane:
                 return False
             if not self.response:
                 self.generating = False
+        elif kind == "response.listen":
+            if not job:
+                self.generating = False
         elif kind == "input_audio_buffer.speech_started":
             self.speaking = True
         elif kind in ("input_audio_buffer.speech_stopped", "input_audio_buffer.cleared", "input_audio_buffer.committed"):
@@ -200,7 +227,9 @@ class SpeechLane:
         elif kind == "response.created":
             self.generating = True
             self.response, self.item = rid, None
+            self.playback = None
             self.samples = self.played = 0
+            self.ack_time = None
             self.tools = False
             meta = response.get("metadata") or {}
             if job and meta.get("source") == "speech" and meta.get("request_id") == job.key:
@@ -208,8 +237,6 @@ class SpeechLane:
                 if not job.cancel:
                     await self.publish(job.ack())
         elif kind == "response.output_audio.delta" and rid and rid == self.response:
-            if job and job.rid == rid and job.cancel:
-                return False
             data = event.get("delta") or ""
             if isinstance(data, str):
                 self.samples += (len(data.rstrip("=")) * 3 // 4) // 2
@@ -222,9 +249,17 @@ class SpeechLane:
                 self.samples = 0
             if job and job.rid == rid:
                 self.active = None
+                self.retired.add(rid)
+                if self.metrics:
+                    self.metrics.speech_timing(rid, job.accepted, job.submitted, job.commit_time, self.played, self.ack_time)
+                response["metadata"] = {**(response.get("metadata") or {}), "source": "speech", "request_id": job.key}
+                if job.cancel and response.get("status") == "completed":
+                    response.update(status="cancelled", status_details={"reason": job.cancel})
+                    self.samples = 0
                 if response.get("status") == "completed" and (not self.samples or not job.eof):
                     response.update(status="failed", status_details={"reason": "speech_incomplete"})
                     self.samples = 0
+                job.text = ""
                 self.playback = job if self.samples > self.played * 24 + 23 else None
         elif kind == "output_audio_buffer.cleared" and rid == self.response:
             self.samples = 0
@@ -232,13 +267,17 @@ class SpeechLane:
         elif kind == "playback.acknowledged":
             ack = event.get("event") or {}
             ms = ack.get("committed_ms")
-            if self.item and ack.get("item_id") == self.item and type(ms) is int and ms >= 0:
-                self.played = max(self.played, ms)
+            if self.item and ack.get("item_id") == self.item and type(ms) is int and 0 <= ms <= 86_400_000:
+                if ms > self.played:
+                    self.ack_time = self.clock()
+                    self.played = ms
                 if self.playback and self.samples <= self.played * 24 + 23:
-                    logger.info("Direct speech playback confirmed elapsed_ms=%d played_ms=%d",
-                                1000 * (self.clock() - self.playback.accepted), ms)
+                    if self.metrics:
+                        self.metrics.speech_played(self.playback.rid, self.playback.accepted, ms)
                     self.playback = None
-        self.changed.set()
+        if kind not in ("response.output_audio.delta", "response.output_audio_transcript.delta") and (
+                self.pending or self.active):
+            self.changed.set()
         return True
 
     async def pump(self):
@@ -249,17 +288,19 @@ class SpeechLane:
                 job.cancel = "speech_timeout"
                 await self.error(job.cancel, job.key)
             if job.cancel:
+                if job.cancelling_since is None:
+                    job.cancelling_since = now
                 if job.rid and job.cancel_sent is None:
                     job.cancel_sent = now
                     await self.send(json.dumps({"type": "output_audio_buffer.clear", "response_id": job.rid}))
-                if now - (job.cancel_sent or job.submitted) > 5:
+                if now - job.cancelling_since > 5:
                     return "speech_cancel_unconfirmed", 1011
             elif job.rid and not job.eof and (job.sent < len(job.text) or job.committed):
                 await self.dispatch(job, False)
         pending = self.pending
         if not pending:
             return
-        if now - pending.accepted >= (10 if pending.queued else 30):
+        if pending.expired(now):
             self.pending = None
             return await self.error("speech_timeout", pending.key)
         if self.busy:
@@ -270,12 +311,20 @@ class SpeechLane:
                 pending.queued = True
                 await self.publish(pending.ack())
             return
+        if pending.queued:
+            pending.queued = False
+            await self.publish(pending.ack())
+            if self.pending is not pending or self.busy:
+                return
         if not pending.committed and (self.mode != "incremental" or not spoken_text(pending.text)):
             return
         if not await self.authorized():
-            return "authorization_revoked", 1008
+            return "revoked", 1008
         if self.pending is not pending or self.busy or self.mode == "disabled":
             return
+        if pending.expired(self.clock()):
+            self.pending = None
+            return await self.error("speech_timeout", pending.key)
         self.pending, self.active = None, pending
         pending.submitted = self.clock()
         await self.dispatch(pending, True)

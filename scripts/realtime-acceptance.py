@@ -1328,6 +1328,7 @@ def report_base(args, cases, planned_turns, planned_conn):
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": args.mode, "profile": ("cascade-unified" if unified_all(args,cases) else
                    "cascade-semantic-interrupt" if "V04" in cases else
+                   "cascade-speech" if cases == ("S01",) else
                    "cascade-mixed" if "V03" in cases or
                    (any(c in ("P04", "V01", "V02", "V05") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
                    else "cascade-voice" if any(c in ("V01", "V02", "V05") for c in cases)

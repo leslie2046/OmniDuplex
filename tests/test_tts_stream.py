@@ -128,6 +128,111 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             from omniduplex_native.projection import CascadeDataPlane
             return CascadeDataPlane(encode_audio)
 
+    def test_speech_plan_bypasses_chat_history_tools_and_route_overrides(self):
+        import ast
+        from pathlib import Path
+        from collections.abc import Mapping
+        from unittest.mock import Mock
+        from omniduplex_native.api_tts_routes import TTS_INFO, TTS_PARAMETERS
+
+        # Run the plugin's real planning methods without importing GPU modules.
+        from omniduplex_native import tts_stream
+        path = Path(tts_stream.__file__).with_name("cascade.py")
+        methods = [node for node in ast.walk(ast.parse(path.read_text()))
+                   if isinstance(node, ast.FunctionDef) and node.name in
+                   ("input_stage_id", "plan_append", "speech_plan")]
+        ns = dict(Mapping=Mapping, DuplexAppendPlan=NS, API_SPEECH_KEY=REQUEST_KEY,
+                  TTS_INFO=TTS_INFO, TTS_PARAMETERS=TTS_PARAMETERS, json=json,
+                  IO_ENABLED="capture", spoken_text=spoken_text)
+        exec(compile(ast.Module(methods, []), str(path), "exec"), ns)
+        plugin = NS(data_plane=self.projection(), talker_config=object())
+        plugin.speech_plan = ns["speech_plan"].__get__(plugin)
+        voice = {"voice":"configured"}
+        route = {"route":"verified"}
+        talker = Mock(return_value={"prompt_token_ids":[1]})
+        with patch.dict(sys.modules, {"omniduplex_native.bridge":NS(talker_prompt=talker)}):
+            for stage in (3,5):
+                key = str(stage)
+                payload = {"type":"omniduplex.speech", "speech_stage":stage,"text":"通知",
+                           "final":stage==3, "route":"foreign", "parameters":{"voice":"foreign"}}
+                self.assertEqual(ns["input_stage_id"](plugin,payload),stage)
+                runtime = {TTS_INFO:route,TTS_PARAMETERS:voice} if stage==5 else {"tts_speaker":"local"}
+                plan = ns["plan_append"](plugin,request_id=key,fence=NS(session_id="owner"),
+                    runtime_config=runtime,session_config={},seq=0,turn_seq=0,payload=payload,
+                    final=True,sampling_params=None)
+                if stage==5:
+                    data = json.loads(plan.prompt["additional_information"][REQUEST_KEY])
+                    self.assertEqual(data,dict(route=route,parameters=voice,session="owner",text="通知",final=False))
+                else:
+                    talker.assert_called_once_with("通知",runtime,plugin.talker_config)
+                state = plugin.data_plane.requests[key]
+                self.assertEqual(state.tools,[])
+                self.assertIsNone(state.input_item_id)
+                self.assertEqual(state.speech,"通知")
+
+    async def test_direct_response_owns_updates_and_projects_only_tts(self):
+        from omniduplex_native.direct_speech import handle, TTS_INFO
+        from unittest.mock import Mock
+        plane = self.projection(lambda *_: "encoded")
+        plane.configure(2, 4, api_tts_stage=5)
+        session = NS(config=NS(resolved_modalities=["audio"], playback_commit_policy="ack_only"),
+                     runtime_config={"_speech_enabled":True}, active_response_id=None,
+                     active_request_id="native", unanswered_user_items=lambda:0)
+        plugin = NS(plugin_id="omniduplex_cascade", llm=2, api_tts_stage=5, data_plane=plane,
+                    has_pending_tool_followup=lambda _:False, observe_stage_append=Mock())
+        sends = []
+
+        async def start(payload, **options):
+            self.assertEqual(options, dict(final=True, precreate_response=True))
+            sends.append(payload)
+            session.active_response_id = "response"
+            plane.set_request("native", ["text","audio"], [])
+            state = plane.requests["native"]
+            state.speech = payload["text"]
+            if TTS_INFO in session.runtime_config:
+                state.tts_configuration = {"route":"verified"}
+            return asyncio.create_task(asyncio.sleep(0, result=True))
+
+        runner = NS(session=session,plugin=plugin,run=NS(closing=False),tasks=NS(),_background_tasks=set(),
+                    stage_port=NS(stage_pools={5:self.pool}),_start_append=start,
+                    model_state=NS(speech_since_commit=True, committed_audio_payload=None),
+                    _emit_error=Mock(),_apply_response_create_options=Mock(return_value=None))
+        async def send(text, first, final):
+            cmd = NS(event_id="signal", signal_payload=dict(request_id="notice",text=text,start=first,final=final))
+            with patch.dict(sys.modules, {"vllm_omni.engine.duplex.session.helpers":
+                                          NS(response_in_progress=lambda s,t:bool(s.active_response_id))}):
+                await handle(runner,cmd)
+
+        await send("busy",True,True)
+        self.assertEqual(runner._emit_error.call_args.args[0],"speech_busy")
+        runner.model_state.speech_since_commit=False
+        await send("requires commit",True,False)
+        self.assertFalse(sends)
+        await send("本地",True,True)
+        self.assertEqual(sends[-1]["speech_stage"],3)
+        runner._apply_response_create_options.assert_called_once_with(
+            {"conversation":"none","metadata":{"source":"speech","request_id":"notice"}})
+        session.active_response_id=None
+        session.runtime_config[TTS_INFO] = {"route":"verified"}
+        await send("第一段",True,False)
+        self.assertEqual(sends[-1]["speech_stage"],5)
+        await send("第二段",False,False)
+        await send("",False,True)
+        self.assertTrue(await runner._direct_speech[2])
+        self.assertEqual([c.args[0] for c in self.pool.append_text.await_args_list],
+                         [SpeechUpdate("native","第二段",False),SpeechUpdate("native","",True)])
+        output = NS(request_id="native",stage_id=5,finished=True,
+                    multimodal_output={"audio":np.zeros(2400),"sr":24000})
+        subtitle, audio = plane.project_output(output,None)
+        self.assertTrue(subtitle["direct_speech"])
+        self.assertEqual(subtitle["text"],"第一段第二段")
+        self.assertNotIn("omniduplex_input_item_id",subtitle)
+        self.assertEqual(audio["audio_duration_ms"],100)
+        self.assertTrue(audio["end_of_turn"])
+        await send("late",False,True)
+        self.assertEqual(runner._emit_error.call_args.args[0],"speech_conflict")
+        self.assertEqual(self.pool.append_text.await_count,2)
+
     def test_audio_cursor_matches_whole_pcm_milliseconds_on_every_delta(self):
         plane = self.projection(lambda *_: "encoded")
         plane.configure(2, 4, api_tts_stage=5)

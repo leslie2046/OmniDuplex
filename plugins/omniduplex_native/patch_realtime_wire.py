@@ -80,6 +80,13 @@ def patch():
         '                await handle(self, command)\n'
         '                return\n',
     )])
+    # Keep subtitles in the public projection, but leave the model's
+    # ACK-backed assistant snapshot empty even when playback succeeds.
+    edit("vllm_omni.engine.duplex.session.model_channel", [(
+        '        if isinstance(text, str) and text:\n            if target_id is not None:',
+        '        if isinstance(text, str) and text and not model_result.get("direct_speech"):\n'
+        '            if target_id is not None:',
+    )])
     edit("vllm_omni.engine.duplex.session.engine_session", [(
         '            "playback_commit_policy": self.config.playback_commit_policy,',
         '            "playback_commit_policy": self.config.playback_commit_policy,\n'

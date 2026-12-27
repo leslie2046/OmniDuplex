@@ -12,7 +12,7 @@ from time import monotonic
 from uuid import uuid4
 
 from sqlalchemy import select, func, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 
 from .access import now
 from .session_history import LIMIT, Reply, message
@@ -197,6 +197,11 @@ class ResponseObservation:
     last_latency: tuple | None = None
     reply: Reply = field(default_factory=Reply, repr=False)
     speech: bool = False
+    accepted: float | None = None
+    submitted: float | None = None
+    commit_time: float | None = None
+    confirmed_ms: int = 0
+    ack_time: float | None = None
     last_audio: float | None = None
     audio_samples: int = 0
 
@@ -484,6 +489,16 @@ class Collector:
                 return
             self.finish(rid, status, response, stamp)
 
+    def speech_timing(self, rid, accepted, submitted, commit_time, confirmed_ms=0, ack_time=None):
+        row = self.active.get(rid)
+        if row and row.speech:
+            row.accepted, row.submitted, row.commit_time = accepted, submitted, commit_time
+            row.confirmed_ms, row.ack_time = confirmed_ms, ack_time
+
+    def speech_played(self, rid, accepted, confirmed_ms):
+        self.emit(("speech_played", {"id": self.ref("response", rid), "confirmed_ms": confirmed_ms,
+                                    "playback_ack_ms": span(accepted, self.clock())}))
+
     def finish(self, rid, status, response=None, stamp=None):
         row = self.active.pop(rid)
         bounded_put(self.seen, rid, True, 4096)
@@ -533,6 +548,13 @@ class Collector:
             "token_source": token_source, "stages": row.stages,
             "trace_detail": {"gateway": gateway_timeline(row, source, self.clock() if stamp is None else stamp),
                 **({"speech": {"source": "speech", "audio_samples": row.audio_samples,
+                               "confirmed_ms": row.confirmed_ms,
+                               "playback_ack_ms": span(row.accepted, row.ack_time),
+                               "submit_ms": span(row.accepted, row.submitted),
+                               "commit_ms": span(row.accepted, row.commit_time),
+                               "end_ms": span(row.accepted, stamp),
+                               "accepted_to_first_audio_ms": span(row.accepted, row.first_audio),
+                               "accepted_to_last_audio_ms": span(row.accepted, row.last_audio),
                                "first_audio_ms": span(row.created_tick, row.first_audio),
                                "last_audio_ms": span(row.created_tick, row.last_audio)}} if row.speech else {}),
                 "turn_pending": status == "completed" and row.tool_pending,
@@ -624,6 +646,13 @@ def persist(engine, session_id, batch):
                 where=((ProviderAsrSample.status == "unknown") & (stmt.excluded.status != "unknown")
                        & (ProviderAsrSample.session_id == stmt.excluded.session_id))))
         for kind, sample in batch:
+            if kind == "speech_played":
+                detail = RealtimeResponse.trace_detail
+                values = {k:sample[k] for k in ("confirmed_ms", "playback_ack_ms")}
+                conn.execute(update(RealtimeResponse).where(
+                    RealtimeResponse.id == sample["id"], RealtimeResponse.session_id == session_id,
+                    RealtimeResponse.origin == "speech"
+                ).values(trace_detail=func.jsonb_set(detail, array(["speech"]), detail["speech"].concat(values))))
             if kind == 'playback':
                 conn.execute(update(RealtimeResponse).where(
                     RealtimeResponse.id == sample['id'], RealtimeResponse.session_id == session_id,

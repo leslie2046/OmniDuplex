@@ -2700,6 +2700,8 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "assistant";
+            /** Source */
+            source?: "speech" | null;
         };
         /** HistoryRound */
         HistoryRound: {
@@ -3031,6 +3033,7 @@ export interface components {
             native_requests: components["schemas"]["NativeRequestTrace"][];
             /** Native Requests Truncated */
             native_requests_truncated: boolean;
+            speech?: components["schemas"]["SpeechTiming"] | null;
         };
         /** LogPreview */
         LogPreview: {
@@ -4611,6 +4614,37 @@ export interface components {
              * @constant
              */
             version: 1;
+        };
+        /** SpeechTiming */
+        SpeechTiming: {
+            /** Accepted To First Audio Ms */
+            accepted_to_first_audio_ms?: number | null;
+            /** Accepted To Last Audio Ms */
+            accepted_to_last_audio_ms?: number | null;
+            /** Audio Samples */
+            audio_samples: number;
+            /** Commit Ms */
+            commit_ms?: number | null;
+            /**
+             * Confirmed Ms
+             * @default 0
+             */
+            confirmed_ms: number;
+            /** End Ms */
+            end_ms?: number | null;
+            /** First Audio Ms */
+            first_audio_ms: number | null;
+            /** Last Audio Ms */
+            last_audio_ms: number | null;
+            /** Playback Ack Ms */
+            playback_ack_ms?: number | null;
+            /**
+             * Source
+             * @constant
+             */
+            source: "speech";
+            /** Submit Ms */
+            submit_ms?: number | null;
         };
         /** Stage */
         Stage: {
