@@ -29,6 +29,8 @@ on:
       - 'tests/test_realtime_wire_projection.py'
       - 'scripts/realtime-acceptance.py'
       - 'scripts/realtime_acceptance_tools.py'
+      - 'scripts/realtime_acceptance_fixture.py'
+      - 'tests/test_api_tts_acceptance_fixture.py'
       - 'scripts/realtime_acceptance_voice.py'
       - 'scripts/realtime_acceptance_playback.py'
       - 'scripts/realtime_fault_provider_fixture.py'

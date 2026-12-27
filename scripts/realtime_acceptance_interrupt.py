@@ -238,6 +238,8 @@ async def _start_old(session, require):
 
 async def one_control(session, fixture, require, *, positive, now=time.monotonic):
     label = "positive" if positive else "negative"
+    proof = getattr(session.runner,"interrupt_proof",None)
+    old_label = label + "_old"
     confirmed(session.session_readback, require)
     started_at = now()
     milestones = dict.fromkeys(("first_old_audio_ms", "first_uplink_attempt_ms", "speech_onset_ms",
@@ -346,6 +348,8 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                     if kind in ("response.output_audio.delta", "response.output_audio_transcript.delta",
                                 "response.output_audio.done", "response.done"):
                         require(inp.final, "interrupt_final_before_new_audio_missing")
+                    if proof is not None:
+                        proof.observe("positive_new",e)
                     before = new.audio_bytes
                     try:
                         consumed = await new.event(e)
@@ -356,12 +360,16 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                     if consumed:
                         if new.done:
                             observe("new_terminal_ms", tick)
+                            if proof is not None:
+                                proof.finish("positive_new","completed",new.audio_bytes)
                             new.record()
                             break
                         continue
                 require(not kind.startswith("response.") and not kind.startswith("conversation.item."),
                         "interrupt_unexpected_event")
             else:
+                if proof is not None:
+                    proof.observe(old_label,e)
                 before = old.audio_bytes
                 try:
                     consumed = await old.event(e)
@@ -372,7 +380,9 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                         observe("first_old_audio_ms", tick)
                         milestones["last_old_audio_ms"] = round((tick - started_at) * 1000, 3)
                 if consumed:
-                    if old.audio_bytes and old.nonzero_audio and old.transcript and not feed_started.is_set() and not old.done:
+                    if (old.audio_bytes and old.nonzero_audio and old.transcript
+                            and not feed_started.is_set() and not old.done
+                            and (proof is None or proof.proven(old_label))):
                         require(old_input_done, "interrupt_old_input_done_missing")
                         feed_started.set()
                     if not positive and kind == "response.output_audio.delta":
@@ -393,6 +403,8 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                         require(not inp.committed and not inp.final, "interrupt_cancel_not_early")
                         require(frames_sent < voiced_samples, "interrupt_positive_after_fixture", blocked=True)
                         cancel_sample = frames_sent
+                        if proof is not None:
+                            proof.finish(old_label,old.status,old.audio_bytes)
                         continue
                     require(old.status == "completed", "interrupt_negative_cancelled")
                     negative_output_after = (last_negative_audio_tick is not None and inp.match_tick is not None
@@ -400,6 +412,8 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
                     require(inp.last_partial_matches and negative_output_after and negative_restore
                             and negative_audio_after_restore and inp.committed and inp.pending,
                             "interrupt_negative_evidence_missing", blocked=True)
+                    if proof is not None:
+                        proof.finish(old_label,old.status,old.audio_bytes)
                     break
                 require(kind not in ("session.created", "session.updated", "session.resumed",
                                      "conversation.item.added", "conversation.item.done"),
@@ -462,7 +476,8 @@ async def one_control(session, fixture, require, *, positive, now=time.monotonic
 async def semantic_interruption(runner, ev, require):
     fixtures = getattr(runner, "interrupt_fixtures", None)
     require(fixtures is not None, "interrupt_fixtures_required", blocked=True)
-    key = runner.voice_keys.get("streaming")
+    controlled = getattr(runner,"interrupt_proof",None) is not None
+    key = runner.voice_keys.get("interrupt" if controlled else "streaming")
     require(bool(key), "interrupt_api_key_required", blocked=True)
     for positive, fixture in ((True, fixtures.positive), (False, fixtures.negative)):
         async with runner.session(ev, key=key, session_config=config(), expected_modalities=["audio"]) as session:

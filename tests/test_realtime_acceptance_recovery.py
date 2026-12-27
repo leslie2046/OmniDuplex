@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Gateway:
     def __init__(self, *, capacity=1, retain=0, leak=False, reject_code="capacity_exhausted",
                  reject_close=1013, reject_message="fixture-private",
-                 head_reject=None, head_message=None, head_created=False):
+                 head_reject=None, head_message=None, head_created=False, peer_activity=None, duplicate_ids=False):
         self.capacity, self.retain, self.leak = capacity, retain, leak
         self.reject_code, self.reject_close = reject_code, reject_close
         self.reject_message = reject_message
@@ -38,13 +38,26 @@ class Gateway:
         self.closed = 0
         self.detached_until = 0
         self.previous = None
+        self.peer_activity = peer_activity
+        self.duplicate_ids = duplicate_ids
+        self.admitted = {}
+        self.peak_active = 0
+        self.closed_serials = []
+        self.aborted_serials = []
 
     async def __call__(self, ws):
         self.serial += 1
+        serial = self.serial
         assert parse_qs(urlsplit(ws.request.path).query).get("protocol") == ["od-v2"]
         assert ws.request.headers["Authorization"] == "Bearer " + KEY
         retained = asyncio.get_running_loop().time() < self.detached_until
-        if retained and self.head_reject is not None and self.active == 0:
+        if ((self.peer_activity == "precondition" and self.active >= self.capacity)
+            or (self.peer_activity == "recovery" and retained)) and self.admitted:
+            # First admitted socket is a retained peer on N>=2. Unsolicited
+            # old activity must be rejected before another probe or success.
+            peer = self.admitted[min(self.admitted)]
+            await peer.send(json.dumps({"type":"response.created","response":{"id":"fixture-private"}}))
+        if retained and self.head_reject is not None and self.active == self.capacity - 1:
             # Gateway admitted the WebSocket; Native responds only to its
             # session.update, without acquiring a session in the real case.
             e = json.loads(await ws.recv())
@@ -73,8 +86,10 @@ class Gateway:
                                                              "message":self.reject_message}}))
             await ws.close(code=self.reject_close)
             return
-        sid = "repeat-fixture-session-" + str(self.serial)
+        sid = "repeat-fixture-session-" + ("duplicate" if self.duplicate_ids else str(serial))
         self.active += 1
+        self.admitted[serial] = ws
+        self.peak_active = max(self.peak_active, self.active)
         explicit = False
         marker = self.previous if self.leak else None
         item_id = prompt = None
@@ -94,6 +109,7 @@ class Gateway:
                 elif kind == "session.close":
                     explicit = True
                     self.closed += 1
+                    self.closed_serials.append(serial)
                     await emit("session.closed", session_id=sid, reason="client_close")
                     await ws.close(code=1000)
                     return
@@ -133,8 +149,10 @@ class Gateway:
             pass
         finally:
             self.active -= 1
+            self.admitted.pop(serial, None)
             if not explicit and ws.close_code == 1006:
                 self.aborts += 1
+                self.aborted_serials.append(serial)
                 self.detached_until = asyncio.get_running_loop().time() + self.retain
 
 
@@ -259,6 +277,88 @@ class RecoveryAcceptance(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fixture.requests,0)
                 self.assertEqual(report["actual_connection_attempts"],2)
                 self.assertGreaterEqual(fixture.closed,1)
+
+    async def test_multi_slot_c02_releases_only_selected_owner(self):
+        for n in (3, 5):
+            with self.subTest(n=n):
+                f=Gateway(capacity=n)
+                code,report=await self.execute(f,"capacity","--expect-capacity",str(n),
+                    "--max-turns","0","--max-connections",str(n+2),"--release-wait","0")
+                self.assertEqual(code,0,report)
+                self.assertEqual(report["actual_connection_attempts"],n+2)
+                self.assertEqual(report["actual_turn_send_attempts"],0)
+                self.assertEqual(report["actual_response_create_attempts"],0)
+                self.assertEqual(f.peak_active,n)
+                self.assertEqual(f.closed,n+1)
+                self.assertEqual(f.closed_serials[:2],[n,n+2])
+                self.assertEqual(f.aborts,0)
+                self.assertEqual(f.requests,0)
+                row=report["cases"][0]
+                self.assertEqual(row["checks"]["retained_idle_peers"],n-1)
+                self.assertTrue(row["checks"]["distinct_replacement_confirmed"])
+                self.assertEqual(row["attempts"]["graceful_close_acks"],n+1)
+
+    async def test_multi_slot_r02_immediate_or_exact_head_retained(self):
+        with patch.object(probes,"RECOVERY_WAIT_SECONDS",.3):
+            for n in (3,5):
+                for retain in (0,.15):
+                    with self.subTest(n=n,retain=retain):
+                        f=Gateway(capacity=n,retain=retain,
+                            head_reject="resource_exhausted",
+                            head_message=f"duplex_session_capacity_exhausted: limit={n}")
+                        code,report=await self.execute(f,"recovery","--expect-capacity",str(n),
+                            "--timeout","45","--global-timeout","60","--max-turns","0",
+                            "--max-connections",str(n+3))
+                        self.assertEqual(code,0,report)
+                        self.assertEqual(report["actual_connection_attempts"],n+(3 if retain else 2))
+                        self.assertEqual(report["actual_turn_send_attempts"],0)
+                        self.assertEqual(report["actual_response_create_attempts"],0)
+                        self.assertEqual(f.peak_active,n)
+                        self.assertEqual(f.aborted_serials,[n])
+                        self.assertEqual(f.closed,n)
+                        self.assertEqual(f.closed_serials[0],n+(3 if retain else 2))
+                        self.assertEqual(f.requests,0)
+                        self.assertEqual(f.head_rejected,1 if retain else 0)
+                        row=report["cases"][0]
+                        self.assertEqual(row["checks"]["retained_idle_peers"],n-1)
+                        self.assertEqual(row["attempts"]["graceful_close_acks"],n)
+
+    async def test_multi_slot_wrong_capacity_or_stale_precondition_never_abort(self):
+        for suite in ("capacity","recovery"):
+            for f in (Gateway(capacity=2),Gateway(capacity=4),Gateway(capacity=3,duplicate_ids=True),
+                      Gateway(capacity=3,peer_activity="precondition")):
+                with self.subTest(suite=suite,actual=f.capacity,activity=f.peer_activity,duplicate=f.duplicate_ids):
+                    code,report=await self.execute(f,suite,"--expect-capacity","3","--timeout","45",
+                        "--global-timeout","60","--max-turns","0","--max-connections","6","--release-wait","0")
+                    self.assertNotEqual(code,0,report)
+                    self.assertEqual(f.aborts,0)
+                    self.assertEqual(f.requests,0)
+                    self.assertEqual(report["actual_turn_send_attempts"],0)
+                    self.assertFalse(report["cases"][0]["checks"].get("slot_readmitted",False))
+                    # A duplicate ID is rejected by Session.ready before
+                    # adopting the untrusted lease identity. Do not send a
+                    # session.close for it; the already verified owner closes.
+                    self.assertEqual(f.closed, 1 if f.duplicate_ids else f.peak_active)
+                    self.assertEqual(f.admitted,{})
+
+    async def test_multi_slot_nonexact_head_or_peer_activity_prevents_retry(self):
+        with patch.object(probes,"RECOVERY_WAIT_SECONDS",.2):
+            for f in (Gateway(capacity=3,retain=10,head_reject="resource_exhausted",
+                                head_message="duplex_session_capacity_exhausted: limit=5"),
+                      Gateway(capacity=3,retain=10,head_reject="resource_exhausted",
+                                head_message="replica_capacity_exhausted: no replica group has capacity on every stage"),
+                      Gateway(capacity=3,retain=10,head_reject="resource_exhausted",
+                                head_message="fixture-private"),
+                      Gateway(capacity=3,retain=10,peer_activity="recovery")):
+                with self.subTest(message=f.head_message,activity=f.peer_activity):
+                    code,report=await self.execute(f,"recovery","--expect-capacity","3","--timeout","45",
+                        "--global-timeout","60","--max-turns","0","--max-connections","6")
+                    self.assertNotEqual(code,0,report)
+                    self.assertEqual(report["actual_connection_attempts"],5)
+                    self.assertEqual(f.aborted_serials,[3])
+                    self.assertEqual(f.closed,2)
+                    self.assertEqual(f.requests,0)
+                    self.assertFalse(report["cases"][0]["checks"].get("slot_readmitted",False))
 
     async def test_history_no_args_entry_and_role_preflight(self):
         fixture=Gateway()

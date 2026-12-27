@@ -1,12 +1,13 @@
 """Bounded loopback vLLM TTS test fixture; never deploy as a service."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import struct
 from hmac import compare_digest
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -36,8 +37,11 @@ class Utterance:
     completed: bool = False
     cancelled: bool = False
     eof: bool = False
+    proof_frame: bytes | None = field(default=None, repr=False)
 
     def pcm(self, chunk_ms):
+        if self.proof_frame is not None:
+            return self.proof_frame
         # Deterministic non-musical test waveform with an identifiable amplitude.
         amplitude = self.connection * 64 + self.index + 1
         sample_pair = struct.pack("<hh", amplitude, -amplitude)
@@ -52,7 +56,7 @@ class PacedTTSFixture:
     """
 
     def __init__(self, *, duration_ms=8000, chunk_ms=20, model="test-model",
-                 voice="vivian", language="Chinese", staging_token=None):
+                 voice="vivian", language="Chinese", staging_token=None, port=0, proof_nonce=None):
         if (type(chunk_ms) is not int or chunk_ms not in (20, 40)
                 or type(duration_ms) is not int or not chunk_ms <= duration_ms <= 15000
                 or duration_ms % chunk_ms):
@@ -62,6 +66,13 @@ class PacedTTSFixture:
                 or STAGING_TOKEN_PATTERN.fullmatch(staging_token) is None
                 or (model, voice, language) != (STAGING_MODEL, "vivian", "Chinese")):
             raise ValueError("Invalid synthetic staging fixture configuration")
+        if (type(port) is not int or (port != 0 and
+                (staging_token is None or not 1024 <= port <= 65535))
+                or (proof_nonce is not None and
+                    (staging_token is None or not isinstance(proof_nonce, bytes) or len(proof_nonce) != 32))):
+            raise ValueError("Invalid staging fixture proof configuration")
+        self.port = port
+        self._proof_nonce = proof_nonce
         self._expected_bearer = None if staging_token is None else (
             "Bearer " + staging_token).encode("ascii")
         self.max_connections = 16 if staging_token is None else 8
@@ -78,7 +89,7 @@ class PacedTTSFixture:
     async def __aenter__(self):
         if self.server is not None:
             raise RuntimeError("Fixture already started")
-        self.server = await serve(self._serve, "127.0.0.1", 0, max_size=8192,
+        self.server = await serve(self._serve, "127.0.0.1", self.port, max_size=8192,
                                   max_queue=4, open_timeout=2, close_timeout=.25,
                                   ping_interval=None, logger=private_logger())
         port = self.server.sockets[0].getsockname()[1]
@@ -100,6 +111,19 @@ class PacedTTSFixture:
                 "cancelled_utterances": sum(record.cancelled for record in self.utterances),
                 "pcm_samples_sent": samples, "pcm_bytes_sent": samples * 2,
                 "rejected": self.rejected, "active_connections": self.active_connections}
+
+    def _make_record(self, connection, index):
+        frame = None
+        if self._proof_nonce is not None:
+            # Run-specific, per-utterance non-musical PCM signature. Low
+            # amplitude, no input content, no secret token-derived waveform.
+            count = RATE * self.chunk_ms // 1000
+            seed = self._proof_nonce + struct.pack("<II", connection, index)
+            random_bits = hashlib.shake_256(seed).digest(count * 2)
+            samples = ((64 + value % 448) * (-1 if value & 0x8000 else 1)
+                       for value, in struct.iter_unpack("<H", random_bits))
+            frame = struct.pack("<" + "h" * count, *samples)
+        return Utterance(connection, index, proof_frame=frame)
 
     async def _read(self, ws):
         raw = await asyncio.wait_for(ws.recv(), 20)
@@ -189,7 +213,7 @@ class PacedTTSFixture:
                     if task is None:
                         if len(self.utterances) >= self.max_utterances:
                             raise ValueError
-                        record = Utterance(connection, index)
+                        record = self._make_record(connection, index)
                         self.utterances.append(record)
                         eof = asyncio.Event()
                         task = asyncio.create_task(self._speak(ws, record, eof))
