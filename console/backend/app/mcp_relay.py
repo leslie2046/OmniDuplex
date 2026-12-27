@@ -29,6 +29,7 @@ class McpRelay:
         self.lock = asyncio.Lock()
         self.failed = asyncio.Event()
         self.initialized = False
+        self.diagnostics = True
         self.routes = {}
         self.client_names = set()
         self.response = None
@@ -153,9 +154,10 @@ class McpRelay:
                 async with self.lock:
                     if generation != self.generation or self.calls.get(cid) is not call:
                         return
-                    await self.socket.send_json({"type": "console.mcp.started", "call_id": cid, "name": name,
-                        "request_id": request_id, "status": "running", "response_id": response_id,
-                        "arguments": call["arguments"]})
+                    if self.diagnostics:
+                        await self.socket.send_json({"type": "console.mcp.started", "call_id": cid, "name": name,
+                            "request_id": request_id, "status": "running", "response_id": response_id,
+                            "arguments": call["arguments"]})
             queued = monotonic()
             async with self.semaphore:
                 log.info("mcp_tool_queue elapsed_ms=%d", round((monotonic()-queued)*1000))
@@ -182,7 +184,8 @@ class McpRelay:
                     "elapsed_ms": result.elapsed_ms}
                 if browser:
                     event.update(response_id=response_id, arguments=call["arguments"], output=result.output)
-                await self.socket.send_json(event)
+                if self.diagnostics:
+                    await self.socket.send_json(event)
         except asyncio.CancelledError:
             if observation is not None:
                 observation.finish("cancelled")

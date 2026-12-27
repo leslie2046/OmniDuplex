@@ -1,0 +1,118 @@
+"""Exercise the pinned upstream projector on CPU without GPU/engine imports."""
+import ast
+import os
+from pathlib import Path
+import runpy
+import sys
+from types import ModuleType, SimpleNamespace as Box
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from omniduplex_native.patch_realtime_wire import EVENT_EDITS, RUNNER_EDITS
+
+
+def patched(source, edits):
+    for old, new in edits:
+        if source.count(new) == 1:
+            continue
+        if source.count(old) != 1:
+            raise AssertionError("pinned source no longer matches: " + old[:60])
+        source = source.replace(old, new, 1)
+    return source
+
+
+def exec_module(name, tree, **namespace):
+    m = ModuleType(name)
+    m.__dict__.update(namespace)
+    tree = ast.fix_missing_locations(tree)
+    with patch.dict(sys.modules,{name:m}):
+        exec(compile(tree,name,"exec"),m.__dict__)
+    return m
+
+
+def without_engine_imports(source):
+    tree = ast.parse(source)
+    tree.body = [node for node in tree.body
+                 if not (isinstance(node,ast.ImportFrom) and (node.module or "").startswith("vllm_omni"))]
+    return tree
+
+
+class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
+        if not root:
+            self.skipTest("set OMNI_WIRE_PINNED_SOURCE to exact upstream vllm_omni source")
+        self.root = Path(root)
+
+    def test_pinned_projection_uses_text_events_and_keeps_voice_lifecycle(self):
+        wire = runpy.run_path(str(self.root/"protocol/realtime/events.py"))
+        duplex = exec_module("od_duplex_wire",without_engine_imports(
+            (self.root/"protocol/duplex/events.py").read_text()),
+            **{k:v for k,v in wire.items() if not k.startswith("__")},
+            realtime_events=Box(**wire),REALTIME_ERROR_TYPES_BY_CODE={})
+        src = patched((self.root/"engine/duplex/realtime_events.py").read_text(),EVENT_EDITS)
+        self.assertEqual(src,patched(src,EVENT_EDITS))
+        projector = exec_module("od_realtime_projection",without_engine_imports(src),
+            **{k:v for k,v in duplex.__dict__.items() if not k.startswith("__")},
+            # Only model-independent output events are exercised. Audio codec
+            # conversion and VAD are outside this projection-only regression.
+            RealtimeInputDefaults=lambda: Box(input_audio_format="pcm16",input_sample_rate_hz=16000,
+                                               output_audio_format="pcm16",output_sample_rate_hz=24000))
+        def run(state, rid, modalities):
+            opened=projector.project_internal_event(state,{"type":"response.created","response_id":rid,
+                                                          "modalities":modalities})
+            first=projector.project_internal_event(state,{"type":"response.output_audio.delta","response_id":rid,
+                                                        "text":"hello","audio":""})
+            done=projector.project_internal_event(state,{"type":"response.output_audio.delta","response_id":rid,
+                                                         "text":" world","audio":"","end_of_turn":True})
+            return [e.to_realtime() for e in opened+first+done]
+        t=run(projector.RealtimeProjectionState("session-a"),"same",["text"])
+        v=run(projector.RealtimeProjectionState("session-b"),"same",["text","audio"])
+        types=[e["type"] for e in t]
+        self.assertEqual(types.count("response.output_text.delta"),2)
+        self.assertEqual(types.count("response.output_text.done"),1)
+        self.assertNotIn("response.output_audio_transcript.delta",types)
+        self.assertNotIn("response.output_audio.done",types)
+        terminal=next(e for e in t if e["type"]=="response.done")
+        self.assertEqual(terminal["response"]["output"][0]["content"][0]["text"],"hello world")
+        self.assertEqual(types.count("response.done"),1)
+        self.assertEqual(types.count("conversation.item.done"),1)
+        self.assertEqual([e["delta"] for e in v if e["type"]=="response.output_audio_transcript.delta"],
+                         ["hello"," world"])
+        self.assertEqual(sum(e["type"]=="response.done" for e in v),1)
+        self.assertEqual(sum(e["type"]=="response.output_audio_transcript.done" for e in v),1)
+
+    async def test_actual_silent_append_branch_keeps_vad_commit_without_public_spam(self):
+        source=patched((self.root/"engine/duplex/session/runner.py").read_text(),RUNNER_EDITS)
+        self.assertEqual(source,patched(source,RUNNER_EDITS))
+        tree=ast.parse(source)
+        branches=[n for n in ast.walk(tree) if isinstance(n,ast.If)
+                  and ast.unparse(n.test)=="not auto_responds and (not overlap_policy.input_looks_like_speech(self.session, event, payload))"]
+        self.assertEqual(len(branches),1)
+        branch=branches[0]
+        # Execute precisely the pinned, patched append branch in isolation.
+        branch.orelse=[]
+        wrapper=ast.parse("async def append(self,session,event,payload,vad_result,auto_responds): pass")
+        wrapper.body[0].body=[branch]
+        module=exec_module("od_silent_append",wrapper,overlap_policy=Box(input_looks_like_speech=lambda *_:False))
+        runner=Box(session=Box(),emit=Mock(),_maybe_commit_vad_turn=AsyncMock())
+        session=Box(capabilities=Box(allows_video_without_audio=lambda:False))
+        for _ in range(50):
+            await module.append(runner,session,{}, {},None,False)
+        runner.emit.assert_not_called()
+        self.assertEqual(runner._maybe_commit_vad_turn.await_count,50)
+        # Separate explicit empty commit remains a distinct terminal notice.
+        method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="_commit_silent_input")
+        commit=exec_module("od_silent_commit",ast.Module(body=[method],type_ignores=[]))
+        runner.session=Box(session_id="s",epoch=1,turn_id=7,release_buffered_input_bytes=Mock())
+        runner.model_state=Box(audio_buffer=Box(clear=Mock()),clear_committed_audio=Mock())
+        commit._commit_silent_input(runner,event_id="evt")
+        events=[call.args[0] for call in runner.emit.call_args_list]
+        self.assertEqual([event["type"] for event in events],["input.committed","response.listen"])
+        self.assertTrue(events[0]["no_response"])
+        self.assertEqual(events[0]["realtime_event_id"],"evt")
+        self.assertEqual(events[1]["reason"],"silence_or_noise")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -43,6 +43,7 @@ from .shared_session import SharedSession
 from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
+from .wire_profile import WireProfile
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -109,7 +110,11 @@ def with_key(query):
 def authorize(engine, cfg, socket):
     params = socket.query_params
     models = params.getlist("model")
-    if set(params) - {"model"} or len(models) > 1 or (models and models[0] not in NATIVE_MODELS):
+    try:
+        WireProfile.from_query(params)
+    except ValueError:
+        return None
+    if set(params) - {"model", "protocol", "diagnostics"} or len(models) > 1 or (models and models[0] not in NATIVE_MODELS):
         return None
     headers = socket.headers.getlist("authorization")
     identities = socket.headers.getlist(SDK_USER_HEADER)
@@ -251,7 +256,22 @@ def finish(engine, grant, reason):
                      .values(ended_at=now(), end_reason=reason, lease_until=None))
 
 
-async def relay(socket, upstream, engine, cfg, grant):
+async def relay(socket, upstream, engine, cfg, grant, wire=None):
+    wire = wire or WireProfile()
+
+    async def send_public(raw, kind):
+        projected = wire.project(raw, kind)
+        if projected is not None:
+            await socket.send_text(projected)
+
+    async def send_metrics():
+        for metric in trace.drain_latency():
+            if wire.wants("performance"):
+                await socket.send_json(metric)
+        for row in trace.drain():
+            event = trace.live_event(row)  # Retire connection-local response refs even when not subscribed.
+            if wire.wants("performance"):
+                await socket.send_json(event)
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     stage_secret = cfg.cascade_route_secret.get_secret_value()
@@ -282,6 +302,8 @@ async def relay(socket, upstream, engine, cfg, grant):
             raise ValueError("api_tts_binding_required")
     tool_io = ToolIOWriter(engine, cfg, grant.id) if cfg.mcp_executor_enabled else None
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue, tool_io.observe) if tool_io else None
+    if mcp is not None:
+        mcp.diagnostics = wire.wants("mcp")
     # A managed API Head defaults to local until the signed update is applied.
     managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
     shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model == "cascade"
@@ -312,6 +334,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 return "invalid_frame", 1008
             try:
                 event = parse_event(raw)
+                wire.normalize_upload(event)
                 if event['type'] == PLAYBACK_EVENT:
                     if grant.key_id is not None:
                         return 'invalid_frame', 1008
@@ -440,7 +463,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if event["type"] == "conversation.item.input_audio_transcription.partial":
                 # Partial snapshots are transient client display state only.
                 if grant.asr_binding and is_stream_model(grant.asr_binding.model_id) and route_ready.is_set():
-                    await socket.send_text(to_public(raw, grant.model))
+                    await send_public(to_public(raw, grant.model), event["type"])
                 continue
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
@@ -486,22 +509,16 @@ async def relay(socket, upstream, engine, cfg, grant):
                     turn_ready.set()
                 raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
-                await socket.send_text(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)))
-                for metric in trace.drain_latency():
-                    await socket.send_json(metric)
-                for row in trace.drain():
-                    await socket.send_json(trace.live_event(row))
+                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)), event["type"])
+                await send_metrics()
                 continue
             async with mcp.lock:
                 if guard and not guard.download(event):
                     continue
                 event = await mcp.observe(raw)
                 trace.observe(event, received_tick)
-                await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
-                for metric in trace.drain_latency():
-                    await socket.send_json(metric)
-                for row in trace.drain():
-                    await socket.send_json(trace.live_event(row))
+                await send_public(to_public(json.dumps(event, allow_nan=False), grant.model), event["type"])
+                await send_metrics()
         return "upstream_closed", 1000
 
     async def monitor():
@@ -585,7 +602,7 @@ def gateway_router(cfg: Settings, engine: Engine):
                                      open_timeout=5, close_timeout=1, max_size=2**22) as upstream:
                 if (await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
                         and await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT)):
-                    reason, code = await relay(socket, upstream, engine, cfg, grant)
+                    reason, code = await relay(socket, upstream, engine, cfg, grant, WireProfile.from_query(socket.query_params))
                 else:
                     reason, code = "revoked", 1008
         except WebSocketDisconnect:
