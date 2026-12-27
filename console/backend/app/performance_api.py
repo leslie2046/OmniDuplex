@@ -40,7 +40,22 @@ class NativeRequestTrace(StageMetadata):
     request_ref: str
 
 
+class SpeechTiming(BaseModel):
+    source: Literal["speech"]
+    audio_samples: int
+    confirmed_ms: int = 0
+    submit_ms: int | None = None
+    commit_ms: int | None = None
+    end_ms: int | None = None
+    accepted_to_first_audio_ms: int | None = None
+    accepted_to_last_audio_ms: int | None = None
+    first_audio_ms: int | None
+    last_audio_ms: int | None
+    playback_ack_ms: int | None = None
+
+
 class LocalTraceDetail(BaseModel):
+    speech: SpeechTiming | None = None
     gateway: GatewayTimeline
     native_requests: list[NativeRequestTrace]
     native_requests_truncated: bool
@@ -78,6 +93,17 @@ class HistoryMessage(BaseModel):
     observed_at: datetime
     content: str
     ignored_judge: IgnoredJudge | None = None
+    source: Literal["speech"] | None = None
+
+
+def history_messages(items, speech_ids):
+    result = []
+    for item in items:
+        view = HistoryMessage.model_validate(item)
+        if view.role == "assistant" and view.id in speech_ids:
+            view.source = "speech"
+        result.append(view)
+    return result
 
 
 class MessagePage(BaseModel):
@@ -228,7 +254,10 @@ def performance_router(database, current, cfg):
         total = db.scalar(select(func.count()).select_from(table).where(scope))
         items = db.scalars(select(table).where(scope)
             .order_by(table.observed_at, table.id).offset((page-1)*20).limit(20)).all()
-        return MessagePage(total=total, items=items)
+        speech_ids = set(db.scalars(select(RealtimeResponse.id).where(
+            RealtimeResponse.session_id == record.id, RealtimeResponse.origin == "speech",
+            RealtimeResponse.id.in_([item.id for item in items if item.role == "assistant"]))))
+        return MessagePage(total=total, items=history_messages(items, speech_ids))
 
     @api.get("/api/me/sessions/{session_id}/stage-io/{request_ref}/{stage_id}")
     def stage_io(session_id: str, response: Response,
@@ -311,6 +340,7 @@ def performance_router(database, current, cfg):
             keys = [*ids, *([input_ref] if input_ref else [response_ref])]
             messages = list(db.scalars(select(table).where(table.session_id == record.id, table.id.in_(keys))
                 .order_by(table.observed_at, table.id)).all())
+            messages = history_messages(messages, {row.id for row in rows if row.origin == "speech"})
         # A historical message-only orphan remains a message-only group.
         if not rows and not input_ref:
             group_id = "message:" + response_ref

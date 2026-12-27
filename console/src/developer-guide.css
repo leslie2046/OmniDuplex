@@ -72,3 +72,9 @@
   .guideKeyLabel { display:none }
   .guideHeading .ant-btn { min-width:var(--od-hit) }
 }
+.guideFlow code { display:block;overflow-wrap:anywhere }
+.guideFlow .incoming code { color:var(--od-success) }
+@media (max-width:600px) {
+  .guideChoice.guideSpeech { width:100% }
+  .guideSpeech button:nth-child(2) { flex:1.6 }
+}

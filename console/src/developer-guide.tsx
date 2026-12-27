@@ -229,8 +229,9 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
         <div className="title"><small>Realtime API　/　{group}</small>
           <CopyButton key={chapterURL.href} label="复制链接" value={chapterURL.href} onCopyError={()=>setManual(chapterURL.href)}/></div>
         <h2>{title}</h2>
-        {body.split(/(^```[^\n]+\n[\s\S]*?^```$|^\[\[(?:flow|config|quickstart)\]\]$)/gm).map((part,i)=>{
+        {body.split(/(^```[^\n]+\n[\s\S]*?^```$|^\[\[(?:flow|config|quickstart|speech)\]\]$)/gm).map((part,i)=>{
           if(part==='[[flow]]')return <Flow key={search} search={search}/>
+          if(part==='[[speech]]')return <SpeechExample key={i} fallback={setManual}/>
           if(part==='[[config]]')return <SessionExample key={current?.id??'generic'} appId={cascade?current.id:undefined} userId={userId} fallback={setManual}/>
           if(part==='[[quickstart]]'){
             const code=quickstart.trim().replace(/\r\n/g,'\n').replace(/^url = ".*"$/m,'url = "'+endpoint.href+'"')
@@ -256,5 +257,54 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
       <p>浏览器未允许访问剪贴板，请选中下方内容复制。</p>
       <Input.TextArea rows={6} aria-label="复制内容" readOnly onFocus={e=>e.target.select()} value={manual}/>
     </Dialog>
+  </>
+}
+const examples = [
+  ['整段','追加一次，再提交。本例使用 buffered 模式，提交后开始合成。'],
+  ['流式追加','按顺序追加两片文字，最后提交。incremental 模式可能在提交前返回首音。'],
+  ['排队','在首片指定 wait。可在排队期间提交，最多等 10 秒，不打断当前回复。'],
+  ['取消','本例在排队时撤销请求。若已开始播放，请同时停掉本地音源，清空对应响应的音频队列。'],
+]
+
+function SpeechExample({fallback}:{fallback:(value:string)=>void}){
+  const [index,select]=useState(0)
+  const request_id='notice_'+(index+1)
+  const stream=index===1,waiting=index>=2,clear=index===3
+  const parts=stream?['您好。','请在提示音后留言。']:['欢迎来电。']
+  const frames=[
+    ...parts.map((text,seq)=>({type:'speech_text_buffer.append',request_id,seq,text,...(waiting?{busy:'wait'}:{})})),
+    clear?{type:'speech_text_buffer.clear',request_id}:{type:'speech_text_buffer.commit',request_id,seq:parts.length},
+  ]
+  const created=['response.created','分配响应 ID，开始本次回复','in']
+  const audio=['response.output_audio.delta','接收音频分片','in']
+  const commit=['speech_text_buffer.commit','结束文字上传']
+  const rows=[
+    ['speech_text_buffer.append','追加首片'],
+    ['speech_text_buffer.updated',waiting?'queued · 等待当前回复播完':'buffering · 已接收首片','in'],
+    ...(clear?[['speech_text_buffer.clear','按请求 ID 撤销'],['speech_text_buffer.updated','cleared · 已撤销','in']]:[
+      ...(stream?[created,audio,['speech_text_buffer.append','追加第二片'],commit]:
+        [commit,...(waiting?[['speech_text_buffer.updated','queued · 已提交，继续等待','in']]:[]),created]),
+      ['speech_text_buffer.updated','synthesizing · 正在合成，已提交','in'],audio,
+      ['response.done','completed · 生成结束','in'],['playback.ack','确认实际播放的累计时长'],
+      ['playback.acknowledged','确认最终播放进度','in'],
+    ]),
+  ]
+  return <>
+    <div className="title"><h3>发送示例</h3><div className="guideChoice guideSpeech" role="group" aria-label="播报场景">
+      {examples.map(([title],i)=><Button type="text" key={title} aria-pressed={i===index} onClick={()=>select(i)}>{title}</Button>)}
+    </div></div>
+    <p aria-live="polite">{examples[index][1]}</p>
+    <Snippet label="JSON · 每行单独发送一帧" code={frames.map(frame=>JSON.stringify(frame)).join('\n')} fallback={fallback}/>
+    <h3>事件顺序</h3>
+    <div className="guideFlow">
+      <div><b>客户端</b><small>WebSocket</small><b>服务端</b></div>
+      {rows.map(([name,label,incoming],i)=><div key={i} className={incoming?'incoming':''}>
+        <span>{incoming?<Icon name="ArrowLeft"/>:'发送'}</span>
+        <div><code>{name}</code><small>{label}</small></div>
+        <span>{incoming?'发送':<Icon name="ArrowRight"/>}</span>
+      </div>)}
+    </div>
+    <p>{clear?'响应创建前撤销不产生 response.done。已创建的响应若在生成期间被取消，会收到 cancelled 终态。':
+      '图中省略部分逐帧确认、字幕和音频。播放回执可与生成交错，生成结束后仍需确认剩余播放进度。'}</p>
   </>
 }

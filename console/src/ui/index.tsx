@@ -42,7 +42,7 @@ export function ConsoleTheme({mode, children}: {mode: Mode; children: ReactNode}
   return <ConfigProvider locale={zhCN} theme={antTheme(mode)}>{children}</ConfigProvider>
 }
 
-export function Icon({name, size = 18}: {name: keyof typeof paths; size?: 16|18|24|32}) {
+export function Icon({name, size = 18}: {name: keyof typeof paths; size?: 16|18|20|24|32}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
     fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     {paths[name].split('|').map(d => <path key={d} d={d}/>)}
@@ -201,7 +201,7 @@ export function UsagePie({browser,sdk,compact=false}:{browser:number;sdk:number;
   </figure>
 }
 
-export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
+export { Checkbox, Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
 
 /** A native picker for compact filters where a popover would compete with the dialog's scroll layer. */
 export function NativeSelect({className='',...props}:ComponentPropsWithRef<'select'>) {

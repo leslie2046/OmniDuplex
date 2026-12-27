@@ -109,6 +109,21 @@ pre{padding:var(--m)}
 .mast button{padding:var(--s)}
 }
 @media(max-width:460px){.userInfo,.keys span{display:none!important}.keys{min-width:var(--od-hit)}.line small{font-size:var(--od-caption)}.crumb{gap:0}}
+article .sample{padding:0}article pre{margin:0}
+.speech-title{gap:var(--s);flex-wrap:wrap}
+.speech-flow{border:1px solid var(--od-line);border-radius:var(--od-control-radius);overflow:hidden;margin:var(--m) 0}
+.speech-flow .mono{color:var(--od-link);overflow-wrap:anywhere}
+.speech-flow .in .mono{color:var(--od-success)}
+.speech-flow .arrow>div{min-width:0}
+article{overflow-wrap:anywhere}
+@media(max-width:1000px),(pointer:coarse){
+  .speech-title button,.cap button,button.text{min-height:var(--od-hit)}
+}
+@media(max-width:600px){
+  .speech-title .switch{width:100%}
+  .speech-title button{flex:1;padding-inline:var(--od-space-1)}
+  .speech-title button[data-speech=stream]{flex:1.6}
+}
 </style>
 <body>
 <aside></aside><button class="veil" aria-label="关闭导航" data-action="fold"></button>
@@ -129,11 +144,11 @@ pre{padding:var(--m)}
 <template id="intro" data-group="快速开始" data-title="接入必读">
 <p>通过 WebSocket 连接 OmniDuplex，在同一会话中发送文字或语音，流式接收回复。连接前先<a href="#input">设置输入模态</a>，再选择回复方式。首次接入可先跑通<a href="#python">文本示例</a>。</p>
 <h3>连接地址</h3>
-<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade
+<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade&amp;protocol=od-v2
 Authorization: Bearer &lt;APP_API_KEY&gt;</pre>
 <p>在服务端使用应用密钥。在 Playground 调试可用应用时，无需填写密钥。<a href="#auth">查看鉴权说明 →</a></p>
 <div class="between flowtitle"><h3>输入模态</h3><a href="#input">配置输入、输出与打断策略 →</a></div>
-<p>当前版本通过发送的事件区分输入，<code>session.modalities</code> 选择输出。草案允许应用密钥客户端在首次 <code>session.update</code> 中设置 <a href="#input">input_modalities</a> 和<a href="#interrupt">语义打断</a>。两项均受应用的「允许客户端覆盖」控制。</p>
+<p>通过 <code>session.output_modalities</code> 选择输出。应用密钥客户端可在首次 <code>session.update</code> 中设置 <a href="#input">input_modalities</a> 和<a href="#interrupt">语义打断</a>。两项均受应用的「允许客户端覆盖」控制。</p>
 <div class="between flowtitle"><h3>一轮对话的事件顺序</h3><div class="switch"><button data-action="text" aria-pressed="true">文本</button><button data-action="voice" aria-pressed="false">语音</button></div></div>
 <div class="flow"></div>
 <p id="caption"></p>
@@ -141,15 +156,16 @@ Authorization: Bearer &lt;APP_API_KEY&gt;</pre>
 <table><tr><th>目标</th><th>建议阅读</th></tr>
 <tr><td>得到第一条回复</td><td><a href="#python">运行 Python 示例</a>，再对照<a href="#server">服务端事件</a>检查终态。</td></tr>
 <tr><td>实现双工语音</td><td>先配置<a href="#audio">音频与轮次</a>，再实现<a href="#interrupt">打断策略</a>和<a href="#ack">播放回执</a>。</td></tr>
+<tr><td>播报指定文字</td><td>通过<a href="#speech">文字播报</a>追加开场白或通知，直接合成语音。</td></tr>
 <tr><td>调用客户端函数</td><td>了解<a href="#tools">Function</a>的注册、调用和结果回传流程。</td></tr></table>
 </template>
 <template id="auth" data-group="快速开始" data-title="连接与鉴权">
 <p>在「应用 → 快速接入」确认接入地址和推理模式。由应用所有者在「API 密钥」创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。</p>
-<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade
+<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade&amp;protocol=od-v2
 Authorization: Bearer &lt;APP_API_KEY&gt;
 X-OmniDuplex-User-Id: demo_42</pre>
 <table><tr><th>字段</th><th>网关规则</th></tr>
-<tr><td><code>model</code><br>查询参数 · 可选</td><td>仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 <code>cascade</code>。不接受其他查询参数。</td></tr>
+<tr><td><code>model</code><br>查询参数 · 可选</td><td>仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 <code>cascade</code>。使用 <code>protocol=od-v2</code>。</td></tr>
 <tr><td><code>Authorization</code><br>请求头 · 密钥接入必填</td><td>仅一个 Bearer 头。使用应用密钥，不传供应商凭据。密钥握手不可携带 Origin。请勿在浏览器代码、URL 或日志中写入密钥。</td></tr>
 <tr><td><code>X-OmniDuplex-User-Id</code><br>请求头 · 可选</td><td>仅限密钥接入，最多一个。取值匹配 <code>[A-Za-z0-9_.:-]{1,128}</code>。使用不含个人资料的稳定标识。省略或填 <code>defaultUser</code> 时，计入该应用的同一个默认用户组。该字段只用于统计，不能授予权限。</td></tr></table>
 <h3>控制台在线调试</h3>
@@ -158,7 +174,7 @@ X-OmniDuplex-User-Id: demo_42</pre>
 <p>使用 JSON 文本帧，每帧一个对象，顶层 <code>type</code> 为事件名。连接后先发 <a href="#session">session.update</a>，等候配置确认。若握手直接被拒绝，先检查应用状态、密钥和请求头。<a href="#errors">查看排查步骤</a></p>
 </template>
 <template id="input" data-group="快速开始" data-title="输入模态与打断">
-<p>首次发送 <code>session.update</code> 时，用 <code>input_modalities</code> 声明输入，用 <code>modalities</code> 选择回复通道，用 <code>overlap_policy</code> 指定用户插话时的处理方式。</p>
+<p>首次发送 <code>session.update</code> 时，用 <code>input_modalities</code> 声明输入，用 <code>output_modalities</code> 选择回复通道，用 <code>overlap_policy</code> 指定用户插话时的处理方式。</p>
 <div class="between flowtitle"><h3>首帧示例</h3><small>仅预览，不修改应用</small></div>
 <div class="io">
   <div><strong>应用权限</strong><div role="group" aria-label="允许客户端覆盖" class="switch">
@@ -187,7 +203,7 @@ X-OmniDuplex-User-Id: demo_42</pre>
 <tr><td>语音＋文本输入<br><code>["text","audio"]</code></td><td>用 <code>input_audio_buffer.append</code> 发送音频，也可单独发送文字。仅需说话时可以只发音频。<a href="#audio">查看格式与轮次</a></td></tr>
 <tr><td>允许客户端覆盖</td><td>本次连接可选输入模态及<a href="#interrupt">打断策略</a>。仅文本输入时不启用语音打断。语音输入、仅文本输出时不请求语义打断。</td></tr>
 <tr><td>禁止客户端覆盖</td><td>省略新增的输入模态和语义打断请求。即使客户端构造请求，网关也会拒绝这两项显式覆盖。权限在应用中配置，不能通过会话自行开启。</td></tr>
-<tr><td>旧客户端</td><td>省略新增字段时保留现有行为。纯文本沿用 <code>turn_detection: null</code> 和 <code>modalities: ["text"]</code>。语义打断可继承应用设置。</td></tr></table>
+<tr><td>旧客户端</td><td>省略新增字段时保留现有行为。纯文本沿用 <code>turn_detection: null</code> 和 <code>output_modalities: ["text"]</code>。语义打断可继承应用设置。</td></tr></table>
 <p>更改输入模态或启停语义打断请重新连接。Playground 的输入模式在「开始通话」旁设置，内部协商字段不对应用密钥客户端开放。</p>
 </template>
 <template id="python" data-group="快速开始" data-title="Python 文本示例">
@@ -200,48 +216,66 @@ import time
 import uuid
 from websockets.sync.client import connect
 
-url = "wss://console.example.com/v1/realtime?model=cascade"
-if url.startswith("wss://console.example.com/"):
-    raise ValueError("请先替换为可信的应用接入地址")
+url = "wss://console.example.com/v1/realtime?model=cascade&amp;protocol=od-v2"
 key = os.environ["OMNIDUPLEX_API_KEY"]
 headers = {"Authorization": "Bearer " + key}
 
-with connect(url, additional_headers=headers, open_timeout=10) as ws:
+with connect(url, additional_headers=headers) as ws:
     def send(kind, **fields):
         ws.send(json.dumps({"type": kind, **fields}))
 
-    send("session.update", session={
-        "modalities": ["text"], "turn_detection": None,
-        "extra_body": {"auto_response": False}
-    })
     deadline = time.monotonic() + 60
-    sent = False
-    parts = []
-    while True:
+
+    def receive():
         remaining = deadline - time.monotonic()
         if remaining &lt;= 0:
             raise TimeoutError("等待回复超时")
         event = json.loads(ws.recv(timeout=remaining))
+        if event["type"] == "error":
+            raise RuntimeError("实时服务返回错误，请检查应用配置")
+        return event
+
+    send("session.update", session={
+        "type": "realtime", "model": "cascade",
+        "output_modalities": ["text"],
+        "turn_detection": None, "extra_body": {"auto_response": False}
+    })
+    while True:
+        event = receive()
+        if event["type"] == "session.updated":
+            if event["session"]["output_modalities"] != ["text"]:
+                raise RuntimeError("服务端未确认仅文本输出")
+            break
+
+    item_id = "item_" + uuid.uuid4().hex
+    send("conversation.item.create", item={
+        "id": item_id, "type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "你好，请用一句话介绍自己。"}]
+    })
+    while True:
+        event = receive()
+        if event["type"] == "conversation.item.added" and event["item"]["id"] == item_id:
+            break
+    send("response.create")
+
+    response_id = None
+    reply = ""
+    while True:
+        event = receive()
         kind = event["type"]
-        if kind == "error":
-            raise RuntimeError("请检查连接和应用配置")
-        if kind == "session.updated" and not sent:
-            send("conversation.item.create", item={
-                "id": "item_" + uuid.uuid4().hex,
-                "type": "message", "role": "user",
-                "content": [{"type": "input_text", "text": "你好"}]
-            })
-            send("response.create")
-            sent = True
-        elif sent and kind in ("response.output_text.delta",
-                               "response.text.delta"):
-            parts.append(event["delta"])
-        elif sent and kind == "response.done":
-            status = event["response"]["status"]
-            if status != "completed" or not "".join(parts):
-                raise RuntimeError("没有完整的文本回复")
-            print("".join(parts))
-            break</pre>
+        if kind == "response.created":
+            response_id = event["response"]["id"]
+        elif kind == "response.output_text.delta" and event["response_id"] == response_id:
+            reply += event["delta"]
+        elif kind == "response.done" and event["response"]["id"] == response_id:
+            if event["response"]["status"] != "completed" or not reply:
+                raise RuntimeError("未获得完整的文本回复")
+            print(reply)
+            break
+
+    send("session.close")
+    while receive()["type"] != "session.closed":
+        pass</pre>
 <p>预期终端打印一条回复，随后关闭连接。60 秒是此示例的本地等待上限。若只收到音频，检查应用是否锁定输出。若会话失败，请查看<a href="#errors">错误与重连</a>。</p>
 </template>
 <template id="session" data-group="协议参考" data-title="session.update">
@@ -249,7 +283,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <pre data-label="JSON · 仅文本会话">{
   "type": "session.update",
   "session": {
-    "modalities": ["text"],
+    "output_modalities": ["text"],
     "turn_detection": null,
     "extra_body": {"auto_response": false}
   }
@@ -260,7 +294,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <tr><td><code>model</code> · string</td><td>可省略，传入时应与应用绑定的公开模式一致。</td></tr>
 <tr><td><code>input_modalities</code><br>string[] · 可选 · 新增</td><td>首次配置时指定<a href="#input">输入模态</a>。可选 ["text"] 或 ["text","audio"]。省略保留旧行为。仅应用允许覆盖时可指定，拒绝空数组、重复值、未知模态和单独的 ["audio"]。</td></tr>
 <tr><td><code>overlap_policy</code><br>string · 可选</td><td><a href="#interrupt">打断策略</a>。已有 <code>barge_in_on_speech</code>、<code>listen_only</code>。新增 <code>semantic_interrupt</code>，仅可在允许覆盖、支持该能力的语音会话首次配置。省略时沿用应用策略，纯文本输入不触发语音打断。</td></tr>
-<tr><td><code>modalities</code> · string[]</td><td>输出模态。文本用 ["text"]，语音和文本用 ["text","audio"]。仅切换输出不会关闭麦克风。</td></tr>
+<tr><td><code>output_modalities</code> · string[]</td><td>输出模态。文本用 ["text"]，语音和文本用 ["audio"]。仅切换输出不会关闭麦克风。</td></tr>
 <tr><td><code>turn_detection</code> · object | null</td><td>服务端轮次判停。纯文本接入与 ["text"] 一起显式传 null。语音应用可继承已设置的轮次策略。<a href="#audio">查看语音配置</a></td></tr>
 <tr><td><code>instructions</code> · string</td><td>会话提示词。沿用应用配置时省略。</td></tr>
 <tr><td><code>temperature</code> · number<br><code>max_tokens</code> · integer</td><td>采样温度与生成 Token 上限。以应用绑定模型的参数声明和覆盖权限为准。</td></tr>
@@ -272,7 +306,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <template id="client" data-group="协议参考" data-title="客户端事件">
 <p>每次发送一个 JSON 文本帧。以下按任务列出网关识别的上行事件。具体能力还要由所选推理服务支持。</p>
 <h3>发送一条文字消息</h3>
-<p>完成<a href="#session">会话配置</a>后，给每条消息分配新的 item.id。手动回复模式下依次发送以下两帧。</p>
+<p>完成<a href="#session">会话配置</a>后，给每条消息分配新的 item.id。收到对应的 conversation.item.added 后，再在手动模式下请求生成。</p>
 <pre data-label="JSON · 写入用户消息">{
   "type": "conversation.item.create",
   "item": {
@@ -287,6 +321,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <tr><td><code>session.update</code><br><code>session.heartbeat</code><br><code>session.close</code></td><td>配置、心跳和关闭。Playground 在就绪后每 30 秒发一次心跳。心跳不能替代音频或文字输入。</td></tr>
 <tr><td><code>input_audio_buffer.append</code><br><code>input_audio_buffer.commit</code><br><code>input_audio_buffer.clear</code></td><td>追加、手动提交或清空输入缓冲。启用自动判停时不要重复提交。<a href="#audio">音频格式</a></td></tr>
 <tr><td><code>conversation.item.create</code><br><code>conversation.item.truncate</code><br><code>conversation.item.delete</code></td><td>创建对话项或写回函数结果。截断和删除请求是否可用需核对服务实现。</td></tr>
+<tr><td><code>speech_text_buffer.append</code><br><code>speech_text_buffer.commit</code><br><code>speech_text_buffer.clear</code></td><td>追加、提交或撤销<a href="#speech">文字播报</a>。先核对会话能力。</td></tr>
 <tr><td><code>response.create</code><br><code>response.cancel</code><br><code>output_audio_buffer.clear</code></td><td>发起生成、请求取消、清空输出。<a href="#ack">处理已排队的音频</a></td></tr>
 <tr><td><code>playback.ack</code><br><code>playback.interrupted</code></td><td>回报已播放进度或播放中断。按回复隔离。</td></tr>
 <tr><td><code>playback.quality</code><br><code>client.audio_processing</code></td><td>网关允许的扩展事件。具体消费行为需按部署核实，基本对话无需发送。</td></tr></table>
@@ -298,8 +333,9 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <tr><td><code>input_audio_buffer.speech_started</code><br><code>input_audio_buffer.speech_stopped</code><br><code>input_audio_buffer.committed</code></td><td>检测到发声、停顿和输入提交。检测到发声时旧回复可能仍在播放，按打断策略处理。</td></tr>
 <tr><td><code>conversation.item.input_audio_transcription.partial</code></td><td>有中间结果时，按同一 item_id 递增的 revision 用 partial_transcript 替换草稿，discarded 为 true 时撤回。不要把每次草稿追加到正文。</td></tr>
 <tr><td><code>conversation.item.input_audio_transcription.completed</code><br><code>conversation.item.input_audio_transcription.failed</code></td><td>用最终 transcript 替换草稿，失败时清除该项。部分路由仅有最终结果。</td></tr>
-<tr><td><code>response.created</code><br><code>response.output_text.delta</code><br><code>response.text.delta</code></td><td>开始回复，按到达顺序拼接文本 delta。兼容不同事件名，避免把完整终稿再拼一次。</td></tr>
-<tr><td><code>response.output_audio.delta</code><br><code>response.audio.delta</code></td><td>解码 Base64 音频并排队。音频字幕事件 <code>response.audio_transcript.delta</code> 或 <code>response.output_audio_transcript.delta</code> 应独立处理。</td></tr>
+<tr><td><code>speech_text_buffer.updated</code></td><td>按请求 ID 更新<a href="#speech">文字播报</a>的接收、等待、合成或撤销状态。开始前先核对 <code>session.omniduplex_speech</code>。</td></tr>
+<tr><td><code>response.created</code><br><code>response.output_text.delta</code></td><td>开始回复，按到达顺序拼接文本 delta。避免把完整终稿再拼一次。</td></tr>
+<tr><td><code>response.output_audio.delta</code></td><td>解码 Base64 音频并排队。音频字幕事件 <code>response.output_audio_transcript.delta</code> 应独立处理。</td></tr>
 <tr><td><code>response.function_call_arguments.done</code></td><td>参数收齐后校验函数名与参数。只执行本连接注册的<a href="#tools">客户端函数</a>。</td></tr>
 <tr><td><code>output_audio_buffer.cleared</code></td><td>停止对应播放，丢弃队列和迟到帧。</td></tr>
 <tr><td><code>response.done</code></td><td>读取 response.status。completed 表示本次生成完成，cancelled 表示取消，failed 时检查 status_details.reason。工具可能触发续答，播放器也可能仍有余量。</td></tr>
@@ -314,7 +350,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <pre data-label="JSON · 语音会话">{
   "type": "session.update",
   "session": {
-    "modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "input_audio_format": "pcm16",
     "output_audio_format": "pcm16",
     "sample_rate_hz": 16000,
@@ -356,6 +392,64 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
 <tr><td>语义 VAD<br><code>semantic_vad</code></td><td>受支持的全级联路由先检测停顿，再由 Smart Turn 判断是否说完。首次静音、最大静音和完成概率以应用及部署为准。</td></tr>
 <tr><td>手动提交</td><td>仅在允许手动语音轮次的路由使用 <code>input_audio_buffer.commit</code>。关闭自动回复时再发一次 <code>response.create</code>。请先检查应用锁定与打断策略。</td></tr></table>
 </template>
+<template id="speech" data-group="实时语音" data-title="文字播报">
+<p>让当前应用用已绑定的音色读出开场白或业务通知。文字直接送到 TTS，沿用应用的发音和文本规整规则。无需创建用户消息，也无需发送 <code>response.create</code>。</p>
+<div class="hint">先检查 <code>session.updated</code>。仅在 <code>session.omniduplex_speech</code> 返回 <code>buffered</code> 或 <code>incremental</code> 时发送。字段缺失或为 <code>disabled</code> 时停止。</div>
+<div class="between flowtitle speech-title"><h3>发送示例</h3>
+<div class="switch" role="group" aria-label="播报场景">
+<button data-speech="once" aria-pressed="true">整段</button>
+<button data-speech="stream" aria-pressed="false">流式追加</button>
+<button data-speech="wait" aria-pressed="false">排队</button>
+<button data-speech="clear" aria-pressed="false">取消</button>
+</div></div>
+<div id="speechCase" aria-live="polite">
+<p id="speechNote"></p>
+<pre data-label="JSON · 每行单独发送一帧" id="speechFrames"></pre>
+<h3>事件顺序</h3>
+<div class="speech-flow"></div>
+<p id="speechResult"></p>
+</div>
+<h3>哪些会话可以播报</h3>
+<p>仅限用应用密钥建立的全级联会话。确认 <code>output_modalities</code> 为 <code>["audio"]</code> 且 <code>playback_commit_policy</code> 为 <code>ack_only</code>。仅文本输入也可以播报，纯文本输出不可以。无法确认语音能力时，不要改用用户消息重试。</p>
+<p>服务端在当前连接上复核应用、账号、密钥、会话和 TTS 路由。播报事件不接受目标会话、模型、音色、凭据或额外合成参数。应用禁止客户端覆盖时，继承应用配置。<a href="#input">查看首帧示例 →</a></p>
+<table><tr><th>能力值</th><th>什么时候开始合成</th></tr>
+<tr><td><code>buffered</code></td><td>允许多次追加。提交后才把完整文本交给 TTS。</td></tr>
+<tr><td><code>incremental</code></td><td>输出空闲时，可在提交前将可朗读的片段送入 TTS。短句可能到提交后才有首音。即使已收到音频，仍需提交一次。</td></tr>
+<tr><td><code>disabled</code> 或缺失</td><td>当前会话不可用。检查路由、输出模态、播放策略及部署版本。端到端和 AURA 不切换到其他模型。</td></tr></table>
+<h3>追加、提交与清除</h3>
+<p>每条上行播报消息都要带 <code>type</code> 和 <code>request_id</code>。为每次播报生成新的请求 ID，同一播报沿用该值。使用 1 至 64 位字母、数字、下划线或短横线，推荐 UUID。可选 <code>event_id</code> 关联单帧错误。</p>
+<table><tr><th>客户端事件</th><th>必填字段与顺序</th></tr>
+<tr><td><code>speech_text_buffer.append</code></td><td><code>seq</code> 从整数 0 开始逐片加 1。<code>text</code> 为非空、非纯空白字符串。按原顺序拼接，空格随相邻文字发送。仅首片可选 <code>busy</code>。</td></tr>
+<tr><td><code>speech_text_buffer.commit</code></td><td><code>seq</code> 等于已追加的片数。只发一次，不带正文。不可再追加。</td></tr>
+<tr><td><code>speech_text_buffer.clear</code></td><td>按请求 ID 撤销缓冲、排队或合成中的播报，不带序号。已收到响应 ID 时也可定向使用 <code>response.cancel</code>。生成结束后用 <code>output_audio_buffer.clear</code> 清除余音。</td></tr></table>
+<p>单片最多 512 个 Unicode 码点，每次最多 64 片、2,048 个码点。模型限制更严时按模型限制执行。首片起 30 秒内提交，合成最长 60 秒。模型或服务时限更短时按较短时限执行。每个会话最多保留 4,096 个播报请求 ID，到限后新建会话。</p>
+<h3>在 Python 客户端中发送</h3>
+<p>沿用<a href="#python">Python 示例</a>的连接和发送函数，将首帧改为应用允许的语音输出。以下片段在收到 <code>session.updated</code> 后使用，<code>session</code> 取自该事件。保持接收循环运行，按下表处理音频和回执。</p>
+<pre data-label="Python · 发送一条通知">if session.get("omniduplex_speech") in ("buffered", "incremental"):
+    rid = uuid.uuid4().hex
+    send("speech_text_buffer.append", request_id=rid, seq=0,
+         text="欢迎来电。")
+    send("speech_text_buffer.commit", request_id=rid, seq=1)</pre>
+<h3>忙时如何处理</h3>
+<p>用户正在说话、正常回复或工具续答未结束、播放器仍有余音时，默认 <code>busy: "reject"</code>，返回 <code>speech_busy</code>。传 <code>busy: "wait"</code> 可短时排队。同一时间最多一条播报占用输出，另可缓冲或排队一条，等待从首片开始最多 10 秒。等待中可继续追加并提交，正常对话优先。</p>
+<p>排队时不合成。切换为纯文本输出、撤权或断开连接时丢弃未完成播报。用户新发声仍按<a href="#interrupt">立即打断、语义打断或播放期间聆听</a>处理。停止时先清本地音频队列，忽略对应响应的迟到帧。不要自动重发，已合成的部分可能产生用量。</p>
+<h3>跟踪播报进度</h3>
+<pre data-label="JSON · 已接收首片">{"type":"speech_text_buffer.updated","request_id":"notice_1","state":"buffering","next_seq":1,"committed":false}</pre>
+<pre data-label="JSON · 开始响应，节选">{"type":"response.created","response":{"id":"res_1","metadata":{"source":"speech","request_id":"notice_1"}}}</pre>
+<table><tr><th>服务端事件</th><th>客户端处理</th></tr>
+<tr><td><code>speech_text_buffer.updated</code></td><td>按 <code>request_id</code> 核对 <code>next_seq</code> 和 <code>committed</code>。<code>buffering</code> 正在收集，<code>queued</code> 正在等待，<code>synthesizing</code> 已启动合成，<code>cleared</code> 表示响应创建前已撤销。接收确认不代表合成成功。</td></tr>
+<tr><td><code>speech_text_buffer.updated</code></td><td>按请求 ID 更新<a href="#speech">文字播报</a>的接收、等待、合成或撤销状态。开始前先核对 <code>session.omniduplex_speech</code>。</td></tr>
+<tr><td><code>response.created</code><br><code>response.done</code></td><td>用 <code>response.metadata.request_id</code> 对应播报，按 <code>response.id</code> 收取字幕和音频。每个已创建的响应有一个生成终态。检查 <code>completed</code>、<code>failed</code> 或 <code>cancelled</code>。</td></tr>
+<tr><td><code>response.output_audio_transcript.delta</code><br><code>response.output_audio.delta</code></td><td>按 <code>response_id</code> 拼接原文字幕，解码并播放音频。助手播报标记为 <code>source: "speech"</code>，不生成用户输入，也不自动加入后续模型上下文。</td></tr>
+<tr><td><code>playback.acknowledged</code></td><td>按实际播放进度发送 <a href="#ack">playback.ack</a>。响应生成完成、播放器播完且最后的累计进度得到确认后，才能标记已播完。</td></tr></table>
+<h3>错误与恢复</h3>
+<p>按 <code>error.code</code> 处理拒绝，用 <code>error.request_id</code> 关联合法的请求 ID。已创建的响应遇到合成故障时，检查 <code>response.status_details.reason</code>。不要把已播放的部分从头再播。</p>
+<table><tr><th>错误码</th><th>如何处理</th></tr>
+<tr><td><code>speech_unavailable</code></td><td>检查会话授权、能力与语音输出。撤权或过期可能直接关闭连接。</td></tr>
+<tr><td><code>speech_busy</code><br><code>speech_timeout</code></td><td>忙时拒绝、队列已满或任务超时。未开始的任务不会进入合成。等待超时后不得继续追加。</td></tr>
+<tr><td><code>speech_invalid</code><br><code>speech_limit</code></td><td>检查字段、空白文本、长度和分片上限。无可朗读正文时结束本次请求，不产生空的成功播报。</td></tr>
+<tr><td><code>speech_conflict</code></td><td>片段乱序、重复提交、请求已终止或 ID 已使用。拒绝该帧，不重复合成。需要放弃仍在进行的请求时显式清除。</td></tr></table>
+</template>
 <template id="interrupt" data-group="实时语音" data-title="打断策略">
 <p>用户在 AI 播放期间说话时，<code>overlap_policy</code> 决定是否停止当前回复。<code>turn_detection</code> 负责判停，<code>playback_commit_policy</code> 负责记录实际播放进度。</p>
 <table><tr><th>策略</th><th>用户插话时的行为</th></tr>
@@ -368,7 +462,7 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
   "type": "session.update",
   "session": {
     "input_modalities": ["text", "audio"],
-    "modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "overlap_policy": "semantic_interrupt",
     "playback_commit_policy": "ack_only",
     "input_audio_format": "pcm16",
@@ -382,7 +476,7 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
   "type": "session.updated",
   "session": {
     "input_modalities": ["text", "audio"],
-    "modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "omniduplex_semantic_interrupt": true
   }
 }</pre>
@@ -453,7 +547,7 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
 <tr><td>全级联 · <code>cascade</code></td><td>文字与语音。可绑定本地或受管服务。语义 VAD、语义打断等能力依赖实际路由和服务确认。</td></tr>
 <tr><td>端到端 · <code>minicpm-o</code></td><td>当前控制台网关未开放此模式的 Realtime 接入，不生成该模式的连接示例。</td></tr></table>
 <h3>切换回复通道</h3>
-<p>首次连接通过 <code>session.modalities</code> 选择输出。<a href="#input">查看输入模态的独立设置</a>。允许覆盖、服务明确支持会话更新时，检查最新 <code>session.updated</code> 中的实际结果。不能确认时请按目标配置重建连接。启用了语义打断的密钥语音会话需要音频输出。</p>
+<p>首次连接通过 <code>session.output_modalities</code> 选择输出。<a href="#input">查看输入模态的独立设置</a>。允许覆盖、服务明确支持会话更新时，检查最新 <code>session.updated</code> 中的实际结果。不能确认时请按目标配置重建连接。启用了语义打断的密钥语音会话需要音频输出。</p>
 <p>Playground 在支持并确认切换的全级联连接中可以切换文字和语音＋文字输出，确认后从下一条回复生效。历史音频仍可能在播放。Playground 专用控制消息不属于应用密钥协议。</p>
 <h3>参数覆盖</h3>
 <p>未传的参数先继承应用设置，再沿用服务默认。应用锁定的参数不能覆盖。受管 LLM 不接受 <code>extra_body.top_k</code>、<code>min_p</code> 和 <code>repetition_penalty</code>。其它采样项与 <code>tts_parameters</code> 需按所选模型声明、范围和适用条件填写。</p>
@@ -521,7 +615,7 @@ const live=()=>['owner','member'].includes(state)
 function shell(){
   const group=(title,links)=>'<small>'+title+'</small>'+links.map(([icon,name])=>'<span class="navlink">'+icons[icon]+name+'</span>').join('')
   $('aside').innerHTML='<div class="brand"><i>'+icons.AudioLines+'</i>OmniDuplex</div>'+
-    group('个人',[['ChartNoAxesCombined','仪表盘'],['Mic','Playground'],['Blocks','应用'],['Mcp','MCP']])+
+    group('个人',[['ChartNoAxesCombined','仪表盘'],['Mic','Playground'],['Blocks','应用'],...(admin?[['Mcp','MCP']]:[])])+
     (admin?group('推理管理',[['Workflow','推理服务'],['Cloud','模型供应商'],['Bell','告警中心']])+group('系统管理',[['Users','用户'],['ScrollText','审计'],['SlidersHorizontal','系统设置']]):'')+
     '<footer class="row"><a class="ghost" aria-label="GitHub 开源仓库" href="https://github.com/leslie2046/OmniDuplex" target="_blank" rel="noopener noreferrer">'+githubMark+'</a><a class="navlink on" href="#intro">'+icons.BookOpen+'API 文档</a></footer>'
   $('.userInfo').innerHTML='林舟　<small>'+(admin?'管理员':'普通用户')+'</small> '+icons.ChevronDown
@@ -610,7 +704,7 @@ function inputExample(){
   const session={}
   if(!lock){
     session.input_modalities=mic?['text','audio']:['text']
-    session.modalities=speaker?['text','audio']:['text']
+    session.output_modalities=speaker?['audio']:['text']
     if(policy)session.overlap_policy=policy
     if(speaker)session.playback_commit_policy='ack_only'
     if(mic)session.input_audio_format='pcm16'
@@ -643,6 +737,47 @@ function inputExample(){
     '<p>文字消息用 <a href="#client">conversation.item.create</a> 写入，在手动回复模式下再发一次 <code>response.create</code>。</p>'+
     (speaker?'<p>按已播放的进度发送 <a href="#ack">playback.ack</a>。</p>':'<p>纯文本输出无需播放回执。</p>')
 }
+function speechExample(which){
+  const frame=$('#speechFrames')
+  if(!frame)return
+  for(const button of document.querySelectorAll('[data-speech]')){
+    button.setAttribute('aria-pressed',String(button.dataset.speech===which))
+  }
+  const stream=which==='stream', wait=which==='wait', clear=which==='clear'
+  const request_id='notice_'+({once:1,stream:2,wait:3,clear:4})[which]
+  const parts=stream?['您好。','请在提示音后留言。']:['欢迎来电。']
+  const frames=parts.map((text,seq)=>({type:'speech_text_buffer.append',request_id,seq,text,
+    ...(wait||clear?{busy:'wait'}:{})}))
+  frames.push(clear?{type:'speech_text_buffer.clear',request_id}:
+    {type:'speech_text_buffer.commit',request_id,seq:parts.length})
+  const button=frame.closest('.sample').querySelector('button')
+  clearTimeout(button.resetTimer)
+  button.innerHTML=icons.Copy+'复制'
+  paint(frame,frames.map(item=>JSON.stringify(item)).join('\n'))
+  $('#speechNote').textContent={
+    once:'追加一次，再提交。本例使用 buffered 模式，提交后开始合成。',
+    stream:'按顺序追加两片文字，最后提交。incremental 模式可能在提交前返回首音。',
+    wait:'正常回复还在播放时，在首片指定 wait。可在排队期间提交，最多等 10 秒，不打断当前回复。',
+    clear:'本例在排队时撤销请求。若已开始播放，请同时停掉本地音源，清空对应响应的音频队列。'
+  }[which]
+  const append=['speech_text_buffer.append','追加首片']
+  const commit=['speech_text_buffer.commit','结束文字上传']
+  const created=['response.created','分配响应 ID，开始本次回复',true]
+  const audio=['response.output_audio.delta','接收音频分片',true]
+  const rows=[append,['speech_text_buffer.updated',wait||clear?'queued · 等待当前回复播完':'buffering · 已接收首片',true],
+    ...(clear?[['speech_text_buffer.clear','按请求 ID 撤销'],['speech_text_buffer.updated','cleared · 已撤销',true]]:
+      [...(stream?[created,audio,['speech_text_buffer.append','追加第二片'],commit]:
+        [commit,...(wait?[['speech_text_buffer.updated','queued · 已提交，继续等待',true]]:[]),created]),
+        ['speech_text_buffer.updated','synthesizing · 正在合成，已提交',true],audio,
+        ['response.done','completed · 生成结束',true],['playback.ack','确认实际播放的累计时长'],
+        ['playback.acknowledged','确认最终播放进度',true]])]
+  $('.speech-flow').innerHTML='<div class="line"><b>客户端</b><small>WebSocket</small><b>服务端</b></div>'+
+    rows.map(([name,label,incoming])=>'<div class="line '+(incoming?'in':'')+'"><span>'+
+      (incoming?icons.ArrowLeft:'发送')+'</span><div class="arrow"><div><span class="mono">'+name+
+      '</span><small>'+label+'</small></div></div><span>'+(incoming?'发送':icons.ArrowRight)+'</span></div>').join('')
+  $('#speechResult').textContent=clear?'响应创建前撤销不产生 response.done。已创建的响应若在生成期间被取消，会收到 cancelled 终态。':
+    '图中省略部分逐帧确认、字幕和音频。播放回执可与生成交错，生成结束后仍需确认剩余播放进度。'
+}
 function render(focus=false){
   shell()
   const t=current(),article=$('article'),i=topics.indexOf(t)
@@ -655,10 +790,11 @@ function render(focus=false){
     pre.replaceWith(block)
     block.append(pre)
     pre.tabIndex=0
-    const code=pre.textContent.replaceAll('?model=cascade',live()?'?model=cascade':'')
+    const code=pre.textContent.replaceAll('?model=cascade&protocol=od-v2',live()?'?model=cascade&protocol=od-v2':'?protocol=od-v2')
     paint(pre,code)
   }
   inputExample()
+  speechExample('once')
   const prev=topics[i-1],next=topics[i+1]
   article.insertAdjacentHTML('beforeend','<div class="between pager"><span>'+(prev?'<a href="#'+prev.id+'">← '+prev.dataset.title+'</a>':'')+'</span>'+(next?'<a href="#'+next.id+'">'+next.dataset.title+' →</a>':'<a href="#intro">返回接入必读 ↑</a>')+'</div>')
   index($('.index'))
@@ -684,7 +820,7 @@ function popup(title,content,drawer=false){
   dialog.querySelector('form').onsubmit=e=>e.preventDefault()
 }
 function preview(){
-  popup('原型预览','<p>沿用控制台侧栏底部和应用详情的原有入口。本版演示应用允许和禁止覆盖时的首帧、输入模态及打断策略。新增字段处于提案阶段，尚未接入网关。支持目录搜索、分章链接、文本与语音时序、示例复制和应用切换。手机通过目录抽屉选章。</p><p>页面使用演示应用和域名。复制的章节链接仅演示地址格式。密钥管理与在线调试只预览跳转目标。正式页面不显示本面板。</p><label>控制台角色<select id="role"><option value="admin">管理员</option><option value="user">普通用户</option></select></label><label>应用状态<select id="state">'+Object.entries(states).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><button class="primary" data-action="apply" type="button">查看此状态</button>')
+  popup('原型预览','<p>本版在「实时语音」下新增「文字播报」，同步接入必读和双向事件索引。切换整段、流式追加、排队、取消，查看可复制的请求和对应时序。仅展示协议样稿，不发起合成。手机可通过目录抽屉搜索。</p><p>页面使用演示应用和域名。复制的章节链接仅演示地址格式。密钥管理与在线调试只预览跳转目标。正式页面不显示本面板。</p><label>控制台角色<select id="role"><option value="admin">管理员</option><option value="user">普通用户</option></select></label><label>应用状态<select id="state">'+Object.entries(states).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><button class="primary" data-action="apply" type="button">查看此状态</button>')
   $('#role').value=admin?'admin':'user'
   $('#state').value=state
 }
@@ -716,6 +852,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button')
   if(!b)return
   const action=b.dataset.action||b.dataset.do
+  if(b.dataset.speech)speechExample(b.dataset.speech)
   if(b.dataset.io){
     io[b.dataset.io]=b.value
     inputExample()

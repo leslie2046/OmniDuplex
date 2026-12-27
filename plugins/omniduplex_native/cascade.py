@@ -53,7 +53,7 @@ TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 PRIVATE |= {SEMANTIC_RUNTIME, LOCAL_ASR_PARAMETERS, LOCAL_ASR_HASH, LOCAL_ASR_ACK, "asr_parameters"}
-PRIVATE |= {CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
+PRIVATE |= {"_speech_enabled", CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
 
 
 def register():
@@ -137,6 +137,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
         talker = next((s for s in stages if s.stage_id == self.llm + 1), None)
+        self.talker_config = talker.model_config if talker is not None else None
         if talker is not None:
             model = talker.model_config.model
             self.tts_default_voice = voice_profile("native_qwen3_tts", model).get("default_voice", "Vivian")
@@ -466,9 +467,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError("No native tool parser configured for this LLM")
             updated["tools"] = [{"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters") if k in t}}
                                 for t in raw if t.get("type") == "function" and isinstance(t.get("name"), str)]
+        updated["_speech_enabled"] = TTS_INFO in updated or getattr(self, "talker_config", None) is not None
         return updated
 
     def input_stage_id(self, payload):
+        if isinstance(payload, Mapping) and payload.get("type") == "omniduplex.speech":
+            return payload["speech_stage"]
         if (self.streaming_asr or self.api_asr) and isinstance(payload, Mapping) and payload.get('_streaming_asr_text'):
             return self.judge
         return 0 if isinstance(payload, Mapping) and payload.get("audio") else self.llm
@@ -509,6 +513,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def plan_append(self, *, request_id, fence, session_config, runtime_config, seq, turn_seq, payload, final, sampling_params):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
+        if payload.get("type") == "omniduplex.speech":
+            return self.speech_plan(request_id, fence, runtime_config, payload)
         audio = payload.get("audio")
         if audio and runtime_config.get(ASR_INFO) and not payload.get("_streaming_asr_text"):
             raise DuplexRuntimeConfigError("Verified remote ASR transcript required")
@@ -612,6 +618,32 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # Consumed by runtime_patch_for_submitted_prompt before worker submission.
         prompt["_cascade_input_item_id"] = input_item_id
         prompt["_cascade_exchanges"] = exchanges
+        return DuplexAppendPlan(prompt=prompt)
+
+    def speech_plan(self, request_id, fence, runtime, payload):
+        from omniduplex_native.provider_turn_failure import TurnFailure
+        text = payload["text"]
+        configuration = {}
+        if TTS_INFO in runtime:
+            configuration = {"route": runtime[TTS_INFO], "parameters": runtime.get(TTS_PARAMETERS, {})}
+            update = dict(configuration, text=text, final=payload["final"], session=fence.session_id)
+            prompt = {"prompt_token_ids": [0], "additional_information": {
+                API_SPEECH_KEY: json.dumps(update, ensure_ascii=False)}}
+        else:
+            from omniduplex_native.bridge import talker_prompt
+            spoken = spoken_text(text)
+            if not spoken or not payload["final"]:
+                raise TurnFailure("native_tts_input_stream_closed")
+            try:
+                prompt = talker_prompt(spoken, runtime, self.talker_config)
+            except ValueError as exc:
+                raise TurnFailure("native_tts_input_stream_closed") from exc
+        self.data_plane.set_request(request_id, ["audio", "text"], [])
+        state = self.data_plane.requests[request_id]
+        state.speech = text
+        state.tts_configuration = configuration
+        if runtime.get(IO_ENABLED) is True:
+            state.stage_io = Capture()
         return DuplexAppendPlan(prompt=prompt)
 
     def runtime_patch_for_submitted_prompt(self, prompt):

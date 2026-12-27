@@ -35,7 +35,10 @@ class InputIdle:
             self.active.discard(response_id)
 
 def is_input(command):
-    from vllm_omni.engine.duplex.commands import AppendAudio, AppendText, CreateItem
+    from vllm_omni.engine.duplex.commands import AppendAudio, AppendText, CreateItem, SignalTurn
+    if isinstance(command, SignalTurn) and command.event == "omniduplex.speech":
+        text = command.signal_payload.get("text")
+        return isinstance(text, str) and bool(text.strip())
     if isinstance(command, AppendAudio):
         return bool(command.audio)
     if isinstance(command, AppendText):

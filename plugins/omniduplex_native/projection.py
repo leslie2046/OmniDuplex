@@ -21,6 +21,7 @@ class Request:
     modalities: tuple = ("text", "audio")
     tools: list = field(default_factory=list)
     text: str = ""
+    speech: str | None = field(default=None, repr=False)
     audio_sent: bool = False
     calls_emitted: bool = False
     timing: StageTiming = field(default_factory=StageTiming)
@@ -163,6 +164,9 @@ class CascadeDataPlane(DuplexDataPlane):
             return
         if stage != audio_stage:
             return
+        if state.speech:
+            yield event(stage_role="tts", is_listen=False, text=state.speech, direct_speech=True, end_of_turn=False)
+            state.speech = ""
         mm = getattr(output, "multimodal_output", None) or getattr(completion(output), "multimodal_output", None) or {}
         if api_tts and finished and isinstance(mm, Mapping):
             from omniduplex_native.tts_performance import sanitize

@@ -43,7 +43,7 @@ RETIRED_TYPES = {"conversation.item.created", "response.text.delta", "response.t
                  "response.audio_transcript.done", "conversation.item.input_audio_transcription.done",
                  "input_audio_transcript.done", "asr.transcript"}
 SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | TEXT_DONE | {
-    "session.created", "session.updated", "session.closed", "session.expired",
+    "speech_text_buffer.updated", "session.created", "session.updated", "session.closed", "session.expired",
     "conversation.item.added", "conversation.item.done", "conversation.item.deleted",
     "conversation.item.truncated", "conversation.item.input_audio_transcription.completed",
     "conversation.item.input_audio_transcription.partial", "conversation.item.input_audio_transcription.failed",
@@ -59,12 +59,14 @@ SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | TEXT_DONE | {
     "playback.acknowledged", "overlap.decision", "session.heartbeat_ack", "session.stats", "turn.event",
     "duplex.input.processing",
 }
-SAFE_UPSTREAM = {"session.update", "session.close", "session.heartbeat", "conversation.item.create",
+SAFE_UPSTREAM = {"speech_text_buffer.append", "speech_text_buffer.commit", "speech_text_buffer.clear",
+                 "session.update", "session.close", "session.heartbeat", "conversation.item.create",
                  "conversation.item.delete", "conversation.item.truncate", "response.create",
                  "response.cancel", "input_audio_buffer.append", "input_audio_buffer.commit",
                  "input_audio_buffer.clear", "output_audio_buffer.clear", "playback.ack",
                  "playback.interrupted", "acceptance.unsupported_event"}
 SAFE_ERRORS = {
+    "speech_invalid", "speech_busy", "speech_unavailable", "speech_conflict", "speech_limit", "speech_timeout",
     "capacity_exhausted", "service_maintenance", "no_healthy_instance",
     "authorization_error", "invalid_frame", "upstream_error", "server_error",
     "invalid_request_error", "provider_error", "semantic_interrupt_unavailable",
@@ -91,6 +93,7 @@ SESSION_CONFIG = {
     "extra_body": {"auto_response": False}, "tools": [],
 }
 CASES = {
+    "S01": ("direct_speech", 2, 1),
     "P01": ("auth_admission", 0, 3),
     "P02": ("unsupported_event_and_reconnect", 0, 2),
     "P03": ("session_parameter_contract", 0, 5),
@@ -649,6 +652,62 @@ class Runner:
         finally:
             self.interrupt_proof = None
             ev.checks["fixture_proof"] = proof.summary()
+
+    async def direct_speech(self, ev):
+        # Explicit --case only. Reuse the bounded PCM verifier and the
+        # synthetic post-terminal drain from V05 without sending user input.
+        playback = extension("realtime_acceptance_playback")
+        voice = playback.voice
+        config = voice.session_config(voice=False)
+        config["audio"]["input"].pop("turn_detection")
+        config["turn_detection"] = None
+        async with self.session(ev, session_config=config, expected_modalities=["audio"]) as session:
+            voice.validate_ready(session.session_readback, require)
+            mode = session.session_readback.get("omniduplex_speech")
+            require(mode in ("buffered", "incremental") and
+                    session.session_readback.get("playback_commit_policy") == "ack_only",
+                    "speech_unavailable", blocked=True)
+            ev.checks.update(speech_mode=mode, synthetic_playback=True)
+            prior = None
+            for parts in (["欢迎来电。"], ["您好。", "请在提示音后留言。"]):
+                sink = playback.DeferredSink(session, require, prior)
+                output = voice.AudioOutput(sink, require, None)
+                key = secrets.token_hex(12)
+                self.budget.generation()
+                start = time.monotonic()
+                first = commit = None
+                sent = 1
+                await sink.send("speech_text_buffer.append", request_id=key, seq=0, text=parts[0])
+                while not output.done:
+                    event = await sink.receive()
+                    kind = event["type"]
+                    require(no_tool(event) and not kind.startswith(("input_audio_buffer.", "conversation.item.input_"))
+                            and obj(event.get("item")).get("role") != "user", "unexpected_speech_input")
+                    if kind == "speech_text_buffer.updated":
+                        require(event.get("request_id") == key, "foreign_speech_request")
+                        if commit is None and event.get("next_seq") == sent:
+                            if sent < len(parts):
+                                await sink.send("speech_text_buffer.append", request_id=key, seq=sent, text=parts[sent])
+                                sent += 1
+                            else:
+                                commit = time.monotonic()
+                                await sink.send("speech_text_buffer.commit", request_id=key, seq=sent)
+                        continue
+                    if kind in ("response.created", "response.done"):
+                        metadata = obj(obj(event.get("response")).get("metadata"))
+                        require(metadata.get("source") == "speech" and metadata.get("request_id") == key,
+                                "foreign_speech_response")
+                        require(commit is not None or mode == "incremental", "early_buffered_response")
+                    if kind in AUDIO_DELTAS and first is None:
+                        first = time.monotonic()
+                    await output.event(event)
+                require(commit is not None and first is not None and "".join(output.transcript) == "".join(parts),
+                        "speech_transcript_mismatch")
+                cursor = await sink.drain({"output_pcm_bytes": output.audio_bytes})
+                prior = sink.pending
+                ev.turns.append({"parts":len(parts), "first_pcm_ms":round(1000*(first-start)),
+                                 "commit_ms":round(1000*(commit-start)), "pcm_before_commit":first < commit,
+                                 "confirmed_ms":cursor, "output_pcm_bytes":output.audio_bytes})
 
     async def voice_playback_continuation(self, ev):
         await extension("realtime_acceptance_playback").voice_playback_continuation(self, ev, require)
@@ -1269,6 +1328,7 @@ def report_base(args, cases, planned_turns, planned_conn):
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": args.mode, "profile": ("cascade-unified" if unified_all(args,cases) else
                    "cascade-semantic-interrupt" if "V04" in cases else
+                   "cascade-speech" if cases == ("S01",) else
                    "cascade-mixed" if "V03" in cases or
                    (any(c in ("P04", "V01", "V02", "V05") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
                    else "cascade-voice" if any(c in ("V01", "V02", "V05") for c in cases)

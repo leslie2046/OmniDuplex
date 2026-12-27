@@ -156,6 +156,7 @@ python scripts/realtime-acceptance.py \
 | T02 | 关闭会话后的历史隔离 | 原连接存入挑战并准确回忆；正常关闭后新会话接入，不再提供挑战，必须精确返回 NONE；无重用旧会话 ID |
 | R02 | 异常断线、实际容量恢复 | 独立 staging 实际 N（1–8）槽：先持有 N 路并验证真实 capacity_exhausted/1013，随后只异常中断自己的空闲 WS（1006、无 Close ACK）；立即重入，若仍遭 Gateway capacity_exhausted/1013，或未取得 session.created 且精确 Native Head limit=N 的 resource_exhausted，则只在35秒有界观察期后再试一次；其他错误不得当成暂存槽；成功 ACK + close，不主动生成。仅证明客户端可观测恢复，不宣称实际内部租约过期原因 |
 | V04 | 流式语义打断正负对照 | 用两段不同的授权语音、原 API App 的实际流式 ASR：正例要求旧有声生成仍活跃，同输入提交前 partial 后、整段音频送完前公开 semantic_early_interrupt 取消，继续发送并确认同输入最终转写和新有声回复，禁止迟到旧事件；负例要求匹配参考 partial、旧 PCM 持续超过可观察窗口、同输入/回复恢复事件与旧回复正常结束，不产生额外回复；证据不足 BLOCKED，不推断私有 KEEP 或负例被丢弃的最终文本 |
+| S01 | [文字播报](REALTIME_WIRE.md#文字播报)，仅显式选择 | 整段及两片追加各一次，检查请求与响应关联、完整字幕、非静音 PCM 和最终 ACK。记录首音相对提交的顺序。无模型调用判断与听感须另验。 |
 | V05 | 同连接连续语音 / SDK 播放回执 | 复用同一 WAV 与标准转写，两次自然 VAD 及独立关联响应；第一轮完整终态后确认最终累计 playback ACK（response/item及样本游标归属），确认后才发送下一轮，两轮无额外回复、无迟到旧输出；不声称物理播放 |
 | P03 | 参数/旧协议拒绝 | 合法文本会话回读；显式 legacy 握手拒绝，无效 session.type、24k input、未知内部参数各独立 1008 拒绝，零生成 |
 | P04 | 静音及 clear | 确认音频格式和 [VAD readback](REALTIME_WIRE.md) 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
@@ -259,3 +260,18 @@ Full 的计划预算仍为全部选中用例（并发2时11轮19连接），不�
 - `2`：环境或预算阻塞、未观测必选证据、操作被取消。不能当作通过。
 
 CI 仅运行离线回放及真实固定 Native typed producer → Gateway wire projector → 完整 runner turn 贯通检查（模拟 transport，不使用 GPU/供应商），不使用真实 Key。后续 AI 可读取报告自动定位和回归，但不得自动改变人工验收字段或将未覆盖的专项标为已验收。
+
+### S01 文字播报实机验证
+
+`python scripts/realtime-acceptance.py --dry-run --case S01 --max-turns 2 --max-connections 1`
+只检查预算。实测需要获授权的独立全级联测试应用，允许语音输出和手动判停，关闭工具。
+沿用现有 `OD_REALTIME_TEST_API_KEY`，每次仅使用本次目标应用的密钥。命令会发起最多两次合成，可能产生费用。
+
+```bash
+python scripts/realtime-acceptance.py --mode staging --confirm-test-target \
+  --url wss://YOUR-TEST-GATEWAY/v1/realtime --case S01 --max-turns 2 --max-connections 1
+```
+
+分别选择本地 TTS、声明增量的 API TTS 和整段 API TTS。检查报告中的模式、首包和提交顺序、播放回执及正常关闭。
+自动化使用模拟播放器。再由会话所有者核对 Stage 和 Trace 只出现本地 Talker 与 Code2Wav 或绑定的 API TTS，无 ASR、Judge、LLM、工具输入及伪造 token。
+在 Playground 实听原文与音色，分别验证立即打断、语义判定和聆听、排队撤销、关闭语音输出、挂断重连与失败后下一轮。报告只保留脱敏的模式、耗时、计数和结果。

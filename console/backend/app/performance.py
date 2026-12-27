@@ -12,7 +12,7 @@ from time import monotonic
 from uuid import uuid4
 
 from sqlalchemy import select, func, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 
 from .access import now
 from .session_history import LIMIT, Reply, message
@@ -196,6 +196,14 @@ class ResponseObservation:
     tool_pending: bool = False
     last_latency: tuple | None = None
     reply: Reply = field(default_factory=Reply, repr=False)
+    speech: bool = False
+    accepted: float | None = None
+    submitted: float | None = None
+    commit_time: float | None = None
+    confirmed_ms: int = 0
+    ack_time: float | None = None
+    last_audio: float | None = None
+    audio_samples: int = 0
 
 
 class Collector:
@@ -372,7 +380,9 @@ class Collector:
             if len(self.active) >= 32:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
-            self.active[rid] = ResponseObservation(rid, key, now(), stamp, input_ambiguous=len(refs) > 1)
+            speech = obj(response.get("metadata")).get("source") == "speech"
+            self.active[rid] = ResponseObservation(rid, None if speech else key, now(), stamp,
+                                                   input_ambiguous=speech or len(refs) > 1, speech=speech)
         ref, snapshot = request_snapshot(event)
         if self.provider_usage and ref is not None and ref not in self.usage_seen:
             pair = api_usage_snapshot(snapshot)
@@ -415,7 +425,7 @@ class Collector:
             delta = event.get("delta") if t in TEXT_EVENTS else event.get("text") or event.get("transcript") or event.get("delta")
             if isinstance(delta, str) and delta.strip():
                 row.first_text = stamp
-        if t in AUDIO_EVENTS and row.first_audio is None:
+        if t in AUDIO_EVENTS and (row.first_audio is None or row.speech):
             data = event.get("delta")
             if (isinstance(data, str) and data and len(data) % 4 == 0
                     and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
@@ -426,12 +436,15 @@ class Collector:
                     except (ValueError, binascii.Error):
                         decoded = b""
                     if len(decoded) == size:
-                        row.first_audio = stamp
+                        if row.first_audio is None:
+                            row.first_audio = stamp
+                        row.last_audio = stamp
+                        row.audio_samples += size // 2
         if (t.startswith("response.function_call_arguments.") or
                 (t in {"response.output_item.added", "response.output_item.done"}
                  and obj(event.get("item")).get("type") == "function_call")):
             row.tool_pending = True
-        if self.latency and (row.first_text is not None or row.first_audio is not None):
+        if not row.speech and self.latency and (row.first_text is not None or row.first_audio is not None):
             source = self.inputs.get(row.input_id)
             at = source.at if source else None
             metrics = (span(at, row.first_text), span(at, row.first_audio))
@@ -476,15 +489,27 @@ class Collector:
                 return
             self.finish(rid, status, response, stamp)
 
+    def speech_timing(self, rid, accepted, submitted, commit_time, confirmed_ms=0, ack_time=None):
+        row = self.active.get(rid)
+        if row and row.speech:
+            row.accepted, row.submitted, row.commit_time = accepted, submitted, commit_time
+            row.confirmed_ms, row.ack_time = confirmed_ms, ack_time
+
+    def speech_played(self, rid, accepted, confirmed_ms):
+        self.emit(("speech_played", {"id": self.ref("response", rid), "confirmed_ms": confirmed_ms,
+                                    "playback_ack_ms": span(accepted, self.clock())}))
+
     def finish(self, rid, status, response=None, stamp=None):
         row = self.active.pop(rid)
         bounded_put(self.seen, rid, True, 4096)
         source = self.inputs.get(row.input_id)
-        origin = source.origin if source else None
+        origin = "speech" if row.speech else source.origin if source else None
         at = source.at if source else None
         endpoint = source.endpoint if source else None
         pair, token_source = row.usage, "response_usage" if row.usage else None
-        if pair is None and status == "completed":
+        if row.speech:
+            pair = token_source = None
+        elif pair is None and status == "completed":
             # Do not treat a merged multi-request snapshot as a full usage count.
             stage_source = (next(iter(row.native_requests.values())) if len(row.native_requests) == 1
                             else row.stages if not row.native_requests else {})
@@ -522,6 +547,16 @@ class Collector:
             "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
             "token_source": token_source, "stages": row.stages,
             "trace_detail": {"gateway": gateway_timeline(row, source, self.clock() if stamp is None else stamp),
+                **({"speech": {"source": "speech", "audio_samples": row.audio_samples,
+                               "confirmed_ms": row.confirmed_ms,
+                               "playback_ack_ms": span(row.accepted, row.ack_time),
+                               "submit_ms": span(row.accepted, row.submitted),
+                               "commit_ms": span(row.accepted, row.commit_time),
+                               "end_ms": span(row.accepted, stamp),
+                               "accepted_to_first_audio_ms": span(row.accepted, row.first_audio),
+                               "accepted_to_last_audio_ms": span(row.accepted, row.last_audio),
+                               "first_audio_ms": span(row.created_tick, row.first_audio),
+                               "last_audio_ms": span(row.created_tick, row.last_audio)}} if row.speech else {}),
                 "turn_pending": status == "completed" and row.tool_pending,
                 "native_requests": [{"request_ref": ref, "stages": values} for ref, values in list(requests.items())[:8]],
                 "native_requests_truncated": truncated},
@@ -611,6 +646,13 @@ def persist(engine, session_id, batch):
                 where=((ProviderAsrSample.status == "unknown") & (stmt.excluded.status != "unknown")
                        & (ProviderAsrSample.session_id == stmt.excluded.session_id))))
         for kind, sample in batch:
+            if kind == "speech_played":
+                detail = RealtimeResponse.trace_detail
+                values = {k:sample[k] for k in ("confirmed_ms", "playback_ack_ms")}
+                conn.execute(update(RealtimeResponse).where(
+                    RealtimeResponse.id == sample["id"], RealtimeResponse.session_id == session_id,
+                    RealtimeResponse.origin == "speech"
+                ).values(trace_detail=func.jsonb_set(detail, array(["speech"]), detail["speech"].concat(values))))
             if kind == 'playback':
                 conn.execute(update(RealtimeResponse).where(
                     RealtimeResponse.id == sample['id'], RealtimeResponse.session_id == session_id,

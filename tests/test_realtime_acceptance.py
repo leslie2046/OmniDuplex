@@ -438,6 +438,54 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(SECRET, json.dumps(report))
         return code, report
 
+    async def test_direct_speech_bounded_whole_and_stream(self):
+        from test_realtime_acceptance_playback import SID, receipt, voice_events
+
+        class SpeechServer:
+            active = 0
+
+            async def __call__(self, ws):
+                parts = []
+                turn = 0
+                async for raw in ws:
+                    frame = json.loads(raw)
+                    kind = frame["type"]
+                    if kind == "session.update":
+                        session = dict(frame["session"], id=SID, omniduplex_speech="buffered")
+                        for name in ("session.created", "session.updated"):
+                            await ws.send(json.dumps(dict(type=name, session=session)))
+                    elif kind == "speech_text_buffer.append":
+                        assert frame["seq"] == len(parts)
+                        parts.append(frame["text"])
+                        await ws.send(json.dumps(dict(type="speech_text_buffer.updated", state="buffering",
+                                                 request_id=frame["request_id"], next_seq=len(parts), committed=False)))
+                    elif kind == "speech_text_buffer.commit":
+                        turn += 1
+                        assert frame["seq"] == len(parts) == turn
+                        rid = "private-" + str(turn)
+                        for e in voice_events("".join(parts), rid):
+                            if "response" in e:
+                                e["response"]["metadata"] = dict(source="speech", request_id=frame["request_id"])
+                            if "delta" in e and e["type"] == "response.output_audio.delta":
+                                e["delta"] = "AQAC" * 32
+                            await ws.send(json.dumps(e).replace("assistant-" + rid, "item_" + rid))
+                        parts.clear()
+                    elif kind == "playback.ack":
+                        assert frame["committed_ms"] == 2
+                        await ws.send(json.dumps(receipt(frame["response_id"], 2)))
+                    elif kind == "session.close":
+                        await ws.send(json.dumps(dict(type="session.closed", reason="client_close")))
+                        return
+                    else:
+                        raise AssertionError(kind)
+
+        code, report = await self.run_fixture(SpeechServer(), "--case", "S01", "--max-turns", "2")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["actual_response_create_attempts"], 0)
+        self.assertEqual(report["actual_turn_send_attempts"], 2)
+        self.assertNotIn("private-", json.dumps(report))
+        self.assertNotIn("欢迎来电", json.dumps(report, ensure_ascii=False))
+
     async def test_voice_preflight_blocks_all_network_before_any_case(self):
         fixture=Fixture()
         code,report=await self.run_fixture(fixture,"--case","P01","--case","V01")
