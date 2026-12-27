@@ -308,41 +308,16 @@ class NativeMockUpstream:
                      "explicit isolated pinned Native + Console dependency gate")
 class ProductionFaultPath(unittest.IsolatedAsyncioTestCase):
     async def exercise(self, partial):
-        import httpx
+        from realtime_fault_provider_fixture import FaultProviderFixture, MALFORMED_PRIVATE
         from websockets.asyncio.server import serve
         from websockets.exceptions import ConnectionClosed
-        from omniduplex_native.api_llm import ApiLLMConfig, stream_chat
+        from omniduplex_native.api_llm import ApiLLMConfig
         from omniduplex_native.api_stage_client import ApiStageClient
         sys.path.insert(0,str(ROOT/"console/backend"))
         from app import gateway
         from app.config import Settings
 
         native=load_native(os.environ["OMNI_WIRE_PINNED_SOURCE"])
-        peer_started,failure_seen=asyncio.Event(),asyncio.Event()
-        provider_requests=[]
-        async def provider(req):
-            self.assertEqual(req.url.host,"mock-provider.invalid")
-            self.assertNotIn("Authorization",req.headers)
-            data=json.loads(req.content)
-            prompt=data["messages"][-1]["content"]
-            provider_requests.append(prompt)
-            if prompt==FAULT_PROMPT:
-                await peer_started.wait()
-                if not partial:
-                    return httpx.Response(503,content=PROVIDER_PRIVATE.encode())
-                frame={"choices":[{"index":0,"delta":{"content":"partial"}}]}
-                return httpx.Response(200,content=("data: "+json.dumps(frame)+"\n\ndata: broken-private\n\n").encode())
-            if prompt.startswith(PEER_PREFIX):
-                peer_started.set()
-                await failure_seen.wait()
-                answer=prompt.removeprefix(PEER_PREFIX)
-            else:
-                self.assertTrue(prompt.startswith(FOLLOWUP_PREFIX))
-                answer=prompt.removeprefix(FOLLOWUP_PREFIX)
-            first={"choices":[{"index":0,"delta":{"content":answer},"finish_reason":None}]}
-            done={"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
-            return httpx.Response(200,content=("data: "+json.dumps(first)+"\n\ndata: "+json.dumps(done)+"\n\ndata: [DONE]\n\n").encode())
-
         cfg=Settings(_env_file=None,database_url="postgresql+psycopg://fixture-db",
                      origin="https://example.org",oidc_issuer="https://issuer.example.org",
                      oidc_client_id="fixture-client",oidc_client_secret="fixture-secret",
@@ -353,11 +328,9 @@ class ProductionFaultPath(unittest.IsolatedAsyncioTestCase):
         ownership={}
         upstreams=[]
         exposed=[]
-        async with httpx.AsyncClient(transport=httpx.MockTransport(provider),trust_env=False) as hc:
-            async def stream(config,messages,**kwargs):
-                async for output in stream_chat(config,messages,client=hc,**kwargs):
-                    yield output
-            stage=ApiStageClient(ApiLLMConfig("http://mock-provider.invalid/v1","fixture"),stream=stream)
+        async with FaultProviderFixture(partial=partial,synchronize_peer=True) as fixture:
+            failure_seen=fixture.failure_seen
+            stage=ApiStageClient(ApiLLMConfig(fixture.base_url,"fixture",timeout=5))
             async def dispatch():
                 while True:
                     stage_event=await stage.get_output_async()
@@ -419,9 +392,11 @@ class ProductionFaultPath(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(stage._active)
                 self.assertFalse(ownership)
                 self.assertTrue(all(u.closed for u in upstreams))
-                self.assertEqual(len(provider_requests),3)
+                self.assertEqual(fixture.requests,3)
+                self.assertEqual(fixture.counts,{"fault":1,"peer":1,"recovery":1})
+                self.assertEqual(fixture.rejected,0)
                 self.assertNotIn(PROVIDER_PRIVATE,"".join(exposed))
-                self.assertNotIn("broken-private","".join(exposed))
+                self.assertNotIn(MALFORMED_PRIVATE,"".join(exposed))
                 self.assertEqual(fault_ev.turns[0]["partial_output_observed"],partial)
             finally:
                 try:

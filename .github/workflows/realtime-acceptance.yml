@@ -4,6 +4,7 @@ on:
     paths: &paths
       - 'scripts/realtime-acceptance.py'
       - 'scripts/realtime_acceptance_*.py'
+      - 'scripts/realtime_fault_provider_fixture.py'
       - 'tests/test_realtime_acceptance_*.py'
       - 'scripts/realtime_test_config.py'
       - 'tests/test_realtime_test_config.py'

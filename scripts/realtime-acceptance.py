@@ -105,6 +105,7 @@ CASES = {
     "C02": ("single_slot_rejection_release", 0, 3),
     "R02": ("detached_slot_recovery", 0, 4),
     "V04": ("streaming_semantic_interruption", 4, 2),
+    "V05": ("voice_playback_continuation", 2, 1),
 }
 SUITES = {
     "protocol": ("P01", "P03", "P04", "P02"),
@@ -116,6 +117,7 @@ SUITES = {
     "history": ("T02",),
     "recovery": ("R02",),
     "interrupt": ("V04",),
+    "playback": ("V05",),
     # C02 needs incompatible capacity=1 and remains independent.
     "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
 }
@@ -418,7 +420,7 @@ class Runner:
     def key_role(self, case, key):
         if key == self.key:
             return "base"
-        if case in ("P04", "V01", "V03") and key == self.voice_keys.get("voice"):
+        if case in ("P04", "V01", "V03", "V05") and key == self.voice_keys.get("voice"):
             return "voice"
         if case in ("V02", "V04"):
             for role in ("streaming", "batch"):
@@ -626,6 +628,9 @@ class Runner:
 
     async def streaming_semantic_interruption(self, ev):
         await extension("realtime_acceptance_interrupt").semantic_interruption(self, ev, require)
+
+    async def voice_playback_continuation(self, ev):
+        await extension("realtime_acceptance_playback").voice_playback_continuation(self, ev, require)
 
     async def function_continuation(self, ev):
         await extension("realtime_acceptance_tools").run_function_call(self, ev, sys.modules[__name__])
@@ -1231,12 +1236,12 @@ def report_base(args, cases, planned_turns, planned_conn):
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": args.mode, "profile": ("cascade-semantic-interrupt" if "V04" in cases else
                    "cascade-mixed" if "V03" in cases or
-                   (any(c in ("P04", "V01", "V02") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
-                   else "cascade-voice" if any(c in ("V01", "V02") for c in cases)
+                   (any(c in ("P04", "V01", "V02", "V05") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
+                   else "cascade-voice" if any(c in ("V01", "V02", "V05") for c in cases)
                    else "cascade-audio-control" if "P04" in cases else args.profile), "suite": args.suite,
         "selected_cases": list(cases), "planned_turns": planned_turns,
         "execution_policy": "full_independent_preconditions" if independent_full(args,cases) else "fail_fast",
-        "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27,"V04":27}.get(c,0) for c in cases),
+        "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27,"V04":27,"V05":27}.get(c,0) for c in cases),
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
         "max_connections": args.max_connections, "parallel": args.parallel,
@@ -1256,7 +1261,7 @@ async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
     try:
         if independent:
             blocked = full_case_preflight(runner, args, cases)
-        elif any(case in ("V01", "V02", "V03") for case in cases):
+        elif any(case in ("V01", "V02", "V03", "V05") for case in cases):
             runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
         if "V04" in cases:
             runner.interrupt_fixtures = extension("realtime_acceptance_interrupt").preflight(
