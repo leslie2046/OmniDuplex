@@ -130,15 +130,25 @@ class PacedFixtureTest(unittest.IsolatedAsyncioTestCase):
                                                       loopback_dial))
                             status_client = {}
                             worker_url = f"http://127.0.0.1:{port}"
-                        async def start(rid):
+                        async def fragments(rid):
+                            # Model deltas may split even short replies into dozens
+                            # of separate legal, nonempty provider text frames.
+                            for _ in range(64):
+                                await tts.append_text_async(SpeechUpdate(rid, "x"))
+                            await tts.append_text_async(SpeechUpdate(rid, "", True))
+                        async def start(rid, *, fragmented=False, defer=False):
                             await tts.add_request_async(rid, "fixture-session",
-                                SpeechUpdate(rid, "test-only", True, route=route))
+                                SpeechUpdate(rid, "test-only", not (fragmented or defer), route=route))
+                            if fragmented:
+                                await fragments(rid)
                         async def event():
                             return await asyncio.wait_for(tts.get_output_async(), 3)
-                        await start("old")
+                        await start("old", defer=True)
                         first = await event()
                         self.assertEqual(first.request_id, "old")
                         self.assertEqual(first.output.pcm, fixture.utterances[0].pcm(20))
+                        await fragments("old")
+                        await until(lambda: fixture.utterances[0].text_frames == 65)
                         await until(lambda: tts.outputs_queue.qsize() >= 2)
                         await tts.abort_requests_async(["old"])
                         await until(lambda: fixture.utterances[0].cancelled)
@@ -152,7 +162,7 @@ class PacedFixtureTest(unittest.IsolatedAsyncioTestCase):
 
                         for rid, connection, index in (("new", 2, 0), ("reuse", 2, 1)):
                             started = asyncio.get_running_loop().time()
-                            await start(rid)
+                            await start(rid, fragmented=True)
                             outputs = []
                             while True:
                                 result = await event()
@@ -170,6 +180,8 @@ class PacedFixtureTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(outputs, [record.pcm(20)] * 20)
                         self.assertEqual(fixture.connections, 2)
                         self.assertEqual(fixture.rejected, 0)
+                        self.assertEqual(fixture.summary()["accepted_text_frames"], 195)
+                        self.assertEqual(fixture.summary()["rejection_reasons"], {})
                         async with httpx.AsyncClient(**status_client, trust_env=False) as client:
                             close_response = await client.post(worker_url + "/session/close",
                                                           json={"session": "fixture-session"})
@@ -196,6 +208,26 @@ def staging_fixture(**options):
 
 
 class StagingFixtureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_adapter_preserves_total_text_budget_and_reports_reason(self):
+        async with staging_fixture() as fixture:
+            env = {"OMNI_TTS_API_PROVIDER": "vllm", "OMNI_TTS_API_MODEL": STAGING_MODEL,
+                   "OMNI_TTS_API_VOICE": "vivian", "OMNI_TTS_API_BASE_URL": fixture.base_url,
+                   "OMNI_TTS_API_KEY": FIXTURE_KEY}
+            profile, voice, language, instruct, *_ = settings_from_config(env)
+            adapter = VllmTTS(profile, voice, language, instruct, {}, env=env)
+            try:
+                await adapter.start()
+                for _ in range(8):
+                    await adapter.append_text("x" * 1024)
+                await adapter.append_text("x")
+                await until(lambda: fixture.rejected == 1)
+                self.assertEqual(fixture.summary()["rejection_reasons"], {"text_budget": 1})
+                self.assertEqual(fixture.summary()["accepted_text_chars"], 8192)
+                self.assertEqual(fixture.summary()["accepted_text_frames"], 8)
+                self.assertNotIn(FIXTURE_KEY, json.dumps(fixture.summary()))
+            finally:
+                await adapter.cancel()
+
     def test_reject_real_key_and_nonpreset_configuration(self):
         for kwargs in ({"staging_token": "real-provider-not-allowed", "model": STAGING_MODEL},
                        {"staging_token": FIXTURE_KEY}, {"staging_token": FIXTURE_KEY, "model": STAGING_MODEL,
@@ -295,7 +327,9 @@ class StagingFixtureTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary, {"authorized_connections": 0, "accepted_utterances": 0,
                                    "completed_utterances": 0, "cancelled_utterances": 0,
                                    "pcm_samples_sent": 0, "pcm_bytes_sent": 0,
-                                   "rejected": 0, "active_connections": 0})
+                                   "rejected": 0, "active_connections": 0,
+                                   "accepted_text_frames": 0, "accepted_text_chars": 0,
+                                   "rejection_reasons": {}})
         base = next(line.removeprefix("Base URL: ") for line in out.splitlines()
                     if line.startswith("Base URL: "))
         with self.assertRaises(OSError):
