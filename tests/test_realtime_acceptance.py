@@ -255,6 +255,36 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","full"))
 
+    def test_vad_readback_uses_actual_schema_location_and_fails_closed(self):
+        expected = {"type":"server_vad", "create_response":False, "interrupt_response":False}
+        for location, data in (
+            ("top_level", {"turn_detection":dict(expected)}),
+            ("audio_input", {"audio":{"input":{"turn_detection":dict(expected)}}}),
+            ("both", {"turn_detection":dict(expected), "audio":{"input":{"turn_detection":dict(expected)}}}),
+        ):
+            checks = {}
+            runner.validate_vad_readback(data,expected,checks)
+            self.assertEqual(checks["vad_readback_location"],location)
+            self.assertEqual(checks["vad_readback_result"],"confirmed")
+        for data, outcome in (
+            ({}, "missing"),
+            ({"turn_detection":{"type":"server_vad", "create_response":False}},"mismatch"),
+            ({"turn_detection":{**expected,"create_response":True}},"mismatch"),
+            ({"turn_detection":{**expected,"create_response":0}},"mismatch"),
+            ({"turn_detection":dict(expected),"audio":{"input":{"turn_detection":{**expected,"create_response":True}}}},"conflict"),
+            ({"turn_detection":None,"audio":{"input":{"turn_detection":dict(expected)}}},"conflict"),
+        ):
+            checks={}
+            with self.assertRaises(runner.CheckError) as error:
+                runner.validate_vad_readback(data,expected,checks)
+            self.assertEqual(error.exception.code,"vad_unconfirmed")
+            self.assertTrue(error.exception.blocked)
+            self.assertEqual(checks["vad_readback_result"],outcome)
+        for data in ({"turn_detection":None},{"audio":{"input":{"turn_detection":None}}}):
+            runner.validate_vad_readback(data,None,{})
+        with self.assertRaises(runner.CheckError):
+            runner.validate_vad_readback({},None,{})
+
     def test_invalid_json(self):
         for raw in (b"binary", '{"type":"x","type":"y"}', '{"type":"x","bad":NaN}', "null", "{}"):
             with self.assertRaises(runner.CheckError):
@@ -383,6 +413,16 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                             await send("session.created",session=session)
                             if self.fault == "missing_format" and "audio" in session:
                                 del session["audio"]
+                            if "audio" in session and self.fault != "nested_vad":
+                                # Actual Gateway normalizes incoming GA turn_detection
+                                # to top-level Native ACK, not nested audio.input.
+                                turn = session["audio"]["input"].pop("turn_detection")
+                                if self.fault != "missing_vad":
+                                    session["turn_detection"] = turn
+                                if self.fault == "wrong_vad":
+                                    session["turn_detection"] = {**turn,"create_response":True}
+                                if self.fault == "conflicting_vad":
+                                    session["audio"]["input"]["turn_detection"] = {**turn,"create_response":True}
                             await send("session.updated",session=session)
                         elif kind == "input_audio_buffer.append":
                             self.frames += 1
@@ -410,11 +450,20 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["actual_connection_attempts"],6)
         self.assertEqual(report["actual_turn_send_attempts"],0)
         self.assertEqual(fixture.requests,0)
+        self.assertEqual(report["cases"][1]["checks"]["vad_readback_location"],"top_level")
+        self.assertEqual(report["cases"][1]["checks"]["vad_readback_result"],"confirmed")
+        fixture = ProtocolFixture("nested_vad")
+        code,report=await self.run_fixture(fixture,"--case","P04","--max-turns","0")
+        self.assertEqual(code,0,report)
+        self.assertEqual(report["cases"][0]["checks"]["vad_readback_location"],"audio_input")
         for fault, case, expected, exit_code in (
             ("legacy_accepted","P03","legacy_protocol_accepted",1),
             ("invalid_parameter_accepted","P03","invalid_session_accepted",1),
             ("silent_listen","P04","silence_generated_event",1),
             ("missing_format","P04","audio_format_unconfirmed",2),
+            ("missing_vad","P04","vad_unconfirmed",2),
+            ("wrong_vad","P04","vad_unconfirmed",2),
+            ("conflicting_vad","P04","vad_unconfirmed",2),
             ("missing_clear_ack","P04","case_timeout",1),
         ):
             with self.subTest(fault=fault):
@@ -423,6 +472,9 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(code,exit_code,report)
                 self.assertEqual(report["cases"][0]["reason"],expected)
                 self.assertEqual(fixture.requests,0)
+                if expected=="vad_unconfirmed":
+                    self.assertEqual(fixture.frames,0)
+                    self.assertEqual(report["actual_turn_send_attempts"],0)
 
     async def test_smoke_real_ws_fixture(self):
         fixture = Fixture()

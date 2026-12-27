@@ -60,7 +60,11 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
             # Only model-independent output events are exercised. Audio codec
             # conversion and VAD are outside this projection-only regression.
             RealtimeInputDefaults=lambda: Box(input_audio_format="pcm16",input_sample_rate_hz=16000,
-                                               output_audio_format="pcm16",output_sample_rate_hz=24000))
+                                               output_audio_format="pcm16",output_sample_rate_hz=24000),
+            # Audio format default construction is evaluated even when the
+            # adopted payload already carries explicit audio formats. Only
+            # the known PCM fixture is exercised; no codec conversion.
+            realtime_audio_format_object=lambda fmt, *, sample_rate_hz: {"type":"audio/pcm", "rate":sample_rate_hz})
         def run(state, rid, modalities):
             opened=projector.project_internal_event(state,{"type":"response.created","response_id":rid,
                                                           "modalities":modalities})
@@ -140,6 +144,47 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.budget.response_creates,1)
         self.assertTrue(evidence.turns[0]["expected_answer_matched"])
         self.assertEqual(evidence.events["response.done"],1)
+
+        # Actual Gateway request normalization removes nested turn_detection,
+        # and the pinned Native session.created/updated typed producer retains
+        # the top-level adopted VAD. Test that exact shape in Session.ready,
+        # including the P04 zero-generation configuration and manual voice mode.
+        for index, requested in enumerate((
+            {"type":"server_vad", "create_response":False, "interrupt_response":False},
+            {"type":"semantic_vad", "create_response":True, "interrupt_response":False,
+             "candidate_silence_ms":500, "max_silence_ms":1500, "completion_threshold":.5},
+            None,
+        )):
+            g = type(gateway)()
+            q = asyncio.Queue()
+            nsid = f"vad-session-{index}"
+            config = {"type":"realtime", "model":"cascade", "output_modalities":["audio"], "tools":[],
+                      "audio":{"input":{"format":{"type":"audio/pcm","rate":16000},"turn_detection":requested},
+                               "output":{"format":{"type":"audio/pcm","rate":24000}}},
+                      "extra_body":{"auto_response":False}}
+            async def send_update(raw):
+                event = json.loads(raw)
+                self.assertEqual(event["type"],"session.update")
+                g.normalize_upload(event)
+                adopted = event["session"]
+                self.assertIn("turn_detection",adopted)
+                self.assertNotIn("turn_detection", adopted["audio"]["input"])
+                # The actual Native session producer receives the adopted
+                # configuration snapshot. The detector itself is not run.
+                native = projector.RealtimeProjectionState(nsid)
+                for kind in ("session.created","session.updated"):
+                    for typed in projector.project_internal_event(native,{"type":kind,"session":{**adopted,"id":nsid}}):
+                        e=typed.to_realtime()
+                        projected=g.project(json.dumps(e),e["type"])
+                        await q.put(projected)
+            ev=runner["Evidence"]()
+            reader=runner["Session"](Box(sessions=set()),Box(send=send_update,recv=q.get),ev)
+            async with asyncio.timeout(2):
+                await reader.ready(session_config=config,expected_modalities=["audio"])
+            self.assertEqual(ev.checks["vad_readback_location"],"top_level")
+            self.assertEqual(ev.checks["vad_readback_result"],"confirmed")
+            self.assertEqual(ev.ready_connections,1)
+
 
 
     async def test_actual_silent_append_branch_keeps_vad_commit_without_public_spam(self):

@@ -63,6 +63,8 @@ output_text.delta / done 与最终 response.done，最后 session.close 等 sess
 
 本项目已验证的内部语音输入口径为 **PCM16 LE 单声道 16 kHz**，音频输出通常
 24 kHz（以实际输出事件的采样率为准）。OpenAI GA 默认 PCM 输入为 24 kHz。
+`session.updated` 的 VAD 生效回读可位于 `session.turn_detection`（Gateway 将 GA 请求归一化至 Native 配置后实际发布的位置）或 `session.audio.input.turn_detection`；同时出现时值不能相互矛盾。回读缺失、被应用策略覆盖为不匹配的值或冲突不能判定生效。
+
 od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM format 声明输入并收到实际 session.updated 格式确认后
 才接受音频 append，且拒绝冲突 packet rate。暂不提供经验证的 24k 输入重采样、
 无限 token、转写专用 session、外部 voice/降噪参数或任意 response.create overrides；
