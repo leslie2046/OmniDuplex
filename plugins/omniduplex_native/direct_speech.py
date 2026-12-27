@@ -34,13 +34,33 @@ async def handle(runner, command):
                 or plugin.has_pending_tool_followup(session.runtime_config)
                 or session.runtime_config.get("cascade_batch")):
             return reject("speech_busy")
+        stage = plugin.api_tts_stage if api else plugin.llm + 1
+        if not api:
+            # Normal LLM→Talker forwarding already uses this actual runtime
+            # ModelConfig, not the deployment's OmniStageModelConfig. Reuse
+            # the same Head StagePool object; do not load another tokenizer
+            # config or put a model config (possibly with credentials) in
+            # payloads. The pool's model config is fixed for this Head.
+            try:
+                pool = runner.stage_port.stage_pools[stage]
+                config = pool.stage_vllm_config.model_config
+            except (AttributeError, KeyError, IndexError):
+                return reject("speech_unavailable")
+            if (getattr(config, "skip_tokenizer_init", None) is not False
+                    or getattr(getattr(config, "hf_config", None), "talker_config", None) is None):
+                return reject("speech_unavailable")
+            bound = plugin.talker_runtime_config
+            if bound is not None and bound is not config:
+                # Unexpected pool replacement must not let a pending request
+                # render a prompt against a different model configuration.
+                return reject("speech_unavailable")
+            plugin.talker_runtime_config = config
         # Let the normal response scope own interruption and ACKs, without
         # reserving a conversation slot or consuming a pending user turn.
         if runner._apply_response_create_options({
             "conversation": "none", "metadata": {"source": "speech", "request_id": key},
         }):
             return reject("speech_busy")
-        stage = plugin.api_tts_stage if api else plugin.llm + 1
         task = await runner._start_append({
             "type": SIGNAL, "speech_stage": stage, "text": text, "final": final,
         }, final=True, precreate_response=True)

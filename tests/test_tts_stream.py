@@ -145,11 +145,34 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                   TTS_INFO=TTS_INFO, TTS_PARAMETERS=TTS_PARAMETERS, json=json,
                   IO_ENABLED="capture", spoken_text=spoken_text)
         exec(compile(ast.Module(methods, []), str(path), "exec"), ns)
-        plugin = NS(data_plane=self.projection(), talker_config=object())
+        # Execute the real bridge function as well as the speech planner.
+        # The runtime object follows the actual StagePool model config;
+        # the CPU fixture needs neither model downloads nor GPU weights.
+        config = NS(skip_tokenizer_init=False, tokenizer="speech-tokenizer",
+                    tokenizer_revision="r", tokenizer_mode="auto",
+                    hf_config=NS(talker_config=NS(spk_id={"local":0},codec_language_id={},
+                                                  spk_is_dialect={})))
+        plugin = NS(data_plane=self.projection(), talker_runtime_config=config)
         plugin.speech_plan = ns["speech_plan"].__get__(plugin)
         voice = {"voice":"configured"}
         route = {"route":"verified"}
-        talker = Mock(return_value={"prompt_token_ids":[1]})
+        bridge = path.with_name("bridge.py")
+        method = next(n for n in ast.parse(bridge.read_text()).body
+                      if isinstance(n, ast.FunctionDef) and n.name == "talker_prompt")
+        def tokenizer_from_config(value):
+            # Same mandatory attribute access that caused the user's error.
+            self.assertFalse(value.skip_tokenizer_init)
+            self.assertIs(value, config)
+            self.assertEqual(value.tokenizer, "speech-tokenizer")
+            return NS(encode=lambda text, **kw: [1,2])
+        def estimate(**kw):
+            self.assertEqual(kw["tokenize_prompt"]("test"),[1,2])
+            return 3
+        bridge_ns=dict(cached_tokenizer_from_config=tokenizer_from_config,
+                       Qwen3TTSPromptEmbedsBuilder=NS(estimate_prompt_len_from_additional_information=estimate),
+                       OmniTokensPrompt=lambda **kw:kw, condition=condition)
+        exec(compile(ast.Module([method],[]),str(bridge),"exec"),bridge_ns)
+        talker = Mock(wraps=bridge_ns["talker_prompt"])
         with patch.dict(sys.modules, {"omniduplex_native.bridge":NS(talker_prompt=talker)}):
             for stage in (3,5):
                 key = str(stage)
@@ -164,7 +187,10 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                     data = json.loads(plan.prompt["additional_information"][REQUEST_KEY])
                     self.assertEqual(data,dict(route=route,parameters=voice,session="owner",text="通知",final=False))
                 else:
-                    talker.assert_called_once_with("通知",runtime,plugin.talker_config)
+                    talker.assert_called_once_with("通知",runtime,plugin.talker_runtime_config)
+                    self.assertEqual(plan.prompt["prompt_token_ids"],[0,0,0])
+                    self.assertEqual(plan.prompt["additional_information"]["text"],["通知"])
+                    self.assertEqual(plan.prompt["additional_information"]["speaker"],["local"])
                 state = plugin.data_plane.requests[key]
                 self.assertEqual(state.tools,[])
                 self.assertIsNone(state.input_item_id)
@@ -179,7 +205,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                      runtime_config={"_speech_enabled":True}, active_response_id=None,
                      active_request_id="native", unanswered_user_items=lambda:0)
         plugin = NS(plugin_id="omniduplex_cascade", llm=2, api_tts_stage=5, data_plane=plane,
-                    has_pending_tool_followup=lambda _:False, observe_stage_append=Mock())
+                    has_pending_tool_followup=lambda _:False, observe_stage_append=Mock(), talker_runtime_config=None)
         sends = []
 
         async def start(payload, **options):
@@ -193,8 +219,13 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 state.tts_configuration = {"route":"verified"}
             return asyncio.create_task(asyncio.sleep(0, result=True))
 
+        deployment = NS(model="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", revision="rev")
+        model = NS(model=deployment.model, skip_tokenizer_init=False,
+                   hf_config=NS(talker_config=NS(spk_id={"vivian":0})),
+                   tokenizer="tokenizer",tokenizer_revision="rev",tokenizer_mode="auto")
+        local_pool = NS(stage_vllm_config=NS(model_config=deployment))
         runner = NS(session=session,plugin=plugin,run=NS(closing=False),tasks=NS(),_background_tasks=set(),
-                    stage_port=NS(stage_pools={5:self.pool}),_start_append=start,
+                    stage_port=NS(stage_pools={3:local_pool,5:self.pool}),_start_append=start,
                     model_state=NS(speech_since_commit=True, committed_audio_payload=None),
                     _emit_error=Mock(),_apply_response_create_options=Mock(return_value=None))
         async def send(text, first, final):
@@ -208,11 +239,28 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         runner.model_state.speech_since_commit=False
         await send("requires commit",True,False)
         self.assertFalse(sends)
+        # Regression: deployment config has no skip_tokenizer_init or
+        # hf_config and cannot ever be used as runtime prompt config.
+        await send("本地",True,True)
+        self.assertFalse(sends)
+        self.assertEqual(runner._emit_error.call_args.args[0],"speech_unavailable")
+        self.assertIsNone(plugin.talker_runtime_config)
+        local_pool.stage_vllm_config.model_config=model
         await send("本地",True,True)
         self.assertEqual(sends[-1]["speech_stage"],3)
+        self.assertIs(plugin.talker_runtime_config,model)
+        self.assertNotIn("model_config",sends[-1])
+        self.assertNotIn("talker_runtime_config",sends[-1])
         runner._apply_response_create_options.assert_called_once_with(
             {"conversation":"none","metadata":{"source":"speech","request_id":"notice"}})
         session.active_response_id=None
+        local_pool.stage_vllm_config.model_config=NS(**vars(model))
+        await send("本地",True,True)
+        self.assertEqual(len(sends),1)
+        self.assertEqual(runner._emit_error.call_args.args[0],"speech_unavailable")
+        self.assertIs(plugin.talker_runtime_config,model)
+        # API route remains independent, including when local runtime isn't valid.
+        local_pool.stage_vllm_config.model_config=deployment
         session.runtime_config[TTS_INFO] = {"route":"verified"}
         await send("第一段",True,False)
         self.assertEqual(sends[-1]["speech_stage"],5)
