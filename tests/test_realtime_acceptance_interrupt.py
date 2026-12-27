@@ -109,7 +109,11 @@ class Fixture:
                         if self.fault != "no_partial":
                             await send(event("conversation.item.input_audio_transcription.partial", item_id=iid,
                                              partial_transcript=text, revision=1, discarded=False, content_index=0))
-                    if positive and frames == 10 and self.fault not in ("after_commit", "no_partial"):
+                    if positive and frames == 4 and self.fault == "old_output_budget":
+                        for _ in range(2):
+                            await send(event("response.output_audio.delta", delta=base64.b64encode(b"\1\0"*182100).decode(),
+                                             format="pcm16", sample_rate_hz=24000, **ref))
+                    if positive and frames == 10 and self.fault not in ("after_commit", "no_partial", "old_output_budget"):
                         await send(next_audio)
                         terminal = old[6:]
                         reason = ("semantic_interrupt_accepted" if self.fault == "wrong_reason"
@@ -137,7 +141,11 @@ class Fixture:
                                     await send(e)
                             await send(event("conversation.item.input_audio_transcription.completed", item_id=iid,
                                              transcript=("unexpected" if self.fault == "wrong_final" else POSITIVE)))
-                            for e in voice_events(NEW, sid + "-new"):
+                            new_events = voice_events(NEW, sid + "-new")
+                            if self.fault == "new_output_budget":
+                                new_delta = dict(new_events[4], delta=base64.b64encode(b"\1\0"*182100).decode())
+                                new_events[4:5] = [new_delta, new_delta]
+                            for e in new_events:
                                 await send(e)
                         else:
                             await send(event("conversation.item.input_audio_transcription.partial", item_id=iid,
@@ -229,6 +237,25 @@ class InterruptTests(unittest.IsolatedAsyncioTestCase):
         # The regressed 11+20 sample ACK cannot be 0+0. Cumulative cursor
         # reaches 1ms without claiming physical playback.
         self.assertEqual([n for sid,rid,n in f.acks if rid.endswith("-old")], [0,1,0,1,2])
+        pos = ev.checks["positive_milestones_ms"]
+        neg = ev.checks["negative_milestones_ms"]
+        self.assertLess(pos["first_old_audio_ms"], pos["first_uplink_attempt_ms"])
+        self.assertLessEqual(pos["speech_onset_ms"], pos["first_valid_partial_ms"])
+        self.assertLess(pos["first_valid_partial_ms"], pos["old_cancelled_ms"])
+        self.assertLess(pos["old_cancelled_ms"], pos["input_commit_ms"])
+        self.assertLessEqual(pos["first_new_audio_ms"], pos["new_terminal_ms"])
+        self.assertIsNone(pos["restore_ms"])
+        self.assertLessEqual(neg["input_commit_ms"], neg["restore_ms"])
+        self.assertLessEqual(neg["restore_ms"], neg["old_terminal_ms"])
+        self.assertIsNone(neg["first_new_audio_ms"])
+        self.assertIsNone(neg["old_cancelled_ms"])
+        self.assertLessEqual(pos["first_old_audio_ms"],pos["last_old_audio_ms"])
+        self.assertLessEqual(pos["last_old_audio_ms"],pos["old_terminal_ms"])
+        self.assertLessEqual(pos["first_new_audio_ms"],pos["last_new_audio_ms"])
+        self.assertEqual(ev.checks["positive_fixture_samples"],16000)
+        self.assertGreaterEqual(ev.checks["positive_input_duration_ms"],1000)
+        self.assertEqual(ev.checks["positive_old_audio_samples"],31)
+        self.assertEqual(ev.checks["positive_old_audio_duration_ms"],1.292)
         safe=json.dumps({"checks":ev.checks,"turns":ev.turns})
         for raw in (POSITIVE,NEGATIVE,OLD,NEW,KEY,BASE,"private-semantic-session-"):
             self.assertNotIn(raw, safe)
@@ -269,6 +296,34 @@ class InterruptTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(api.PlanOverBudget):
                     api.prepare(args)
                 self.assertEqual(fake.keys,["Bearer "+KEY]*2)
+
+    async def test_budget_failure_reports_observed_pcm_and_milestones(self):
+        for fault, response in (("old_output_budget", "old"), ("new_output_budget", "new")):
+            with self.subTest(fault=fault):
+                r, ev, f, error = await self._run(fault)
+                self.assertEqual(error.code, "voice_output_budget_exhausted")
+                self.assertFalse(error.blocked)
+                prefix = "positive_" + response
+                self.assertEqual(ev.checks[prefix+"_audio_bytes"],728400 + (22 if response == "old" else 0))
+                self.assertGreater(ev.checks[prefix+"_audio_duration_ms"],15000)
+                marks = ev.checks["positive_milestones_ms"]
+                self.assertIsNotNone(marks["first_"+response+"_audio_ms"])
+                self.assertIsNone(marks[response+"_terminal_ms"])
+                self.assertLessEqual(marks["first_"+response+"_audio_ms"],marks["last_"+response+"_audio_ms"])
+                self.assertEqual(ev.checks["positive_fixture_samples"],16000)
+                self.assertEqual(ev.checks["positive_input_duration_ms"],ev.checks["positive_input_samples_sent"]/16)
+                self.assertIsNotNone(marks["first_valid_partial_ms"])
+                self.assertGreater(ev.checks["positive_input_samples_sent"],0)
+                if response == "old":
+                    self.assertEqual(ev.checks["positive_new_audio_bytes"],0)
+                    self.assertIsNone(marks["old_cancelled_ms"])
+                else:
+                    self.assertEqual(ev.checks["positive_old_audio_bytes"],62)
+                    self.assertLess(marks["old_cancelled_ms"],marks["first_new_audio_ms"])
+                self.assertEqual((r.budget.connections,r.budget.turns,r.budget.response_creates),(1,2,1))
+                serialized=json.dumps(ev.checks)
+                for raw in (POSITIVE, NEGATIVE, OLD, NEW, KEY, BASE, "private-semantic-session-"):
+                    self.assertNotIn(raw, serialized)
 
     async def test_positive_wrong_reason_or_late_pcm_or_bad_final(self):
         for fault, reason in (("wrong_reason","interrupt_wrong_cancel_reason"),
