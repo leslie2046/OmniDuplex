@@ -26,10 +26,13 @@ LEGACY_KEYS = {
 }
 # No-argument suites use the same App roles as the runner. Explicit selections
 # are resolved against actual case IDs by acceptance_key_names below.
-VOICE_CASES = frozenset(("P04", "V01", "V02", "V03"))
+LOCAL_CASES = frozenset(("P04", "V01", "V02", "V03"))
+API_CASES = frozenset(("V02", "V04"))
+VOICE_CASES = LOCAL_CASES | API_CASES
 SUITE_KEYS = {
     "smoke": (KEYS[0],), "concurrency": (KEYS[0],),
     "capacity": (KEYS[0],), "tools": (KEYS[0],),
+    "history": (KEYS[0],), "recovery": (KEYS[0],), "interrupt": (KEYS[2],),
     "protocol": KEYS[:2], "voice": KEYS[1:], "full": KEYS,
 }
 
@@ -38,9 +41,9 @@ def acceptance_key_names(cases):
     names = []
     if set(cases) - VOICE_CASES:
         names.append(KEYS[0])
-    if VOICE_CASES.intersection(cases):
+    if LOCAL_CASES.intersection(cases):
         names.append(KEYS[1])
-    if "V02" in cases:
+    if API_CASES.intersection(cases):
         names.append(KEYS[2])
     return tuple(names)
 
@@ -65,6 +68,10 @@ ACCEPTANCE = {
     "OD_ACCEPTANCE_MAX_CONNECTIONS": "--max-connections",
     "OD_ACCEPTANCE_VOICE_WAV": "--voice-wav",
     "OD_ACCEPTANCE_VOICE_EXPECTED_ASR": "--voice-expected-asr",
+    "OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV": "--interrupt-positive-wav",
+    "OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR": "--interrupt-positive-expected-asr",
+    "OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV": "--interrupt-negative-wav",
+    "OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR": "--interrupt-negative-expected-asr",
 }
 PERFORMANCE = {
     "OD_PERF_PROFILE": "--profile",
@@ -214,7 +221,10 @@ def load_config(kind, *, root=ROOT, environ=None):
         keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":
-            val = str(root / values[name]) if name == "OD_ACCEPTANCE_VOICE_WAV" else values[name]
+            val = str(root / values[name]) if name in {
+                "OD_ACCEPTANCE_VOICE_WAV", "OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV",
+                "OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV",
+            } else values[name]
             args.append(option + "=" + val)
     return TestConfig(tuple(args), keys, report_base)
 

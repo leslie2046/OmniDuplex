@@ -34,9 +34,17 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | Local | Cascade、非流式本地 ASR、本地 Response Judge / LLM / TTS、允许客户端覆盖默认值、播放期间聆听、不绑定 MCP；支持16k语音输入及文本/音频输出。提示词：普通语音问题只用一句简短回答（建议20个汉字以内），要求原样输出时严格照做，不加标点。 |
 | API | Cascade、流式 API ASR、本地 Response Judge、API LLM/TTS；其余配置和提示词与 Local 相同。两组性能对照使用同一音频/提示词和相同客户端限制。 |
 
-仅 smoke/concurrency/capacity/tools 需基础 Key；protocol 需基础+Local；voice 需 Local+API；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
+仅 smoke/concurrency/capacity/tools/history/recovery 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
 
 旧 `.env.test` 迁移：将原来的 `OD_ACCEPTANCE_VOICE_API_KEY`、`OD_ACCEPTANCE_BATCH_API_KEY` 对应到 Local，`OD_ACCEPTANCE_STREAMING_API_KEY` 对应到 API，`OD_ACCEPTANCE_TOOL_API_KEY` 对应到基础 Key。确认所选 App 后删除四行及进程环境中的同名变量。为避免静默换目标，旧项留空或与对应新值相同可通过；相关旧项非空且不一致会报 `env_test_migrate_…`，在任何连接前停止，绝不自动采用旧值。只检查本次所选验收套件相关 Key；性能 runner 始终只读取所选性能 App 的新变量。不要覆盖已有文件或输出真实 Key。
+
+### 独立正确性专项（不改变 Full 的十项）
+
+- **T02 / history**：基础 App，3 次生成、2 连接。已有会话存入并复述随机挑战，明确 close ACK；新会话问相同问题但必须回答未提供校验码，不将原上下文、会话或回应 ID 复用当通过。配置 `OD_ACCEPTANCE_SUITE=history`，其余沿用明确授权及已配置预算。
+- **C02 / capacity**：只有独立、空闲并实际单槽的测试目标才运行，`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=3`。不调整现网容量。
+- **R02 / recovery**：同样必须是独立单槽 staging 目标。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入，仍被拒才在35秒观察窗口后再尝试一次。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
+- **V04 / interrupt**：沿用 API App 的流式 ASR、允许客户端覆盖且支持语义打断，独立 SDK 会话明确协商语义策略；最多4次生成机会、2连接（2次显式 create，另外2次保留自动语音机会预算）。需两份用户授权、不同的16kHz mono PCM16 WAV 0.3–10秒及对应实际转写：`OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR`、`OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR`。正例明确要求停止旧回复并提出新问题（例如“等一下，我有个新问题……”）；负例为附和或请继续（例如“嗯，我在听，请继续。”）。使用实际录音的准确文本，不猜测标准值。两段均应给真实 partial 和仍活跃的旧生成留出时间；没有观察到所需重叠时 BLOCKED、不自动加长提示或补跑。严格验证同一输入的提前取消、新语音回复和负例不中断；仅客户端协议/合成 PCM 证据，不证明物理播放、私有 Judge KEEP/WAIT 分类或量化误断率。真实 fixture 未配置时网络前 BLOCKED。
+- **R01**：故障隔离使用独立离线确定性 fixture（见 VALIDATION），真实 Provider 故障验证仍需专用可安全受控的测试环境；没有通过故意错误密钥或生产注入的在线入口。
 
 其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。`capacity` 专用单槽不能混入 full。
 性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。

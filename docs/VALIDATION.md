@@ -153,6 +153,9 @@ python scripts/realtime-acceptance.py \
 | T01 | 算术 + 多轮历史 | 先正确回答 17+25，再准确复述仅首轮提供的随机校验码；通过 canonical item.added ACK、Response 与内容生命周期、增量及终态精确一致；performance 显式订阅且仅文本无音频/工具 |
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
 | C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
+| T02 | 关闭会话后的历史隔离 | 原连接存入挑战并准确回忆；正常关闭后新会话接入，不再提供挑战，必须精确返回 NONE；无重用旧会话 ID |
+| R02 | 异常断线、实际单槽恢复 | 独立 staging 单槽：先验证真实 capacity_exhausted/1013，随后只异常中断自己的空闲 WS（1006、无 Close ACK）；立即重入，若仍容量拒绝只在35秒有界观察期后再试一次；成功 ACK + close，不主动生成。仅证明客户端可观测恢复，不宣称实际内部租约过期原因 |
+| V04 | 流式语义打断正负对照 | 用两段不同的授权语音、原 API App 的实际流式 ASR：正例要求旧有声生成仍活跃，同输入提交前 partial 后、整段音频送完前公开 semantic_early_interrupt 取消，继续发送并确认同输入最终转写和新有声回复，禁止迟到旧事件；负例要求匹配参考 partial、旧 PCM 持续超过可观察窗口、同输入/回复恢复事件与旧回复正常结束，不产生额外回复；证据不足 BLOCKED，不推断私有 KEEP 或负例被丢弃的最终文本 |
 | P03 | 参数/旧协议拒绝 | 合法文本会话回读；显式 legacy 握手拒绝，无效 session.type、24k input、未知内部参数各独立 1008 拒绝，零生成 |
 | P04 | 静音及 clear | 确认音频格式和 [VAD readback](REALTIME_WIRE.md) 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
 | V01 | 固定语音问答 | 经自然 VAD 只提交一次，ASR final 与固定参考按窄归一化精确相符，严格关联与完整 PCM/转写/终态，不能声称自由回答语义准确 |
@@ -161,7 +164,25 @@ python scripts/realtime-acceptance.py \
 | F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03 另行开发、真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04 新增独立 history/recovery/interrupt 套件，分别预算3轮2连接、0轮4连接上限、4轮2连接；原 Full 十项及预算不变。既有 smoke 通过不覆盖语音和工具专项。
+
+### R01 离线故障隔离（不向真实 Provider 注入故障）
+
+独立 `tests/test_realtime_acceptance_faults.py` 使用进程自有 loopback 与 HTTP MockTransport：
+实际 ApiStageClient、API LLM 流处理、固定上游 Native 失败补丁及 typed projector、实际 Gateway relay
+和验收 Session 串成一次受控故障、同一会话恢复及健康 peer 的证据链；数据库授权/Trace 使用 fixture。
+构造 HTTP 503、收到部分输出后的非法 SSE 等固定故障，要求关联失败终态、无迟到输出、相同 WS 的后续随机校验答复正确。
+无真实 Provider、GPU、账单、用户凭据或生产故障；不把这项离线通过当真实供应商验收。
+原通用 offline-replay 默认运行纯 wire 负例；独立 `provider-fault-fixture` CI job 安装 Console 固定版本依赖、下载 Dockerfile.unified pin 的四个源码文件并运行跨层测试：
+
+```sh
+# 在独立 Python 测试环境安装 Console requirements，并使用固定 pin 源码目录。
+OMNI_R01_GATEWAY_FIXTURE=1 OMNI_WIRE_PINNED_SOURCE=<pinned-vllm_omni-dir> \
+PYTHONPATH=plugins:. python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
+```
+
+R01 不提供真实网络故障注入 CLI；实际 Provider 故障/模型与生产资源恢复仍需另行明确授权的隔离测试环境。
+C03（用户另行安排）与 #322 量化性能保持独立。
 
 ### Full 独立阻塞策略
 
