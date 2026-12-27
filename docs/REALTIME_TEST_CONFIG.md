@@ -66,7 +66,7 @@ python scripts/realtime-performance.py
 
 完整 `full` 在全局安全和预算满足后，会独立标记仅因缺样本、专用凭据或应用前置能力而阻塞的用例，并在确认会话已关闭时继续其他无依赖用例；整套依然 BLOCKED，不自动重试，也不会吞掉真实失败。默认 smoke 及其他专项保留 fail-fast。
 
-每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 包含 report.json、turns.csv、stages.csv、summary.csv。
+每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 保留 report.json、turns.csv、stages.csv、summary.csv，并新增 analysis.csv、milestones.csv，自动按真实缓存/WS/ASR 观测分组。无需调整命令、应用或新增环境变量；旧服务端相关字段缺失则标 unknown，不尝试自动补齐四种状态。
 
 ## 安全与高级用法
 
