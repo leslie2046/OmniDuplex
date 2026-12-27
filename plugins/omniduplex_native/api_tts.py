@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from email.utils import formatdate
 import hmac
 import json
+import logging
 import struct
 import socket
 import ssl
@@ -232,6 +233,7 @@ class TTSTiming:
         self.connection_id = None
         self.reused = None
         self.cache_hit = None
+        self.preconnected = None
 
     def mark(self, name):
         if self.points[name] is None:
@@ -281,10 +283,32 @@ class WebSocketTTS:
     async def open(self, endpoint=None, headers=None):
         if self.reuse_enabled:
             ws = self.connection.pop(self.profile.name, None)
+            if ws is not None and ws.state is State.OPEN and self.reuse_meta.get("preconnected") is True:
+                # READY-only sockets have never accepted text. An unsolicited
+                # frame or remote close before first use is not a valid
+                # synthesis prefix; discard it and connect on demand before
+                # sending any real text. websockets recv cancellation is safe.
+                self.ws = ws  # cancellation now belongs to adapter.cancel()
+                try:
+                    await asyncio.wait_for(ws.recv(), timeout=.001)
+                except TimeoutError:
+                    pass
+                except (WebSocketException, OSError):
+                    await ws.close()
+                    self.ws = ws = None
+                else:
+                    await ws.close()
+                    self.ws = ws = None
+                if ws is None:
+                    logging.getLogger("uvicorn.error").info(
+                        "API TTS preconnect provider=volcengine_seed3 outcome=stale_frame")
             if ws is not None and ws.state is State.OPEN:
                 self.ws = ws
                 self.reused = True
+                preconnected = self.reuse_meta.pop("preconnected", False) is True
+                self.reuse_meta.pop("preconnected_at", None)
                 if self._timing is not None:
+                    self._timing.preconnected = preconnected
                     self._timing.reused = True
                     self._timing.connection_id = self.reuse_meta.get("connection_id")
                 if self._otel is not None:
@@ -303,6 +327,7 @@ class WebSocketTTS:
         connection_id = support_id((headers or {}).get("X-Request-Id")) if self.profile.name == "volcengine_seed3" else uuid4().hex
         if self._timing is not None:
             self._timing.reused = False
+            self._timing.preconnected = False
         self.mark("ws_open_start_ms")
         try:
             self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,

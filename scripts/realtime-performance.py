@@ -116,7 +116,7 @@ GATEWAY_SPANS = {
 WORKER_METRICS = ("worker_first_text_ms", "worker_first_pcm_ms", "worker_text_to_pcm_ms")
 ANALYSIS_METRICS = (*TURN_METRICS, *CLIENT_SPANS, *GATEWAY_SPANS, *WORKER_METRICS)
 CACHE_STATES = ("cold", "warm")
-WS_STATES = ("fresh", "reused")
+WS_STATES = ("fresh", "reused", "preconnected")
 ASR_MODES = ("streaming", "batch", "unknown")
 
 FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end", "unexpected_response", "foreign_response",
@@ -359,6 +359,7 @@ def tts_worker_evidence(stage):
     """
     cache = stage.get("omni_api_tts_config_cache_hit")
     ws = stage.get("omni_api_tts_ws_reused")
+    preconnected = stage.get("omni_api_tts_ws_preconnected")
     first_text = num(stage.get("omni_api_tts_provider_first_text_ms"))
     first_pcm = num(stage.get("omni_api_tts_provider_first_audio_ms"))
     reported = num(stage.get("omni_api_tts_provider_text_to_audio_ms"))
@@ -371,7 +372,7 @@ def tts_worker_evidence(stage):
         elif reported is None:
             reported = calculated
     return {"config_cache": ("warm" if cache else "cold") if type(cache) is bool else "unknown",
-            "provider_ws": ("reused" if ws else "fresh") if type(ws) is bool else "unknown",
+            "provider_ws": ("preconnected" if preconnected is True else "reused" if ws else "fresh") if type(ws) is bool and not (preconnected is True and ws is not True) else "unknown",
             "worker_first_text_ms": first_text, "worker_first_pcm_ms": first_pcm,
             "worker_text_to_pcm_ms": reported}
 
@@ -699,7 +700,7 @@ def analysis_summary(rows):
                 cache_ws[pair].append(r)
             # Report missing known combinations explicitly, not synthetic
             # attempts or zeros. Do not change workload/rounds to fill them.
-            pairs=[(c,w) for c in CACHE_STATES for w in WS_STATES]
+            pairs=[(c,w) for c in CACHE_STATES for w in ("fresh","reused")]
             known_pairs=list(pairs)
             pairs+=sorted(set(cache_ws)-set(pairs))
             observed=[c+"/"+w for c,w in known_pairs

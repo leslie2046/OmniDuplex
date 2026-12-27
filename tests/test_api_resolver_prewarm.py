@@ -101,3 +101,26 @@ class PrewarmTests(unittest.IsolatedAsyncioTestCase):
         cache.invalidate_route(LLM["route"])
         cache.finish_warmup(reservation,temporary.peek_warmed(LLM))
         self.assertIsNone(cache.begin(LLM).entry)
+
+    async def test_seed3_preconnect_only_for_authorized_audio_session(self):
+        from omniduplex_native.api_resolver_prewarm import _preconnect_state,_preconnect_tasks
+        route={**TTS,"model_id":"doubao-seed-tts-3.0"}
+        session=SimpleNamespace(session_id="seed3-ready", config=SimpleNamespace(resolved_modalities=["audio"]),
+            runtime_config={TTS_INFO:route,TTS_PARAMETERS:{"voice":"default"}})
+        actions=[]
+        async def request(payload,path="/session/preconnect"):
+            actions.append((path,payload))
+        with patch.dict("os.environ",{"OMNI_TTS_SEED3_PRECONNECT":"1"}),patch(
+                "omniduplex_native.api_resolver_prewarm._preconnect",side_effect=request),patch(
+                "omniduplex_native.api_resolver_prewarm._warm",new_callable=AsyncMock) as lookup:
+            schedule(session);schedule(session)
+            await asyncio.sleep(0)
+            self.assertEqual(actions,[("/session/preconnect",{"session":"seed3-ready","route":route,
+                                                             "parameters":{"voice":"default"}})])
+            lookup.assert_not_awaited()
+            session.config.resolved_modalities=["text"]
+            schedule(session)
+            await asyncio.sleep(0)
+            self.assertEqual(actions[-1],("/session/preconnect/cancel",{"session":"seed3-ready"}))
+            await close(session)
+            self.assertNotIn(session.session_id,_preconnect_state)

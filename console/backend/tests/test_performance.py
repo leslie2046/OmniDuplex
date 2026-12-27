@@ -294,8 +294,8 @@ def test_completed_round_keeps_cancelled_prefix_and_filters_by_last_end(setup):
 
 def test_api_stage_classification_is_explicit_and_bounded():
     from app.performance import merge_stages
-    from omniduplex_native.tts_performance import CACHE_HIT, WS_REUSED, TEXT, AUDIO, DELAY
-    obs = {CACHE_HIT:True,WS_REUSED:False,TEXT:12,AUDIO:112,DELAY:100}
+    from omniduplex_native.tts_performance import CACHE_HIT, WS_REUSED, WS_PRECONNECTED, TEXT, AUDIO, DELAY
+    obs = {CACHE_HIT:True,WS_REUSED:True,WS_PRECONNECTED:True,TEXT:12,AUDIO:112,DELAY:100}
     target={}
     merge_stages(target, {"5":{**obs,"secret":"not public"},"2":obs,
                           "0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":10,"omni_asr_streaming":False}})

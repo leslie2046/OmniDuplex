@@ -1,8 +1,9 @@
 """Opportunistic configuration warmup over private Unix sockets only.
 
-No provider adapter is constructed; no audio, text, upstream handshake or
-authorization decision is reused. Every actual synthesis/recognition/generation
-still goes through its original fresh authoritative lookup.
+The configuration-only endpoint never constructs a provider adapter. The
+separate, opt-in Seed3 READY-only endpoint is scheduled for authorized audio
+sessions. Every actual synthesis/recognition/generation still goes through its
+original fresh authoritative lookup.
 """
 import asyncio
 import json
@@ -23,6 +24,8 @@ SOCKETS = {"llm": "/run/omniduplex-api/worker/stage.sock",
            "tts": "/run/omniduplex-api/tts/stage.sock"}
 _sessions = {}
 _tasks = set()
+_preconnect_tasks = set()
+_preconnect_state = {}
 
 
 class WarmupEndpoint:
@@ -149,11 +152,83 @@ async def _warm(kind, payload):
         return
 
 
+async def _preconnect(payload, path="/session/preconnect"):
+    try:
+        async with asyncio.timeout(4), httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(uds=SOCKETS["tts"]),
+                timeout=4, trust_env=False, follow_redirects=False) as client:
+            await client.post("http://worker"+path,json=payload)
+    except (httpx.HTTPError,OSError,TimeoutError):
+        pass
+
+
+def _schedule_preconnect(session, routes):
+    from omniduplex_native.api_tts_preconnect import enabled
+    from omniduplex_native.api_tts_routes import TTS_PARAMETERS
+    from omniduplex_native.api_tts_profile import voice_profile
+    if not enabled():
+        return False
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    sid = session.session_id
+    candidate = routes.get("tts")
+    audio = "audio" in getattr(getattr(session,"config",None),"resolved_modalities",())
+    previous = _preconnect_state.get(sid)
+    if not candidate or not audio:
+        if previous is not None:
+            task = previous[1]
+            if not task.done():
+                task.cancel()
+            # The worker discards only unused speculative sockets. Never
+            # terminate a real active response on a modality-only update.
+            _preconnect_state.pop(sid,None)
+            if len(_preconnect_tasks)<MAX_HEAD_INFLIGHT:
+                task=asyncio.create_task(_preconnect({"session":sid},"/session/preconnect/cancel"))
+                _preconnect_tasks.add(task)
+                task.add_done_callback(_preconnect_tasks.discard)
+        return False
+    if voice_profile("volcengine_seed3",candidate["route"]["model_id"]).get("ready_only_preconnect") is not True:
+        return False
+    payload={"session":sid,"route":candidate["route"],"parameters":dict(session.runtime_config.get(TTS_PARAMETERS,{}))}
+    if previous is not None:
+        if previous[0] != payload:
+            # Hot parameters are no longer the same authorized initialization.
+            # Retire the unused socket; use normal foreground resolution for
+            # the new parameters rather than generating another speculative task.
+            previous[1].cancel()
+            if len(_preconnect_tasks)<MAX_HEAD_INFLIGHT:
+                task=asyncio.create_task(_preconnect({"session":sid},"/session/preconnect/cancel"))
+                _preconnect_tasks.add(task)
+                task.add_done_callback(_preconnect_tasks.discard)
+                _preconnect_state[sid]=(payload,task)
+            return False
+        return True
+    if len(_preconnect_tasks)>=MAX_HEAD_INFLIGHT or len(_preconnect_state)>=MAX_SESSIONS:
+        return False
+    task=asyncio.create_task(_preconnect(payload))
+    _preconnect_state[sid]=(payload,task)
+    _preconnect_tasks.add(task)
+    task.add_done_callback(_preconnect_tasks.discard)
+    return True
+
+
+def output_mode_changed(session):
+    from omniduplex_native.api_tts_preconnect import enabled
+    if enabled():
+        _schedule_preconnect(session,_routes(session.runtime_config))
+
+
 def schedule(session):
     # Called solely after committed Native runtime configuration. The
     # server-owned descriptor already passed normal route proof validation.
     # No new work on duplicate ACKs; shed background work instead of queuing.
     routes = _routes(session.runtime_config)
+    if _schedule_preconnect(session,routes):
+        # The Seed3 speculative resolver also warms the configuration, so
+        # avoid a duplicate independent TTS background resolver.
+        routes.pop("tts",None)
     if not routes:
         return
     try:
@@ -177,6 +252,10 @@ def schedule(session):
 
 
 async def close(session):
+    pending = _preconnect_state.pop(session.session_id,None)
+    if pending is not None:
+        pending[1].cancel()
+        await asyncio.gather(pending[1],return_exceptions=True)
     state = _sessions.pop(session.session_id, None)
     if state:
         tasks = tuple(state[1])

@@ -24,10 +24,11 @@ class ConfigTests(unittest.TestCase):
             cfg=load_config("tts_performance",root=root,environ={
                 "OD_TEST_ENDPOINT":"ws://127.0.0.1:8090/v1/realtime",
                 "OD_PERF_PROFILE":"api","OD_PERF_CONCURRENCY":"5","OD_PERF_MAX_TURNS":"5",
-                "OD_PERF_API_KEY":"od_sk_test","OD_PERF_TAIL_MS":"3500"})
+                "OD_PERF_API_KEY":"od_sk_test","OD_PERF_TAIL_MS":"3500","OD_PERF_TTS_READY_WAIT_MS":"500"})
             args=M["parse"](cfg.argv)
             self.assertFalse(args.run)
             self.assertEqual(M["plan"](args)["planned_turns"],5)
+            self.assertEqual(M["plan"](args)["ready_wait_ms"],500)
             self.assertIn("tts-performance",str(args.report_dir))
             self.assertNotIn("od_sk_test",str(cfg.argv))
             args.repeats=2
@@ -45,6 +46,13 @@ class ConfigTests(unittest.TestCase):
         plan=json.loads(result.stdout)
         self.assertEqual(plan["mode"],"dry_run")
         self.assertEqual(plan["plan"]["planned_turns"],8)
+
+    def test_preconnect_classification_is_not_cross_turn_reuse(self):
+        evidence=M["P"]["tts_worker_evidence"]
+        self.assertEqual(evidence({"omni_api_tts_ws_reused":True,"omni_api_tts_ws_preconnected":True})["provider_ws"],"preconnected")
+        self.assertEqual(evidence({"omni_api_tts_ws_reused":True,"omni_api_tts_ws_preconnected":False})["provider_ws"],"reused")
+        self.assertEqual(evidence({"omni_api_tts_ws_reused":False,"omni_api_tts_ws_preconnected":True})["provider_ws"],"unknown")
+        self.assertEqual(evidence({"omni_api_tts_ws_reused":False})["provider_ws"],"fresh")
 
     def test_target_override_requires_key(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +128,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((a["type"],a["committed_ms"]),("playback.ack",2))
                 stages={sid:{"omni_observed_submit_ms":0,"omni_observed_first_ms":10,"omni_observed_finish_ms":20,
                              "omni_codec_recv_ms":0,"omni_api_tts_config_cache_hit":True,
-                             "omni_api_tts_ws_reused":n>0} for sid in M["STAGES"][profile]}
+                             "omni_api_tts_ws_reused":n>0,"omni_api_tts_ws_preconnected":False} for sid in M["STAGES"][profile]}
                 if wrong=="stage":
                     stages["2"]={}
                 await send("console.performance.response",trace={"id":M["P"]["ref"]("stored","response",rid),

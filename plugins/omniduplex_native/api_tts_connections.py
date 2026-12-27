@@ -18,6 +18,8 @@ IDLE_S = {"qwen_audio": 50, "cosyvoice": 50, "volcengine": 30,
           "volcengine_seed3": 30, "vllm": 25}
 MAX_AGE_S = 300
 MAX_IDLE = 64
+PRECONNECTED_IDLE_S = 10
+MAX_PRECONNECT = 6
 CLOSED_TTL_S = 120
 MAX_CLOSED = 256
 
@@ -45,6 +47,7 @@ class Lease:
     born: float = 0
     provider: str | None = None
     scope: bytes | None = None
+    pending_preconnect: asyncio.Task | None = None
 
 
 @dataclass
@@ -63,6 +66,7 @@ class SessionConnections:
         self.max_idle = max_idle
         self.idle = OrderedDict()
         self.active = {}
+        self.preparing = {}
         self.closed = OrderedDict()
         self.stopping = False
 
@@ -97,13 +101,23 @@ class SessionConnections:
             previous.valid = False
         lease = Lease(session, born=self.now())
         active.add(lease)
+        # Foreground starts immediately and performs its own authoritative
+        # resolver check. Cancel a speculative handshake instead of creating
+        # a second upstream socket while it is still being established.
+        pending = self.preparing.get(session)
+        if pending is not None:
+            if not pending.cancelling():
+                pending.cancel()
+            lease.pending_preconnect = pending
         return lease
 
     def _expired(self, entry):
         now = self.now()
         if now - entry.born >= MAX_AGE_S:
             return "age"
-        if now - entry.stored >= IDLE_S.get(entry.provider, 0):
+        ttl = PRECONNECTED_IDLE_S if entry.meta.get("preconnected") is True else IDLE_S.get(entry.provider, 0)
+        since = entry.meta.get("preconnected_at", entry.stored) if entry.meta.get("preconnected") is True else entry.stored
+        if now - since >= ttl:
             return "idle"
         if not all(ws.state is State.OPEN for ws in entry.pool.values()):
             return "remote_closed"
@@ -111,6 +125,12 @@ class SessionConnections:
 
     async def take(self, lease, provider, scope):
         lease.provider, lease.scope = provider, scope
+        if lease.pending_preconnect is not None:
+            # Usually the cancellation has finished during the independent
+            # authorization lookup. Never wait for speculative resolution or
+            # init to succeed; just join its cleanup before opening a socket.
+            await asyncio.gather(lease.pending_preconnect, return_exceptions=True)
+            lease.pending_preconnect = None
         # Pop synchronously before any await to avoid lending the same socket.
         entry = self.idle.pop(lease.session, None) if lease.valid else None
         if entry:
@@ -119,7 +139,8 @@ class SessionConnections:
                 await self._close(entry.pool, entry.provider, reason, entry.meta)
             else:
                 lease.pool, lease.meta, lease.born = entry.pool, entry.meta, entry.born
-                logger.info("API TTS pool provider=%s action=reuse", provider)
+                logger.info("API TTS pool provider=%s action=%s", provider,
+                            "preconnected" if entry.meta.get("preconnected") is True else "reuse")
         if not lease.pool:
             lease.born = self.now()
             if provider in IDLE_S:
@@ -155,6 +176,47 @@ class SessionConnections:
             entry = self.idle.pop(lease.session)
             await self._close(entry.pool, entry.provider, "request_failed", entry.meta)
 
+    async def preconnect(self, session, prepare, *, limit=MAX_PRECONNECT):
+        """Reserve only spare speculative slots; never evict a real connection."""
+        self._forget_closed()
+        count = len(self.preparing) + sum(e.meta.get("preconnected") is True for e in self.idle.values())
+        if (self.stopping or session in self.closed or session in self.active
+                or session in self.idle or session in self.preparing
+                or count >= MAX_PRECONNECT or count + sum(map(len,self.active.values())) >= limit
+                or len(self.idle) >= self.max_idle):
+            return "skipped"
+        task = asyncio.current_task()
+        self.preparing[session] = task
+        entry = None
+        try:
+            entry = await prepare()
+            if entry is None:
+                return "unsupported"
+            if (self.stopping or session in self.closed or session in self.active
+                    or session in self.idle or len(self.idle) >= self.max_idle or self._expired(entry)):
+                return "stale"
+            self.idle[session] = entry
+            entry = None
+            return "ready"
+        finally:
+            try:
+                if entry is not None:
+                    await self._close(entry.pool, entry.provider, "preconnect_stale", entry.meta)
+            finally:
+                if self.preparing.get(session) is task:
+                    self.preparing.pop(session, None)
+
+    async def cancel_preconnect(self, session):
+        pending = self.preparing.get(session)
+        if pending is not None:
+            if not pending.cancelling():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        entry = self.idle.get(session)
+        if entry is not None and entry.meta.get("preconnected") is True:
+            self.idle.pop(session)
+            await self._close(entry.pool, entry.provider, "preconnect_cancelled", entry.meta)
+
     async def sweep(self):
         self._forget_closed()
         expired = []
@@ -171,6 +233,7 @@ class SessionConnections:
         self.closed.move_to_end(session)
         while len(self.closed) > MAX_CLOSED:
             self.closed.popitem(last=False)
+        await self.cancel_preconnect(session)
         entry = self.idle.pop(session, None)
         waiters = []
         for lease in list(self.active.get(session, ())):
@@ -190,5 +253,5 @@ class SessionConnections:
 
     async def shutdown(self):
         self.stopping = True
-        for session in list(set(self.active) | set(self.idle)):
+        for session in list(set(self.active) | set(self.idle) | set(self.preparing)):
             await self.close_session(session)

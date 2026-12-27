@@ -326,6 +326,7 @@ def parse(argv):
                          ("max-output-seconds",15),("timeout",30)):
         parser.add_argument("--"+name,type=int,default=default)
     parser.add_argument("--trace-grace",type=float,default=2)
+    parser.add_argument("--ready-wait-ms",type=int,default=0)
     parser.add_argument("--report-dir",type=Path)
     parser.add_argument("--run",action="store_true")
     parser.add_argument("--confirm-test-target",action="store_true")
@@ -337,7 +338,8 @@ def parse(argv):
     if not (1<=len(args.concurrency)<=8 and len(set(args.concurrency))==len(args.concurrency)
             and all(1<=v<=16 for v in args.concurrency) and 1<=args.repeats<=50 and 0<=args.warmup<=5
             and 1<=args.max_turns<=1000 and 10<=args.max_run_seconds<=7200
-            and 1<=args.max_output_seconds<=120 and 5<=args.timeout<=120 and .1<=args.trace_grace<=10):
+            and 1<=args.max_output_seconds<=120 and 5<=args.timeout<=120 and .1<=args.trace_grace<=10
+            and 0<=args.ready_wait_ms<=2000):
         parser.error("invalid benchmark bounds")
     if args.run and (not args.confirm_test_target or not args.report_dir or args.report_dir.exists()):
         parser.error("real run requires explicit confirmation and new report directory")
@@ -351,7 +353,7 @@ def plan(args):
     require(connections<=64 and turns<=args.max_turns,"turn_budget_exceeded")
     return {"profiles":list(profiles),"concurrency":args.concurrency,"repeats":args.repeats,"warmup":args.warmup,
             "planned_connections":connections,"planned_turns":turns,"fixed_text_chars_per_turn":sum(map(len,PARTS)),
-            "parts":len(PARTS),"cadence_ms":int(CADENCE*1000),"output_rate":RATE,
+            "parts":len(PARTS),"cadence_ms":int(CADENCE*1000),"output_rate":RATE,"ready_wait_ms":args.ready_wait_ms,
             "max_received_audio_seconds_per_turn":args.max_output_seconds,"max_run_seconds":args.max_run_seconds,
             "cost_boundary":"bounded stimulus count only; actual billing may differ; no retry",
             "workload":"direct_speech_synchronized_closed_loop","route_identity":"operator_configured_not_verified"}
@@ -377,6 +379,8 @@ async def matrix(args,keys,rows):
             subset=[r for r in rows if r["requested_concurrency"]==c and r["profile"]==profile]
             try:
                 admission=await asyncio.gather(*(open_one(i,client) for i,client in enumerate(clients)))
+                if active and not fatal and args.ready_wait_ms:
+                    await asyncio.sleep(args.ready_wait_ms/1000)
                 for n in range(args.warmup+args.repeats):
                     go=time.monotonic()+.05
                     tasks=[]
