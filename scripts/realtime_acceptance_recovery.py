@@ -34,11 +34,13 @@ async def history_isolation(runner, ev, api):
                      distinct_session_confirmed=True)
 
 
-async def _slot_probe(runner, ev, api):
-    """One bounded admission attempt. True only after a normal close ACK.
+async def _slot_probe(runner, ev, api, *, after_drop=False):
+    """One bounded admission attempt, classified by observed rejection layer.
 
-    The one legitimate negative outcome is the same Gateway capacity error
-    and 1013 close required by C02. Any other error/rejection is not proof.
+    The contention precondition is strictly Gateway capacity error + 1013 as
+    in C02. Only after our intentional abnormal disconnect may an exact
+    one-session Native Head exhaustion be a temporary occupied-slot outcome.
+    Neither rejection is recovery; a fresh admitted session must close normally.
     """
     from websockets.exceptions import ConnectionClosed
 
@@ -62,13 +64,23 @@ async def _slot_probe(runner, ev, api):
             failure = exc
         if failure is not None:
             new_errors = ev.server_errors[errors_before:]
-            expected = (isinstance(failure, api.CheckError) and failure.code == "server_error"
-                        and probe.session_id is None and len(new_errors) == 1
-                        and new_errors[0]["code"] == "capacity_exhausted")
-            if expected:
-                await ws.wait_closed()
-                api.require(ws.close_code == 1013, "unexpected_capacity_close")
-                return False
+            if (isinstance(failure, api.CheckError) and failure.code == "server_error"
+                    and probe.session_id is None and len(new_errors) == 1
+                    and new_errors[0].get("phase") == "session_update"):
+                error = new_errors[0]
+                if error["code"] == "capacity_exhausted":
+                    await ws.wait_closed()
+                    api.require(ws.close_code == 1013, "unexpected_capacity_close")
+                    return "gateway"
+                if (after_drop and error["code"] == "resource_exhausted"
+                        and error.get("capacity_scope") == "head"
+                        and error.get("capacity_limit") == 1):
+                    # Session.receive only derives these fields from Native's
+                    # exact bounded duplex_session_capacity_exhausted message.
+                    # Gateway admission may have released before Native's
+                    # resumable detached session. No session was acquired;
+                    # runner.open closes this rejected transport on exit.
+                    return "head"
             if probe.session_id is not None and ws.close_code is None:
                 try:
                     await probe.graceful_close(aborting=True)
@@ -76,7 +88,7 @@ async def _slot_probe(runner, ev, api):
                     pass
             raise failure
         await probe.graceful_close()
-        return True
+        return "admitted"
 
 
 async def detached_slot_recovery(runner, ev, api):
@@ -88,8 +100,8 @@ async def detached_slot_recovery(runner, ev, api):
         # Verify actual single-slot contention BEFORE purposely dropping a
         # connection. If the operator pointed at a larger target, close both
         # ordinary leases and stop without abnormal disconnect.
-        admitted = await _slot_probe(runner, ev, api)
-        api.require(not admitted, "single_slot_precondition_not_observed", blocked=True)
+        precondition = await _slot_probe(runner, ev, api)
+        api.require(precondition == "gateway", "single_slot_precondition_not_observed", blocked=True)
         ev.checks["occupied_slot_rejected"] = True
         # No unsolicited response/audio is permitted during the idle owner
         # interval either; do not hide model activity by aborting the socket.
@@ -106,12 +118,15 @@ async def detached_slot_recovery(runner, ev, api):
         ev.checks["abnormal_disconnect_observed"] = True
     # Exactly one immediate probe. If capacity is still held, exactly one
     # scheduled late observation, not an unbounded reconnect loop.
-    admitted = await _slot_probe(runner, ev, api)
-    ev.checks["first_post_drop_admitted"] = admitted
-    if not admitted:
+    first = await _slot_probe(runner, ev, api, after_drop=True)
+    ev.checks["first_post_drop_admitted"] = first == "admitted"
+    if first != "admitted":
+        ev.checks["first_post_drop_rejection_scope"] = first
         await asyncio.sleep(max(0, started + RECOVERY_WAIT_SECONDS - time.monotonic()))
-        admitted = await _slot_probe(runner, ev, api)
-        api.require(admitted, "slot_not_released_within_recovery_window")
+        late = await _slot_probe(runner, ev, api, after_drop=True)
+        if late != "admitted":
+            ev.checks["late_post_drop_rejection_scope"] = late
+        api.require(late == "admitted", "slot_not_released_within_recovery_window")
         mode = "deferred_release"
     else:
         mode = "first_probe"
