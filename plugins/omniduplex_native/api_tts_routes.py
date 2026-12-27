@@ -10,7 +10,7 @@ import httpx
 
 from omniduplex_native.api_routes import route_descriptor, verify
 from omniduplex_native.api_tts import TTSError, settings_from_config
-from omniduplex_native.tts_route_parameters import parameter_digest
+from omniduplex_native.tts_route_parameters import parameter_digest, TTS_COMPACT_HEADER, compact_voice_header
 
 TTS_FIELD = "omniduplex_tts_route_proof"
 TTS_INFO = "omniduplex_api_tts_route"
@@ -57,7 +57,7 @@ class TTSResolver:
             raise ValueError("Invalid TTS resolver configuration")
         self.endpoint, self.token = endpoint, token
 
-    async def select(self, value, http, *, timing=None):
+    async def select(self, value, http, *, timing=None, compact=False, requested_voice=None):
         # httpcore trace events carry transport metadata. Map only fixed
         # lifecycle names; never inspect or log the trace info object.
         trace_marks = {
@@ -78,8 +78,11 @@ class TTSResolver:
             route = descriptor(value)
             if timing is not None:
                 timing.mark("resolver_http_start_ms")
+            headers = {"Authorization": "Bearer " + self.token}
+            if compact:
+                headers[TTS_COMPACT_HEADER] = compact_voice_header(requested_voice)
             async with asyncio.timeout(3), http.stream("POST", self.endpoint, json=route,
-                    headers={"Authorization":"Bearer " + self.token},
+                    headers=headers,
                     extensions={"trace": trace} if timing is not None else None) as response:
                 if timing is not None:
                     timing.mark("resolver_headers_ms")
@@ -103,11 +106,25 @@ class TTSResolver:
             if timing is not None:
                 timing.mark("resolver_json_ms")
             config = result["config"]
-            env, voices = config["env"], config["voices"]
-            if (result["descriptor"] != route or env["OMNI_TTS_API_MODEL"] != route["model_id"]
-                    or not isinstance(voices, list) or any(not isinstance(voice, str) for voice in voices)):
+            env = config["env"]
+            if result["descriptor"] != route or env["OMNI_TTS_API_MODEL"] != route["model_id"]:
                 raise ValueError("Invalid TTS route response")
             selected = settings_from_config(env)
+            chosen = selected[1] if requested_voice is None else requested_voice
+            if compact and set(config) == {"env", "voice"}:
+                if not isinstance(config["voice"], str) or config["voice"] != chosen:
+                    raise ValueError("Invalid TTS voice confirmation")
+                voices = [config["voice"]]
+            elif set(config) == {"env", "voices"}:
+                # Old Console ignores the compact header. Verify membership
+                # normally; no retry / fallback on an authentication failure.
+                voices = config["voices"]
+                if not isinstance(voices, list) or any(not isinstance(v, str) for v in voices):
+                    raise ValueError("Invalid TTS route response")
+                if compact and chosen not in voices:
+                    raise ValueError("Unsupported TTS voice")
+            else:
+                raise ValueError("Invalid TTS route response")
             if timing is not None:
                 timing.resolver(result.get("timings"))
                 timing.mark("resolver_validated_ms")

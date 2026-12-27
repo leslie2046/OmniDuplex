@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from .api_binding import managed_route_config
+from omniduplex_native.tts_route_parameters import TTS_COMPACT_HEADER, compact_voice_selection
 
 PATH = "/internal/omniduplex/api-llm/resolve"
 MAX_BODY = 4096
@@ -17,13 +18,16 @@ MAX_BODY = 4096
 def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_config, token=None, tts_timing=False):
     api = APIRouter(include_in_schema=False)
 
-    def lookup(descriptor, queued, timings):
+    def lookup(descriptor, queued, timings, compact, voice):
         started = monotonic()
         if tts_timing:
             timings["resolver_queue_ms"] = round((started - queued) * 1000)
         with Session(engine) as db:
-            result = (lookup_config(db, cfg, descriptor, timings=timings) if tts_timing
-                      else lookup_config(db, cfg, descriptor))
+            if tts_timing:
+                options = {"compact": True, "requested_voice": voice} if compact else {}
+                result = lookup_config(db, cfg, descriptor, timings=timings, **options)
+            else:
+                result = lookup_config(db, cfg, descriptor)
         finished = monotonic()
         if tts_timing:
             timings["resolver_lookup_ms"] = round((finished - started) * 1000)
@@ -48,13 +52,20 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
                     return Response(status_code=413)
                 raw.extend(chunk)
             descriptor = json.loads(raw)
+            compact_headers = request.headers.getlist(TTS_COMPACT_HEADER)
+            compact = tts_timing and bool(compact_headers)
+            voice = None
+            if compact:
+                if len(compact_headers) != 1:
+                    raise ValueError
+                voice = compact_voice_selection(compact_headers[0])
         except (ValueError, TypeError, RecursionError):
             return Response(status_code=400)
         timings = {}
         queued = monotonic()
         if tts_timing:
             timings["resolver_server_input_ms"] = round((queued - entered) * 1000)
-        config, finished = await run_in_threadpool(lookup, descriptor, queued, timings)
+        config, finished = await run_in_threadpool(lookup, descriptor, queued, timings, compact, voice)
         if tts_timing:
             timings["resolver_server_return_ms"] = round((monotonic() - finished) * 1000)
         if config is None:
