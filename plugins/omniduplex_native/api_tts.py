@@ -19,6 +19,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.protocol import State
 
+from omniduplex_native.tts_text import SpeechText
 from omniduplex_native.provider_observation import ProviderObservation, safe_code, explicit_error_message, attach_error_detail, support_id
 from omniduplex_native.api_tts_profile import (
     MAX_TEXT, RATE, parameter_rules, provider_catalog, resolve_parameters, voice_profile,
@@ -799,6 +800,7 @@ class ResponseTTS:
         self.primary, self.fallback = primary, fallback
         self.queue = asyncio.Queue(maxsize=8)
         self.text_size = 0
+        self.speech = SpeechText()
 
     def start(self, *, audio, metric):
         self.worker = asyncio.create_task(self.run(audio, metric))
@@ -807,9 +809,12 @@ class ResponseTTS:
         self.text_size += len(text)
         if self.text_size > MAX_TEXT:
             raise TTSError("TTS response exceeds text limit")
-        await self.put(text)
+        if spoken := self.speech.feed(text):
+            await self.put(spoken)
 
     async def send_eof(self):
+        if tail := self.speech.feed("", final=True):
+            await self.put(tail)
         await self.put(None)
 
     async def put(self, item):

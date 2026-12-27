@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+from omniduplex_native.tts_text import SpeechText, spoken_text
 from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
 from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, route_native_append, submit_append
 
@@ -32,7 +33,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             "vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts": NS(
                 stage1_tts_text=lambda _, out, **kw: out.text, _note_talker_handoff=lambda *_: None),
             "vllm_omni.model_executor.stage_input_processors.aura_omni": NS(
-                _speech_text=lambda s: s.removeprefix("<|respond|>"),
+                _speech_text=lambda s, *, incremental: s.removeprefix("<|respond|>"),
                 is_control_text_prefix=lambda s: "<|respond|>".startswith(s),
                 is_effectively_silent=lambda s: s == "<|silent|>"),
         })
@@ -61,6 +62,79 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(u.request_id == "turn" for u in updates))
         ids = info["input_stream"]["token_ids"] + sum([u.token_ids for u in updates], [])
         self.assertEqual(bytes(ids).decode(), "你好。 第二句")
+
+    def test_native_markup_and_emoji_do_not_start_or_revise_talker(self):
+        for aura in (False, True):
+            self.req.streaming.bridge_states.clear()
+            self.assertIsNone(self.feed("🌳**", aura=aura))
+            first = self.feed("🌳**你", aura=aura)
+            self.assertEqual(first.output.text, "你")
+            self.assertEqual(bytes(first.output.omniduplex_input_ids).decode(), "你")
+            second = self.feed("🌳**你好**。", aura=aura)
+            self.assertEqual(bytes(second.token_ids).decode(), "好。")
+            self.assertIsNone(self.feed("🌳**你好**。👩", aura=aura))
+            self.assertEqual(self.feed("🌳**你好**。👩‍💻", True, aura=aura), Append([], True))
+
+    def test_initial_indented_code_is_not_spoken(self):
+        self.assertIsNone(self.feed("    print(1)"))
+        self.assertEqual(self.feed("    print(1)\n\n正文").output.text, "正文")
+
+    def test_table_and_fenced_code_never_reach_native_tokens(self):
+        for aura in (False, True):
+            self.req.streaming.bridge_states.clear()
+            source = "## 提醒\n|名称|价格|\n|---|---|\n|水|3|\n```py\nprint(1)\n```\n记得带伞。"
+            tokens = []
+            for n in range(1, len(source) + 1):
+                plan = self.feed(source[:n], final=n == len(source), aura=aura)
+                if plan is not None:
+                    tokens.extend(plan.token_ids if isinstance(plan, Append) else plan.output.omniduplex_input_ids)
+            self.assertEqual(bytes(tokens).decode(), "提醒\n记得带伞。")
+
+    def test_no_speech_and_emoji_only_final(self):
+        def api(text, final):
+            return plan_api(2, NS(text=text, finished=final), self.req, llm=2)
+        self.assertIsNone(api("🍀", False))
+        self.assertIsNone(api("🍀🇨🇳", True))
+        self.req.streaming.bridge_states.clear()
+        self.assertEqual(api("🌳早", False).output.text, "早")
+        self.assertEqual(api("🌳早☕", True), SpeechUpdate("turn", "", True))
+
+    def test_markdown_across_arbitrary_boundaries(self):
+        for text, expected in [
+            ("## **标题** 🥳\n> - 试试 ~~热茶~~ 和 `代码`。", "标题\n试试 热茶 和 代码。"),
+            ("看[官网](https://example.org/a(b))和![示意图](a.png)。", "看官网和示意图。"),
+            ("- **价格** -3.5，C#、foo_bar、100%。", "价格 -3.5，C#、foo_bar、100%。"),
+            ("```python\nprint(123)\n```", ""),
+            ("👩🏽‍💻今天🇨🇳喝☕️茶❤️", "今天喝茶"),
+        ]:
+            self.assertEqual(spoken_text(text), expected)
+            for split in range(len(text)+1):
+                stream = SpeechText(markdown=True)
+                result = stream.feed(text[:split]) + stream.feed(text[split:], final=True)
+                self.assertEqual(result.strip(), expected, (text, split))
+        self.assertEqual(spoken_text("1️⃣#️⃣*️⃣"), "")
+        self.assertEqual(spoken_text("版本 123 #1", markdown=False), "版本 123 #1")
+
+    def test_display_stream_keeps_markup_emoji_and_html(self):
+        with patch.dict(sys.modules, {
+            "vllm_omni.engine.duplex.contracts": NS(duplex_resource_request_belongs_to_session=None,
+                                                   duplex_turn_id_from_request_id=lambda _: 1),
+            "vllm_omni.engine.duplex.plugin": NS(DuplexDataPlane=object),
+            "vllm_omni.outputs.duplex": NS(get_duplex_output_decision=lambda _: None),
+            "omniduplex_native.tool_parser": NS(extract_native_calls=lambda *_: []),
+        }):
+            from omniduplex_native.projection import CascadeDataPlane
+            plane = CascadeDataPlane(None)
+            for rid, source in (("rich", "**喝茶**<br>☕"), ("silent", "🌳☕"),
+                                ("tables", "|表头|\n|---|\n|值|\n```py\n代码\n```")):
+                plane.set_request(rid, ("text", "audio"), [])
+                events = []
+                for n in range(1, len(source)+1):
+                    output = NS(request_id=rid, stage_id=2, finished=n == len(source), text=source[:n])
+                    events.extend(plane.project_output(output, None))
+                self.assertEqual("".join(e.get("text", "") for e in events), source)
+                self.assertEqual(plane.requests[rid].text, source)
+                self.assertEqual(sum(bool(e.get("end_of_turn")) for e in events), int(rid != "rich"))
 
     def test_tools_and_empty_eof(self):
         self.assertIsNone(self.feed("<think>hidden"))

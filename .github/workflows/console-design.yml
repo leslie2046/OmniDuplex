@@ -7,6 +7,7 @@ on:
       - 'plugins/omniduplex_native/api_tts_profile.py'
       - 'plugins/omniduplex_native/tts_providers.yaml'
       - 'plugins/omniduplex_native/api_tts.py'
+      - 'plugins/omniduplex_native/tts_text.py'
       - 'Dockerfile.console*'
       - 'deploy/console/**'
       - 'docker-compose.console.yml'
