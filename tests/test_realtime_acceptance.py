@@ -301,20 +301,45 @@ class Fixture:
                 if self.fault!="c03_peer_finishes_early":
                     await asyncio.sleep(.04)
                 cancelled=self.fault=="c03_cancel_everyone"
+        guarded=(a and isinstance(self.fault,str) and self.fault.startswith("c03_guarded"))
+        if self.fault=="c03_guarded_race" and a:
+            cancelled=False
+        if self.fault=="c03_guarded_peer" and not a:
+            guarded=True
         text=prefix
-        if not cancelled:
+        if guarded:
+            # The actual Gateway guard suppresses streaming/part/output-item
+            # events after explicit cancel; terminal snapshots may include
+            # a newly formed (not forwarded) suffix.
+            text=answer[:16] if cancelled else answer
+        elif not cancelled:
             text=answer
             await emit("response.output_text.delta",response_id=(self.c03_a_response if
                        not a and self.fault=="c03_foreign_peer" else rid),item_id=out_id,delta=answer[8:])
         status="cancelled" if cancelled else "completed"
-        await emit("response.output_text.done", response_id=rid,item_id=out_id,text=text)
-        await emit("response.content_part.done",response_id=rid,item_id=out_id,part={"type":"text","text":text})
+        if not guarded:
+            await emit("response.output_text.done", response_id=rid,item_id=out_id,text=text)
+            await emit("response.content_part.done",response_id=rid,item_id=out_id,part={"type":"text","text":text})
         item={**item,"status":("completed" if cancelled and self.fault=="c03_wrong_item_status" else status),
               "content":[{"type":"output_text","text":text}]}
-        await emit("response.output_item.done",response_id=rid,item=item)
-        await emit("conversation.item.done",item=item)
-        details={"type":"cancelled","reason":"semantic_early_interrupt" if self.fault=="c03_wrong_reason" else "client_cancelled"} if cancelled else None
-        await emit("response.done",response={"id":rid,"status":status,"status_details":details,"output":[item]})
+        if not guarded:
+            await emit("response.output_item.done",response_id=rid,item=item)
+        if guarded and a and self.fault=="c03_guarded_bad_prefix":
+            item={**item,"content":[{"type":"output_text","text":"invalid prefix"}]}
+        if not (guarded and a and self.fault=="c03_guarded_missing_item"):
+            await emit("conversation.item.done",item=item)
+        if guarded and a and self.fault=="c03_guarded_late_delta":
+            await emit("response.output_text.delta",response_id=rid,item_id=out_id,delta="late")
+        output=item
+        if guarded and a and self.fault=="c03_guarded_bad_snapshot":
+            output={**item,"content":[{"type":"output_text","text":"different"}]}
+        if guarded and a and self.fault=="c03_guarded_foreign_item":
+            output={**item,"id":"foreign"}
+        if guarded and a and self.fault=="c03_guarded_bad_status":
+            output={**item,"status":"completed"}
+        details={"type":"cancelled","reason":"semantic_early_interrupt" if self.fault in
+                 ("c03_wrong_reason","c03_guarded_wrong_reason") else "client_cancelled"} if cancelled else None
+        await emit("response.done",response={"id":rid,"status":status,"status_details":details,"output":[output]})
         if a:
             self.c03_cancelled.set()
             self.c03_a_finished.set()
@@ -637,6 +662,29 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 elif fault=="c03_peer_finishes_early":
                     self.assertEqual(fixture.c03_cancel_count,1)
                     self.assertFalse(row["checks"].get("peer_output_after_cancel",False))
+
+    async def test_c03_actual_guarded_terminal_requires_exact_correlated_snapshots(self):
+        for fault,expected in (("c03_guarded_valid","PASS"),("c03_guarded_race","BLOCKED"),
+                ("c03_guarded_peer","FAIL"),("c03_guarded_bad_prefix","FAIL"),
+                ("c03_guarded_bad_snapshot","FAIL"),("c03_guarded_foreign_item","FAIL"),
+                ("c03_guarded_missing_item","FAIL"),("c03_guarded_bad_status","FAIL"),
+                ("c03_guarded_wrong_reason","FAIL"),("c03_guarded_late_delta","FAIL")):
+            with self.subTest(fault=fault):
+                fixture=Fixture(fault=fault)
+                code,report=await self.run_fixture(fixture,"--suite","cancel",
+                    "--max-turns","3","--max-connections","2","--timeout","4")
+                row=report["cases"][0]
+                self.assertEqual(row["status"],expected,row)
+                self.assertEqual(fixture.c03_cancel_count,1)
+                self.assertLessEqual(fixture.requests,3)
+                if expected=="PASS":
+                    self.assertEqual(code,0)
+                    self.assertTrue(row["checks"]["peer_output_after_cancel"])
+                    self.assertTrue(row["checks"]["cancelled_session_recovered"])
+                    self.assertEqual(sum(t.get("gateway_guarded_cancel_terminal",False)
+                                         for t in row["turns"]),1)
+                elif expected=="BLOCKED":
+                    self.assertEqual(row["reason"],"c03_cancel_ack_not_observed")
 
     async def test_c03_unified_evidence_gap_cleanly_continues_but_not_pass(self):
         from scripts import realtime_acceptance_aggregate as aggregate

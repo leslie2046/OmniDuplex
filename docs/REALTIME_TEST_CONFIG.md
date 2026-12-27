@@ -112,3 +112,5 @@ V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真�
 ### C03 并发取消（已实现，待真实验收）
 
 统一 all 自动运行 C03，复用既有基础测试 App/SDK Key、仅文本及允许客户端覆盖，无额外 Key/录音/定速 TTS。必须为独占 staging、至少两路会话容量。脚本请求每轮最多192输出 token（这是客户端请求，不代表实际供应商账单上限），最多3轮/2连接、无重试。双路分别收到非空、已关联的文本增量后立即只对 A 的 response_id 发 cancel；A 必须收到实际 Native 的 client_cancelled 终态，逐个校验取消时部分文本/终态与原 response/item，B 必须在 A 取消确认后继续同一原回复的非空增量并精确答完，A 同一 WebSocket 再次精确回答新校验码。两路完整生命周期与有限迟到输出窗口、后续旧ID围栏；不声称GPU调度或物理音频播放。无实际重叠或取消后 peer 增量证据时 BLOCKED，不因已有 response.created 而 PASS；仅已确认两路关闭、没有未知错误、所有尝试均有严格终态的一般证据不足可继续后续独立 all 项。独立 suite=cancel 可调试，仍需同一授权和3轮/2连接预算。未对真实模型实际执行。
+
+C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：一旦已发送关联 A response_id 的 cancel，Gateway 会过滤后续 granular `response.output_text.*` / `response.content_part.*` / `response.output_item.*`，仍转发原 `conversation.item.done` 与 `response.done`。因此仅已观察有效输出且确已定向取消的 A 接受这一终态组合；要求同一原 item/response、相互完全一致的终态快照、实际文本为已观察前缀的合法延伸、明确取消原因、无后续增量。B、恢复问答及普通回复仍严格要求完整生命周期。取消与正常完成竞态只能 BLOCKED，不能 PASS；报告以 `gateway_guarded_cancel_terminal` 布尔值标记这一合法投影。

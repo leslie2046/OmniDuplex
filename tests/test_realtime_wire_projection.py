@@ -155,11 +155,14 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         # C03 parser used by the concurrent socket verifier. This confirms
         # cancelled text snapshots and status_details rather than inventing them.
         from scripts.realtime_acceptance_cancel import Probe
+        from console.backend.app.shared_session import SharedSession
+        guard=SharedSession()
         state=projector.RealtimeProjectionState("cancel-pinned-session")
         queue=asyncio.Queue()
         async def send_cancel(raw):
             event=json.loads(raw)
             gateway.normalize_upload(event)
+            self.assertTrue(guard.upload(event))
             if event["type"]=="conversation.item.create":
                 item={**event["item"],"status":"completed"}
                 typed=projector.project_internal_event(state,{"type":"conversation.item.created","item":item})
@@ -170,11 +173,18 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
                     "response_id":"cancel-pinned-response","text":"hello","audio":""})
             elif event["type"]=="response.cancel":
                 self.assertEqual(event["response_id"],"cancel-pinned-response")
-                typed=projector.project_internal_event(state,{"type":"audio.cancelled",
+                # Some model text can arrive after the client cancel goes to
+                # Gateway but before Native's cancellation fence is applied.
+                # Real SharedSession suppresses this delta; the terminal
+                # item snapshots still contain the exact generated prefix.
+                typed=projector.project_internal_event(state,{"type":"response.output_audio.delta",
+                    "response_id":event["response_id"],"text":" world","audio":""})
+                typed+=projector.project_internal_event(state,{"type":"audio.cancelled",
                     "response_id":event["response_id"],"reason":"client_cancelled","committed_ms":0})
             else:
                 self.fail("unexpected cancellation probe request")
-            await publish([frame.to_realtime() for frame in typed])
+            public=[frame.to_realtime() for frame in typed]
+            await publish([e for e in public if guard.download(e)])
         r=Box(budget=runner["Budget"](1,1),responses=set(),anonymous=lambda value:"anonymous")
         evidence=runner["Evidence"]()
         session=runner["Session"](r,Box(send=send_cancel,recv=queue.get),evidence)
@@ -193,6 +203,10 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
                     task.cancel()
                     await asyncio.gather(task,return_exceptions=True)
         self.assertEqual(probe.terminal_status,"cancelled")
+        self.assertTrue(evidence.turns[0]["gateway_guarded_cancel_terminal"])
+        self.assertEqual(evidence.events["response.output_text.delta"],1)
+        self.assertEqual(evidence.events["response.output_text.done"],0)
+        self.assertEqual(evidence.events["response.output_item.done"],0)
         self.assertEqual(evidence.turns[0]["status"],"cancelled")
         self.assertTrue(evidence.turns[0]["expected_answer_matched"])
         self.assertEqual(evidence.events["response.done"],1)
