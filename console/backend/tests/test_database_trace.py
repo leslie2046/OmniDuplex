@@ -38,7 +38,7 @@ def test_independent_request_clocks_and_gateway_anchors():
     send("conversation.item.input_audio_transcription.completed",1.2,item_id="private-input",
          transcript="private-text")
     send("response.created",1.3,input_item_id="private-input",response={"id":"private-rid"})
-    send("response.text.delta",1.4,response_id="private-rid",delta="private-output",metadata=sample(A,12))
+    send("response.output_text.delta",1.4,response_id="private-rid",delta="private-output",metadata=sample(A,12))
     send("response.output_audio.delta",1.6,response_id="private-rid",delta="AAAAAA==",metadata=sample(B,40))
     send("response.output_audio.delta",1.7,response_id="private-rid",delta="AAAAAA==",metadata=sample(A,90,100))
     send("response.done",2,response={"id":"private-rid","status":"completed","metadata":sample(B,70,80)})
@@ -100,7 +100,7 @@ def test_accepted_semantic_preflight_observations_only_follow_the_owned_input_on
         # The LLM output is its own valid request; prior probes must not change
         # response usage fallback or Gateway latency.
         llm_ref="c"*64
-        c.observe({"type":"response.text.delta","response_id":"new-response","delta":"reply"},3.06)
+        c.observe({"type":"response.output_text.delta","response_id":"new-response","delta":"reply"},3.06)
         done("new-response",4,metadata=sample(llm_ref,12,30))
         row=rows[-1][1]
         requests=row["trace_detail"]["native_requests"]
@@ -139,7 +139,7 @@ def test_semantic_preflight_rejects_missing_or_ambiguous_inputs_and_invalid_obse
     assert not c.preflight_pending
     c.observe(payload("accepted"))
     c.observe({"type":"response.created","response":{"id":"r"},"input_item_id":"accepted"})
-    c.observe({"type":"response.text.delta","response_id":"r","input_item_id":"different","delta":"reply"})
+    c.observe({"type":"response.output_text.delta","response_id":"r","input_item_id":"different","delta":"reply"})
     c.observe({"type":"response.done","response":{"id":"r","status":"completed"}})
     assert output[-1][1]["input_ref"] is None
     assert output[-1][1]["trace_detail"]["native_requests"]==[]
@@ -190,7 +190,7 @@ def test_silent_judge_lifecycle_does_not_create_ghost_response(history, case):
             "listen_source":"response_judge","omniduplex_input_item_id":"u",
             "stage_metrics":{"1":{"omni_observed_submit_ms":12,"omni_observed_finish_ms":49}}}}}},1.15)
     if case=="text":
-        c.observe({"type":"response.text.delta","response_id":"r","delta":"nonempty"},1.16)
+        c.observe({"type":"response.output_text.delta","response_id":"r","delta":"nonempty"},1.16)
     elif case=="audio":
         c.observe({"type":"response.output_audio.delta","response_id":"r","delta":"AAAAAA=="},1.16)
     elif case=="tool":

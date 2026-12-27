@@ -70,7 +70,7 @@ class SmokeTests(unittest.TestCase):
         ws = client.connect.return_value.__aenter__.return_value
         ws.send = AsyncMock()
         ws.recv = AsyncMock(side_effect=[
-            '{"type":"session.created"}',
+            '{"type":"session.updated"}',
             '{"type":"response.output_audio.delta","delta":"AQI="}',
             json.dumps({"type": "response.done", "response": {"status": "completed",
                         "metadata": {"vllm_omni": {"omniduplex_request_trace": {"stages": metrics(True)}}}}})])
@@ -89,7 +89,7 @@ class SmokeTests(unittest.TestCase):
         gateway_error = {"type": "error", "error": {
             "code": "upstream_unavailable", "message": "head closed before response"}}
         ws.recv = AsyncMock(side_effect=[
-            '{"type":"session.created"}', json.dumps(gateway_error)])
+            '{"type":"session.updated"}', json.dumps(gateway_error)])
         with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
             result = asyncio.run(smoke.turn(dict(source="local", key="test", pcm="")))
         self.assertEqual(result["status"], "gateway_error")
@@ -104,7 +104,7 @@ class SmokeTests(unittest.TestCase):
                    "error": {"type": "error", "error": {
                        "code": "upstream_unavailable", "message": "head transport closed"}},
                    "sent_events": ["session.update", "response.create"],
-                   "received_events": ["session.created", "error"]}
+                   "received_events": ["session.updated", "error"]}
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 smoke.tempfile, "mkdtemp", return_value=directory), patch.object(
                 sys, "argv", ["smoke"]), patch.object(sys, "stdin") as stdin, patch.object(
@@ -144,7 +144,7 @@ class SmokeTests(unittest.TestCase):
             cancelled = asyncio.Event()
 
             def connect(url, **kwargs):
-                self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+                self.assertTrue(url.endswith("/v1/realtime?model=cascade&protocol=od-v2"))
                 name = kwargs["additional_headers"]["Authorization"].split()[-1]
                 cm = MagicMock()
                 ws = sockets[name] = cm.__aenter__.return_value
@@ -189,7 +189,7 @@ class SmokeTests(unittest.TestCase):
         submitted = {}
 
         def connect(url, **kwargs):
-            self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+            self.assertTrue(url.endswith("/v1/realtime?model=cascade&protocol=od-v2"))
             name = kwargs["additional_headers"]["Authorization"].split()[-1]
             cm = MagicMock()
             ws = cm.__aenter__.return_value
@@ -201,7 +201,7 @@ class SmokeTests(unittest.TestCase):
                 event = json.loads(raw)
                 kind = event["type"]
                 if kind == "session.update":
-                    self.assertEqual(event["session"]["modalities"], ["text"])
+                    self.assertEqual(event["session"]["output_modalities"], ["text"])
                     queue.put_nowait({"type": "session.updated"})
                 if kind == "conversation.item.create" and event["item"]["type"] == "function_call_output":
                     submitted[name] = json.loads(event["item"]["output"])["code"]
@@ -237,7 +237,7 @@ class SmokeTests(unittest.TestCase):
 
     def test_tail_observation(self):
         recv = AsyncMock(side_effect=[{"type": "console.metrics"},
-                                      {"type": "response.audio.delta", "response_id": "old"}])
+                                      {"type": "response.output_audio.delta", "response_id": "old"}])
         self.assertEqual(asyncio.run(smoke.observe_tail(recv))["response_id"], "old")
         self.assertIsNone(asyncio.run(smoke.observe_tail(asyncio.Queue().get)))
 
@@ -247,7 +247,7 @@ class SmokeTests(unittest.TestCase):
             opened = []
 
             def connect(url, **kwargs):
-                self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+                self.assertTrue(url.endswith("/v1/realtime?model=cascade&protocol=od-v2"))
                 opened.append(kwargs["additional_headers"]["Authorization"].split()[-1])
                 cm = MagicMock()
                 ws = cm.__aenter__.return_value

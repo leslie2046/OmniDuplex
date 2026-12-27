@@ -58,9 +58,9 @@ async def tool_turn(send, receive, barrier, proof, failure, rows):
                     response_ids.append(rid)
                 elif kind.startswith("response.") and rid and rid != current:
                     return failure("foreign_response", event)
-                if kind in ("response.audio.delta", "response.output_audio.delta"):
+                if kind in ("response.output_audio.delta",):
                     return failure("unexpected_audio", {"response_id": rid})
-                if kind in ("response.text.delta", "response.output_text.delta"):
+                if kind in ("response.output_text.delta",):
                     text.append(event.get("delta", ""))
                 item = event.get("item") or {}
                 if kind == "response.function_call_arguments.done" or (
@@ -101,8 +101,7 @@ async def observe_tail(receive):
         async with asyncio.timeout(.5):
             while True:
                 event = await receive()
-                if event.get("type") in ("response.audio.delta", "response.output_audio.delta",
-                                         "response.function_call_arguments.done", "error"):
+                if event.get("type") in ("response.output_audio.delta", "response.function_call_arguments.done", "error"):
                     return {"type": event["type"], "response_id": event.get("response_id")}
     except TimeoutError:
         return None
@@ -133,7 +132,7 @@ async def turn(data, barrier=None, cancel=False):
                 "partial_audio": base64.b64encode(audio).decode() if audio else ""}
 
     try:
-        async with connect("ws://127.0.0.1:8145/v1/realtime?model=" + model,
+        async with connect("ws://127.0.0.1:8145/v1/realtime?model=" + model + "&protocol=od-v2",
                            additional_headers={"Authorization": "Bearer " + data["key"]},
                            proxy=None, max_size=16 << 20, close_timeout=3) as ws:
             async def send(kind, **fields):
@@ -152,11 +151,12 @@ async def turn(data, barrier=None, cancel=False):
 
             phase = "session.update"
             session = {
-                "model": model, "modalities": ["text", "audio"], "input_audio_format": "pcm16",
-                "output_audio_format": "pcm16", "sample_rate_hz": 16000,
+                "model": model, "type":"realtime", "output_modalities":["audio"],
+                "audio":{"input":{"format":{"type":"audio/pcm","rate":16000}},
+                         "output":{"format":{"type":"audio/pcm","rate":24000}}},
                 "turn_detection": None, "extra_body": {"auto_response": False}}
             if data.get("proof"):
-                session.update(modalities=["text"], tools=[{
+                session.update(output_modalities=["text"], tools=[{
                     "name": "isolation_probe", "type": "function",
                     "description": "读取当前会话的校验码，必须调用一次。",
                     "parameters": {"type": "object", "properties": {}}}])
@@ -172,7 +172,7 @@ async def turn(data, barrier=None, cancel=False):
                     event = await receive()
                     if event.get("type") == "error":
                         return failure("gateway_error", event)
-                    if event.get("type") in ("session.created", "session.updated"):
+                    if event.get("type") == "session.updated":
                         break
             if barrier is not None:
                 phase = "pair_ready"
@@ -207,8 +207,7 @@ async def turn(data, barrier=None, cancel=False):
                         return failure("gateway_error", event)
                     if kind == "conversation.item.input_audio_transcription.completed":
                         clock.setdefault("final_transcript", received_at)
-                    if kind in ("response.text.delta", "response.output_text.delta",
-                                "response.audio_transcript.delta", "response.output_audio_transcript.delta") and event.get("delta"):
+                    if kind in ("response.output_text.delta", "response.output_audio_transcript.delta") and event.get("delta"):
                         clock.setdefault("first_text", received_at)
                     if kind == "response.output_audio_transcript.delta":
                         transcript.append(event.get("delta", ""))
@@ -216,7 +215,7 @@ async def turn(data, barrier=None, cancel=False):
                         result = failure("listening", event)
                         result["judge_decision"] = event
                         return result
-                    if kind in ("response.audio.delta", "response.output_audio.delta"):
+                    if kind in ("response.output_audio.delta",):
                         hz = event.get("sample_rate_hz") or 24000
                         if rate and hz != rate:
                             return failure("protocol_error", {"message": "音频采样率改变", "observed_hz": hz})
@@ -264,7 +263,7 @@ async def single_slot(keys):
     from websockets.asyncio.client import connect
 
     def open_socket(name):
-        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade",
+        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade&protocol=od-v2",
                        additional_headers={"Authorization": "Bearer " + keys[name]},
                        proxy=None, close_timeout=3, open_timeout=5)
 
@@ -276,13 +275,13 @@ async def single_slot(keys):
         for holder, challenger in (("local", "api"), ("api", "local"), ("local", None)):
             async with open_socket(holder) as ws:
                 await ws.send(json.dumps({"type": "session.update", "session": {
-                    "model": "cascade", "modalities": ["text"], "turn_detection": None}}))
+                    "type": "realtime", "model": "cascade", "output_modalities": ["text"], "audio": {"input": {"turn_detection": None}}}}))
                 while True:
                     event = json.loads(await ws.recv())
                     if event.get("type") == "error":
                         return {"status": "holder_failed", "holder": holder, "error": event,
                                 "checks": evidence, "readmitted": readmitted}
-                    if event.get("type") in ("session.created", "session.updated"):
+                    if event.get("type") == "session.updated":
                         break
                 if evidence:
                     readmitted.append(holder)

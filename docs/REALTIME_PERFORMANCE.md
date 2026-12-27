@@ -11,7 +11,7 @@
   - local：本地 ASR、Response Judge（本地）、本地 LLM、本地 TTS（Talker / Code2Wav）。
   - api：API ASR、Response Judge（本地）、API LLM、API TTS（Stage 5）。
 - 两套应用使用相同提示词、生成长度限制、VAD、采样、无 MCP/客户端工具/副作用能力，
-  允许语音输入及文字+语音输出。建议提示词要求简短回答，一个明确的中文问题。
+  允许语音输入及纯语音输出（文字为音频转写，不另开文本回复通道）。建议提示词要求简短回答，一个明确的中文问题。
   脚本请求 semantic_vad 均衡档 500/1500/0.5、不中断、自主回复、最多 128 输出 tokens；
   若应用锁定参数，预先把两套设置为相同值，并核查配置。公开 ACK 未上报的参数标记
   `NOT_OBSERVED`，不宣称实际模型/全部参数已独立验证。明确回读不一致则报错。
@@ -65,10 +65,22 @@ Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
 `turn_detection.create_response=true`（VAD 确认后的自动生成）；前者不能设置为
 端到端模型原生自动响应的 `true`，否则 Native 跳过 VAD 提交。与 Playground 一致的
 `playback_commit_policy=ack_only`、PCM16 16kHz 输入和 24kHz 输出请求口径保持不变。
+脚本只连接 OD-v2，自动在已验证的配置 URL 上添加 `protocol=od-v2&diagnostics=performance`，
+无需新增环境变量，配置 URL 不能手工覆盖协商参数。`session.update` 使用 GA 形态
+`type=realtime`、`output_modalities=["audio"]`、`audio.input.format={type:"audio/pcm",rate:16000}`、
+`audio.output.format={type:"audio/pcm",rate:24000}`、`audio.input.turn_detection` 与 `max_output_tokens`；
+必须读回实际协商的会话类型、音频模态和采样格式，否则不发送 WAV。响应创建也必须确认
+音频模态；旧事件别名或独立文本输出事件视为协议错误，音频转写只读取规范的
+`response.output_audio_transcript.delta`。以已确认的会话输出采样率为准，有显式帧采样率时必须一致。
 若服务器回显了 `extra_body.auto_response`，必须确认其为 false，否则零音频拒绝；
 未回显记为 `turn_based_readback=NOT_OBSERVED`，不能当作已核实。独立静音/噪声
-`response.listen`（顶层原因 `silence_or_noise` 且无响应关联）只计数，不作为拒答；
-有明确 Judge 拒答、ASR 空转写的事件仍按失败处理。
+`response.listen`（规范的 `response.metadata.reason=silence_or_noise`，
+且无响应或输入关联）只计数，不作为拒答；无任何关联及语音
+起止/提交/ASR final/回复证据前的未知 listen 通知单独计数，不能终止还未开始的说话。
+有明确 Judge 拒答、ASR 空转写、关联事件或起音后未知 listen 仍按失败处理。
+仅凭合法 Base64 与偶数字节数不足以识别 PCM：若音频事件显式声明非 PCM16 格式，拒绝样本。
+新版 Gateway 应抑制逐静音帧通知；若仍观测到，`silence_or_noise_events` 与
+`unassociated_pre_input_listen_events` 记录实际重复数量，不静默去重，也不将其算为有效回复。
 预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
 `--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
 若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能
@@ -105,13 +117,19 @@ Gateway trace 用已存在的 response/input salted reference 在内存准确校
 
 ## 报告
 
-每次执行用全新报告目录：`report.json` 包含计划、测量和每组摘要；`turns.csv` 每轮
+每次执行用全新报告目录：`report.json`（version 2）包含计划、测量和每组摘要；`turns.csv` 每轮
 一个样本；`stages.csv` 每请求/Stage 一行；`summary.csv` 按应用、请求并发、实际准入
 并发、指标和时间基准列出 n/P50/P95/max。终端同时显示主指标与各 Stage。实际准入
 会话数和到达同轮的组分开记录，**不等于 GPU 同时运行的请求数**。预热排除，
 失败及未启动样本各自保留，P50/P95 使用 nearest-rank，可看样本量（少量样本时
 P95 只是最大值附近，不是统计放行）。吞吐量从测量轮的客户端墙钟计，含尾静音和
 trace 接收等待。缺失列为空/null，n=0；不推断 Stage 0ms。
+
+`wire_traffic` 和 `wire_traffic_groups` 按客户端上行/下行方向及固定事件名聚合
+实际成功发送和已收到的 JSON 文本帧计数与 UTF-8 字节数；包含握手后的会话协商、
+预热、失败轮次和主动关闭，不是 WebSocket 帧头、TLS 开销或完整网络流量。每条连接
+仅在首 round row 记录 `connection_wire_traffic`，避免重复统计多轮；未知事件归 `other`，
+字段不保存消息正文、转写、凭据或真实 ID。
 
 报告目录/文件以 0700/0600 创建，既有目录拒绝覆盖，不保存原始报文、音频、文本、
 凭据、真实会话/响应/请求 ID、目标 URL。保留固定错误分类及本地样本序号。

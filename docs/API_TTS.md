@@ -97,6 +97,30 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 表中「是」表示客户端可在 LLM 文本 EOF 前发送增量文本，不保证任意短文本一定已产出首音；首音、听感、增量和取消时延须实机验证。MiniMax 默认以标点断句。讯飞两版使用训练音色、请求时限 55 秒，取消时关闭连接。
 
+### 富文本朗读规则
+
+仅合成副本使用 [SpeechText](../plugins/omniduplex_native/tts_text.py)。客户端和历史仍使用原有可见回复，工具与思考内容沿用原有隔离规则。Cascade、AURA 的 Qwen3-TTS 在生成 Talker 输入前处理，API TTS 在各供应商发送前共用响应级处理器。不会下载链接、执行 HTML 或把样式指令当作待合成文本处理。
+
+| 输入 | 播报 |
+|---|---|
+| 正文、标题、段落、列表、引用 | 保留文字，去掉常见格式标记，用换行分隔段落。停顿由模型决定。 |
+| Markdown 链接和图片、HTML 链接和图片 | 读链接文字或图片替代文字，跳过目标地址和属性。 |
+| 行内代码、代码块 | 保留行内文字，整段跳过反引号或波浪线围栏、四空格或制表符缩进代码、HTML pre。 |
+| Markdown 表格、HTML table | 跳过表头、分隔行和数据行，保留前后正文。纯表格或代码块不发起供应商合成。 |
+| HTML 注释、脚本、样式、模板、显式隐藏元素 | 跳过。识别 hidden、aria-hidden=true 和常见的行内 display:none、visibility:hidden，不计算外部 CSS。 |
+| Emoji、肤色、旗帜与组合符 | 过滤，仅有表情且无正文时不发起供应商合成。 |
+
+参考 [CommonMark](https://spec.commonmark.org/0.31.2/)、[GFM 表格](https://github.github.com/gfm/#tables-extension-) 和 [HTML](https://html.spec.whatwg.org/multipage/interaction.html#the-hidden-attribute) 的常用结构。这里采用适合流式播报的子集，不保证还原完整网页布局、复杂嵌套或所有方言。已经送出的正文不会因后续分片而撤回。识别到可读文字就送出，不新增定时等待、整句门槛或延迟 flush。原有按句和整段输入的模型仍遵守各自的输入模式。
+
+流式输出建议让 Markdown 表格每行都以竖线开头，或使用 HTML table。行首竖线会让整行静音。省略首竖线时，若表头和分隔行在同一片中，可以跳过整张表。若先收到单独的表头文字，为保证正文首音不会等待下一行，可能已朗读部分或全部表头。识别出分隔行后跳过数据，建议表格后留空行再写正文。
+
+在仓库根目录安装 Native 测试依赖后可离线验证。仅运行以下两个命令时需要 Python 3.12 和 regex 包，不需要模型或 API Key。
+
+```sh
+PYTHONPATH=plugins python3 tests/test_api_tts_text.py -v
+printf '%s\n' '## 出行提醒' '|城市|天气|' '|---|---|' '|北京|雨|' '<p>明天**有雨**，请带伞。☔</p>' | PYTHONPATH=plugins python3 tests/test_api_tts_text.py --preview
+```
+
 ### 会话内连接管理与供应商限制
 
 一个 Realtime 会话可连续多轮共用供应商 WebSocket，但不等于复用一次推理任务。Worker 首次收到该回复的有效文本后才建立合成连接；不默认预连接，不发送占位文本或语音保活。每次真实合成重新验证授权路由，连接按 Realtime session、路由、供应商端点/模型和有效凭据隔离。需要固定初始化参数的 Seed TTS 3.0、vLLM 另按音色、语言和参数快照隔离。仅在收到当前回复的明确成功终止标志后归池；新任务不得同时写同一连接，重叠的旧任务不会抢占新任务的池连接。

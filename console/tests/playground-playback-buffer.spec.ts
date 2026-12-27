@@ -53,7 +53,7 @@ test.beforeEach(async({page})=>{
 async function wire(page:Page){
   const outbound:Event[]=[]
   let emit=(_event:object)=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     emit=event=>ws.send(JSON.stringify(event))
     ws.onMessage(raw=>{
       const event:Event=JSON.parse(String(raw))

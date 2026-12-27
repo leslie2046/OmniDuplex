@@ -85,14 +85,23 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             "input_modalities": ["text", "audio"], "modalities": ["text", "audio"],
             "overlap_policy": APP_POLICY, "playback_commit_policy": "ack_only",
         }}
-        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
-            ws.send_json(sdk)
+        pcm = {"type": "audio/pcm", "rate": 16000}
+        with proxy.websocket_connect("/v1/realtime?model=cascade&protocol=od-v2", headers=auth) as ws:
+            ws.send_json({"type": "session.update", "session": {
+                "type": "realtime", "input_modalities": ["text", "audio"], "output_modalities": ["audio"],
+                "audio": {"input": {"format": pcm}, "output": {"format": {"type": "audio/pcm", "rate": 24000}}},
+                "overlap_policy": APP_POLICY, "playback_commit_policy": "ack_only",
+            }})
             ack = ws.receive_json()["session"]
+            assert ack["output_modalities"] == ["audio"]
+            assert ack["audio"]["input"]["format"] == pcm
             assert ack["input_modalities"] == ["text", "audio"]
             assert ack["overlap_policy"] == APP_POLICY
             assert ack[SEMANTIC_INTERRUPT] is True
             assert "input_modalities" not in received[-1]["session"]
             assert received[-1]["session"]["overlap_policy"] == "listen_only"
+            ws.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})
+            assert ws.receive_json()["type"] == "input_audio_buffer.append"
         with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
             ws.send_json({"type":"session.update","session":{"input_modalities":["text"],"modalities":["text","audio"]}})
             ack = ws.receive_json()["session"]

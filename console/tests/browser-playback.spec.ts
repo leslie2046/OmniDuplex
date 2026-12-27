@@ -40,11 +40,11 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
   const reports:Record<string,unknown>[]=[]
   let sent=false
   let sendUnlinked=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     sendUnlinked=()=>{
       send({type:'response.created',response:{id:'unlinked'}})
-      send({type:'response.audio.delta',response_id:'unlinked',delta:audio})
+      send({type:'response.output_audio.delta',response_id:'unlinked',delta:audio})
       send({type:'response.done',response:{id:'unlinked',status:'completed'}})
       send({type:'console.performance.response',playback_response_id:'unlinked',trace:trace(unlinkedRef,500)})
     }
@@ -54,15 +54,15 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
       if(e.type==='input_audio_buffer.append'&&!sent){
         sent=true
         send({type:'response.created',response:{id:'cancelled'}})
-        send({type:'response.audio.delta',response_id:'cancelled',delta:audio})
+        send({type:'response.output_audio.delta',response_id:'cancelled',delta:audio})
         send({type:'output_audio_buffer.cleared',response_id:'cancelled'})
         send({type:'response.done',response:{id:'cancelled',status:'cancelled'}})
         send({type:'console.performance.response',playback_response_id:'cancelled',trace:{...trace(cancelledRef,null),status:'cancelled'}})
         send({type:'input_audio_buffer.speech_stopped',item_id:'speech'})
         send({type:'conversation.item.input_audio_transcription.completed',item_id:'speech',transcript:'测试输入'})
         send({type:'response.created',response:{id:'good',metadata:{duplex_event:{input_item_id:'speech'}}}})
-        send({type:'response.text.delta',response_id:'good',delta:'测试回复'})
-        send({type:'response.audio.delta',response_id:'good',delta:audio})
+        send({type:'response.output_audio_transcript.delta',response_id:'good',delta:'测试回复'})
+        send({type:'response.output_audio.delta',response_id:'good',delta:audio})
         send({type:'response.done',response:{id:'good',status:'completed'}})
         send({type:'console.performance.response',playback_response_id:'good',trace:trace(ref,300)})
       }
@@ -97,7 +97,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
 test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(AudioContext.prototype,'getOutputTimestamp',{value:undefined,configurable:true}))
   let ack=0,reports=0,sent=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
@@ -105,8 +105,8 @@ test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',asyn
       if(e.type==='input_audio_buffer.append'&&!sent){
         sent=true
         send({type:'response.created',response:{id:'audio'}})
-        send({type:'response.text.delta',response_id:'audio',delta:'测试回复'})
-        send({type:'response.audio.delta',response_id:'audio',delta:audio})
+        send({type:'response.output_audio_transcript.delta',response_id:'audio',delta:'测试回复'})
+        send({type:'response.output_audio.delta',response_id:'audio',delta:audio})
         send({type:'response.done',response:{id:'audio',status:'completed'}})
         send({type:'console.performance.response',playback_response_id:'audio',trace:trace(ref,300)})
       }

@@ -8,7 +8,7 @@
 ### 连接地址
 
 ```http WebSocket 握手
-wss://console.example.com/v1/realtime?model=cascade
+wss://console.example.com/v1/realtime?model=cascade&protocol=od-v2
 Authorization: Bearer <APP_API_KEY>
 ```
 
@@ -16,7 +16,7 @@ Authorization: Bearer <APP_API_KEY>
 
 ### 输入模态　[配置输入、输出与打断策略 →](#input)
 
-通过 `session.modalities` 选择输出。应用密钥客户端可在首次 `session.update` 中设置 [input_modalities](#input) 和[语义打断](#interrupt)。两项均受应用的「允许客户端覆盖」控制。
+通过 `session.output_modalities` 选择输出。应用密钥客户端可在首次 `session.update` 中设置 [input_modalities](#input) 和[语义打断](#interrupt)。两项均受应用的「允许客户端覆盖」控制。
 
 [[flow]]
 
@@ -34,14 +34,16 @@ Authorization: Bearer <APP_API_KEY>
 在「应用 → 快速接入」确认接入地址和推理模式。使用受信任的 WSS 地址传输密钥。由应用所有者在「API 密钥」创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。
 
 ```http WebSocket 握手
-wss://console.example.com/v1/realtime?model=cascade
+wss://console.example.com/v1/realtime?model=cascade&protocol=od-v2
 Authorization: Bearer <APP_API_KEY>
 X-OmniDuplex-User-Id: demo_42
 ```
 
 | 字段 | 网关规则 |
 | --- | --- |
-| `model` 查询参数 · 可选 | 仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 `cascade`。不接受其他查询参数。 |
+| `model` 查询参数 · 可选 | 仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 `cascade`。 |
+| `protocol` 查询参数 | 使用 `od-v2`。省略时也使用此协议，其他值或重复参数会导致握手失败。 |
+| `diagnostics` 查询参数 · 可选 | 默认不订阅诊断事件。如需性能事件，可传 `diagnostics=performance`。 |
 | `Authorization` 请求头 · 密钥接入必填 | 仅一个 Bearer 头。使用应用密钥，不传供应商凭据。密钥握手不可携带 Origin。请勿在浏览器代码、URL 或日志中写入密钥。 |
 | `X-OmniDuplex-User-Id` 请求头 · 可选 | 仅限密钥接入，最多一个。取值匹配 `[A-Za-z0-9_.:-]{1,128}`。使用不含个人资料的稳定标识。省略或填 `defaultUser` 时，计入该应用的同一个默认用户组。该字段只用于统计，不能授予权限。 |
 
@@ -56,7 +58,7 @@ Playground 使用登录态、同源 Cookie 和一次性短期票据。重连时�
 <!-- 快速开始 input -->
 ## 输入模态与打断
 
-首次发送 `session.update` 时，用 `input_modalities` 声明输入，用 `modalities` 选择回复通道，用 `overlap_policy` 指定用户插话时的处理方式。
+首次发送 `session.update` 时，用 `input_modalities` 声明输入，用 `output_modalities` 选择回复通道，用 `overlap_policy` 指定用户插话时的处理方式。
 
 [[config]]
 
@@ -68,7 +70,7 @@ Playground 使用登录态、同源 Cookie 和一次性短期票据。重连时�
 | 语音＋文本输入 `["text","audio"]` | 用 `input_audio_buffer.append` 发送音频，也可单独发送文字。仅需说话时可以只发音频。显式选择这两种输入模态时不附带视频帧。[查看格式与轮次](#audio) |
 | 允许客户端覆盖 | 本次连接可选输入模态及[打断策略](#interrupt)。仅文本输入时不启用语音打断。语音输入、仅文本输出时不请求语义打断。若应用默认启用语义打断，请显式选择立即打断或播放期间聆听。 |
 | 禁止客户端覆盖 | 省略输入模态和语义打断请求。即使客户端构造请求，网关也会拒绝这两项显式覆盖。权限在应用中配置，不能通过会话自行开启。 |
-| 旧客户端 | 不指定输入模态和语义打断时保留现有行为。纯文本沿用 `turn_detection: null` 和 `modalities: ["text"]`。语义打断可继承应用设置。 |
+| 继承配置 | 省略输入模态和语义打断请求时沿用应用策略。纯文本使用 `turn_detection: null` 和 `output_modalities: ["text"]`。语义打断可继承应用设置。 |
 
 更改输入模态或启停语义打断请重新连接。Playground 的输入模式在「开始通话」旁设置，内部协商字段不对应用密钥客户端开放。
 
@@ -83,56 +85,7 @@ python -m pip install websockets==15.0.1
 
 保存为 `hello.py`，执行 `python hello.py`。下面的客户端一次只发一条消息，只在收到成功终态且有文本时输出回复。
 
-```python Python · hello.py
-import json
-import os
-import time
-import uuid
-from websockets.sync.client import connect
-
-url = "wss://console.example.com/v1/realtime?model=cascade"
-if url.startswith("wss://console.example.com/"):
-    raise ValueError("请先替换为可信的应用接入地址")
-key = os.environ["OMNIDUPLEX_API_KEY"]
-headers = {"Authorization": "Bearer " + key}
-
-with connect(url, additional_headers=headers, open_timeout=10) as ws:
-    def send(kind, **fields):
-        ws.send(json.dumps({"type": kind, **fields}))
-
-    send("session.update", session={
-        "modalities": ["text"], "turn_detection": None,
-        "extra_body": {"auto_response": False}
-    })
-    deadline = time.monotonic() + 60
-    sent = False
-    parts = []
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("等待回复超时")
-        event = json.loads(ws.recv(timeout=remaining))
-        kind = event["type"]
-        if kind == "error":
-            raise RuntimeError("请检查连接和应用配置")
-        if kind == "session.updated" and not sent:
-            send("conversation.item.create", item={
-                "id": "item_" + uuid.uuid4().hex,
-                "type": "message", "role": "user",
-                "content": [{"type": "input_text", "text": "你好"}]
-            })
-            send("response.create")
-            sent = True
-        elif sent and kind in ("response.output_text.delta",
-                               "response.text.delta"):
-            parts.append(event["delta"])
-        elif sent and kind == "response.done":
-            status = event["response"]["status"]
-            if status != "completed" or not "".join(parts):
-                raise RuntimeError("没有完整的文本回复")
-            print("".join(parts))
-            break
-```
+[[quickstart]]
 
 预期终端打印一条回复，随后关闭连接。60 秒是此示例的本地等待上限。若只收到音频，检查应用是否锁定输出。若会话失败，请查看[错误与重连](#errors)。
 
@@ -145,8 +98,9 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 {
   "type": "session.update",
   "session": {
+    "type": "realtime",
     "input_modalities": ["text"],
-    "modalities": ["text"],
+    "output_modalities": ["text"],
     "turn_detection": null,
     "extra_body": {"auto_response": false}
   }
@@ -159,13 +113,15 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 
 | 字段与类型 | 用法和适用条件 |
 | --- | --- |
+| `type` · string | 本文使用 `realtime`。语音输入还需明确协商 16 kHz PCM 格式。 |
 | `model` · string | 可省略，传入时应与应用绑定的公开模式一致。 |
 | `input_modalities` string[] · 可选 | 首次配置时指定[输入模态](#input)。可选 ["text"] 或 ["text","audio"]。省略保留旧行为。仅应用允许覆盖时可指定，拒绝空数组、重复值、未知模态和单独的 ["audio"]。 |
 | `overlap_policy` string · 可选 | [打断策略](#interrupt)。可选 `barge_in_on_speech`、`listen_only` 或 `semantic_interrupt`。语义打断仅可在允许覆盖且支持该能力的语音会话中首次配置。省略时沿用应用策略，纯文本输入不触发语音打断。 |
-| `modalities` · string[] | 输出模态。文本用 ["text"]，语音和文本用 ["text","audio"]。仅切换输出不会关闭麦克风。 |
+| `output_modalities` · string[] | 仅文本用 `["text"]`，语音及其转写用 `["audio"]`。只能选一个值，切换输出不会关闭麦克风。 |
+| `audio` · object | 在 `input.format` 和 `output.format` 分别声明 16 kHz 和 24 kHz 的 PCM 格式。[查看语音示例](#audio) |
 | `turn_detection` · object 或 null | 服务端轮次判停。显式声明仅文本输入时可省略或传 null。语音应用可继承已设置的轮次策略。[查看语音配置](#audio) |
 | `instructions` · string | 会话提示词。沿用应用配置时省略。 |
-| `temperature` · number `max_tokens` · integer | 采样温度与生成 Token 上限。以应用绑定模型的参数声明和覆盖权限为准。 |
+| `temperature` · number `max_output_tokens` · integer | 采样温度与生成 Token 上限。以应用绑定模型的参数声明和覆盖权限为准。 |
 | `extra_body` · object | 文本示例将 `auto_response` 设为 false，通过 `response.create` 主动请求回复。不能任意透传供应商参数。 |
 | `playback_commit_policy` · string | 语音播放确认策略。语义打断要求 `ack_only`，按实际已播进度[发送回执](#ack)。纯文本回复无需回执。 |
 | `tools` · array | 首次配置注册本连接的 [Function](#tools)。未注册时省略。 |
@@ -179,7 +135,7 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 
 ### 发送一条文字消息
 
-完成[会话配置](#session)后，给每条消息分配新的 item.id。手动回复模式下依次发送以下两帧。
+完成[会话配置](#session)后，给每条消息分配新的 item.id。手动回复模式下，先写入消息。收到 `conversation.item.added` 并核对 item.id 后，再发送第二帧请求生成。
 
 ```json JSON · 写入用户消息
 {
@@ -219,8 +175,9 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 | `input_audio_buffer.speech_started` `input_audio_buffer.speech_stopped` `input_audio_buffer.committed` | 检测到发声、停顿和输入提交。检测到发声时旧回复可能仍在播放，按打断策略处理。 |
 | `conversation.item.input_audio_transcription.partial` | 有中间结果时，按同一 item_id 递增的 revision 用 partial_transcript 替换草稿，discarded 为 true 时撤回。不要把每次草稿追加到正文。 |
 | `conversation.item.input_audio_transcription.completed` `conversation.item.input_audio_transcription.failed` | 用最终 transcript 替换草稿，失败时清除该项。部分路由仅有最终结果。 |
-| `response.created` `response.output_text.delta` `response.text.delta` | 开始回复，按到达顺序拼接文本 delta。兼容不同事件名，避免把完整终稿再拼一次。 |
-| `response.output_audio.delta` `response.audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.audio_transcript.delta` 或 `response.output_audio_transcript.delta` 应独立处理。 |
+| `conversation.item.added` `conversation.item.done` | 按 item.id 关联消息写入确认和完成通知。 |
+| `response.created` `response.output_text.delta` | 开始回复，按 response_id 匹配并按顺序拼接文本 delta，避免把完整终稿再拼一次。 |
+| `response.output_audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.output_audio_transcript.delta` 应独立处理。 |
 | `response.function_call_arguments.done` | 参数收齐后校验函数名与参数。只执行本连接注册的[客户端函数](#tools)。 |
 | `output_audio_buffer.cleared` | 停止对应播放，丢弃队列和迟到帧。 |
 | `response.done` | 读取 response.status。completed 表示本次生成完成，cancelled 表示取消，failed 时检查 status_details.reason。工具可能触发续答，播放器也可能仍有余量。 |
@@ -241,20 +198,18 @@ with connect(url, additional_headers=headers, open_timeout=10) as ws:
 <!-- 实时语音 audio -->
 ## 音频与轮次
 
-本例选择[语音＋文本输入](#input)，沿用应用的语音判停策略，适用于允许覆盖、已配置自动判停和自动回复、允许语音输出的全级联应用。先协商 PCM16，收到 `session.updated` 后按真实采集节奏送音频。
+本例选择[语音＋文本输入](#input)，沿用应用的语音判停策略，适用于允许覆盖、已配置自动判停和自动回复、允许语音输出的全级联应用。先协商 PCM16，等 `session.updated` 确认 `session.audio.input.format` 的 type 为 `audio/pcm`、rate 为 16000 后再送音频。没有确认时不要上传。
 
 ```json JSON · 语音会话
 {
   "type": "session.update",
   "session": {
+    "type": "realtime",
     "input_modalities": ["text", "audio"],
-    "modalities": ["text", "audio"],
-    "input_audio_format": "pcm16",
-    "output_audio_format": "pcm16",
-    "sample_rate_hz": 16000,
+    "output_modalities": ["audio"],
     "audio": {
-      "input": {"sample_rate_hz": 16000},
-      "output": {"sample_rate_hz": 24000}
+      "input": {"format": {"type": "audio/pcm", "rate": 16000}},
+      "output": {"format": {"type": "audio/pcm", "rate": 24000}}
     },
     "playback_commit_policy": "ack_only"
   }
@@ -324,13 +279,15 @@ def audio_frame(pcm: bytes, index: int) -> str:
 {
   "type": "session.update",
   "session": {
+    "type": "realtime",
     "input_modalities": ["text", "audio"],
-    "modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "overlap_policy": "semantic_interrupt",
     "playback_commit_policy": "ack_only",
-    "input_audio_format": "pcm16",
-    "output_audio_format": "pcm16",
-    "sample_rate_hz": 16000
+    "audio": {
+      "input": {"format": {"type": "audio/pcm", "rate": 16000}},
+      "output": {"format": {"type": "audio/pcm", "rate": 24000}}
+    }
   }
 }
 ```
@@ -343,15 +300,17 @@ def audio_frame(pcm: bytes, index: int) -> str:
 {
   "type": "session.updated",
   "session": {
+    "type": "realtime",
     "input_modalities": ["text", "audio"],
-    "modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "overlap_policy": "semantic_interrupt",
+    "audio": {"input": {"format": {"type": "audio/pcm", "rate": 16000}}},
     "omniduplex_semantic_interrupt": true
   }
 }
 ```
 
-核对输入模态和回复通道。只有 `session.omniduplex_semantic_interrupt` 为 true 才能按语义打断送音频。仅收到 session.created、能力未确认或连接关闭时停止发送。检查应用权限和实例版本，不要自动换成其他策略。
+核对输入模态、16 kHz PCM 输入格式和回复通道。只有 `session.omniduplex_semantic_interrupt` 为 true 才能按语义打断送音频。仅收到 session.created、能力未确认或连接关闭时停止发送。检查应用权限和实例版本，不要自动换成其他策略。
 
 ### 判定期间如何播放
 
@@ -415,6 +374,7 @@ def audio_frame(pcm: bytes, index: int) -> str:
 {
   "type": "session.update",
   "session": {
+    "type": "realtime",
     "tools": [{
       "type": "function",
       "name": "read_volume",
@@ -464,7 +424,7 @@ def audio_frame(pcm: bytes, index: int) -> str:
 
 ### 切换回复通道
 
-首次连接通过 `session.modalities` 选择输出。[查看输入模态的独立设置](#input)。允许覆盖、服务明确支持会话更新时，检查最新 `session.updated` 中的实际结果。不能确认时请按目标配置重建连接。启用了语义打断的密钥语音会话需要音频输出。
+首次连接通过 `session.output_modalities` 选择输出。[查看输入模态的独立设置](#input)。允许覆盖、服务明确支持会话更新时，检查最新 `session.updated` 中的实际结果。不能确认时请按目标配置重建连接。启用了语义打断的密钥语音会话需要音频输出。
 
 Playground 在支持并确认切换的全级联连接中可以切换文字和语音＋文字输出，确认后从下一条回复生效。历史音频仍可能在播放。Playground 专用控制消息不属于应用密钥协议。
 

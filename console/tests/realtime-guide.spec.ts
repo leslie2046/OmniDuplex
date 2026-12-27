@@ -1,5 +1,10 @@
 import {expect, test, type Page} from '@playwright/test'
 
+const inheritedSession={
+  type:'realtime',
+  audio:{input:{format:{type:'audio/pcm',rate:16000}},output:{format:{type:'audio/pcm',rate:24000}}},
+}
+
 async function guide(page:Page, allow=true, supported=true){
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,username:'demo',role:'admin',status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[{
@@ -17,13 +22,14 @@ test('首帧区分输入输出，按权限预览并复制当前实际示例',asy
   const example=await guide(page)
   await expect(example).toContainText('semantic_interrupt')
   const choose=(group:string,name:string)=>page.getByRole('group',{name:group}).getByRole('button',{name}).click()
-  await choose('输入模态','仅文本')
   const fields=async()=>JSON.parse((await example.textContent())!).session
-  expect(await fields()).toMatchObject({input_modalities:['text'],modalities:['text','audio'],turn_detection:null})
+  expect(await fields()).toMatchObject({...inheritedSession,output_modalities:['audio'],overlap_policy:'semantic_interrupt'})
+  await choose('输入模态','仅文本')
+  expect(await fields()).toMatchObject({input_modalities:['text'],output_modalities:['audio'],turn_detection:null})
   await expect(page.getByLabel('打断策略',{exact:true})).toBeDisabled()
   await choose('输入模态','语音＋文本')
   await choose('输出模态','仅文本')
-  expect(await fields()).toMatchObject({input_modalities:['text','audio'],modalities:['text']})
+  expect(await fields()).toMatchObject({input_modalities:['text','audio'],output_modalities:['text']})
   expect(await fields()).toMatchObject({overlap_policy:'listen_only',turn_detection:{interrupt_response:false}})
   await expect(page.getByText(/示例改为播放期间聆听/)).toBeVisible()
   await page.getByLabel('打断策略',{exact:true}).selectOption('barge_in_on_speech')
@@ -33,14 +39,14 @@ test('首帧区分输入输出，按权限预览并复制当前实际示例',asy
   const expected=await example.textContent()
   await expect.poll(async()=> (await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n')).toBe(expected)
   await choose('允许客户端覆盖','禁止覆盖')
-  expect(await fields()).toEqual({})
+  expect(await fields()).toEqual(inheritedSession)
 })
 
 test('锁定应用不能切换为允许覆盖',async({page})=>{
   const example=await guide(page,false)
   await expect(page.getByText(/沿用应用配置。禁止覆盖时/)).toBeVisible()
   await expect(page.getByRole('button',{name:'允许覆盖'})).toBeDisabled()
-  expect(JSON.parse((await example.textContent())!)).toEqual({type:'session.update',session:{}})
+  expect(JSON.parse((await example.textContent())!)).toEqual({type:'session.update',session:inheritedSession})
 })
 
 test('无语义能力的应用不能选语义打断',async({page})=>{

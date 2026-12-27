@@ -55,7 +55,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     else expect(b!.y).toBeGreaterThan(a!.y+a!.height)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
     const origin=new URL(page.url()).origin.replace(/^http/,'ws')
-    const address=origin+'/v1/realtime?model=cascade'
+    const address=origin+'/v1/realtime?model=cascade&protocol=od-v2'
     await expect(connection.getByText(address,{exact:true})).toBeVisible()
     const copy=connection.getByRole('button',{name:'复制地址'})
     await copy.press('Enter')

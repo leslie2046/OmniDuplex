@@ -354,7 +354,7 @@ class Coordinator:
             self.response = rid
         elif kind in {"input_audio_buffer.committed", "output_audio_buffer.cleared"}:
             self.reset()
-        elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response:
+        elif kind == "response.output_audio.delta" and rid == self.response:
             data = payload.get("delta") or payload.get("audio")
             if isinstance(data, str):
                 try:
@@ -385,7 +385,7 @@ class Coordinator:
                 self.owned_ids.add(cid)
                 self.tasks[cid] = asyncio.create_task(self.execute(handle, envelope, cid, name,
                     call.get("arguments", call["parts"] or "{}")))
-        elif kind in {"conversation.item.created", "conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
+        elif kind in {"conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
             cid = item.get("call_id")
             if cid in self.calls:
                 self.calls[cid]["state"] = "accepted"

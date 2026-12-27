@@ -156,7 +156,7 @@ class McpCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         result = SimpleNamespace(model_dump_json=lambda **kw:'{"content":[{"type":"text","text":"ok"}]}')
         with patch("omniduplex_native.server_mcp.rpc",new=AsyncMock(return_value=result)) as rpc:
             event("response.created",response={"id":"r"})
-            event("response.audio.delta",response_id="r",delta=base64.b64encode(bytes(4800)).decode())
+            event("response.output_audio.delta",response_id="r",delta=base64.b64encode(bytes(4800)).decode())
             event("response.output_item.added",response_id="r",item={"type":"function_call","call_id":"a","name":"test__echo","arguments":""})
             event("response.function_call_arguments.delta",response_id="r",call_id="a",delta='{"value":1}')
             event("response.function_call_arguments.done",response_id="r",call_id="a")
@@ -168,7 +168,7 @@ class McpCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(handle.submit.call_args.args[0]["item"]["call_id"],"a")
             event("response.done",response={"id":"r","status":"completed"})
             for call in ("a","b"):
-                event("conversation.item.created",item={"type":"function_call_output","call_id":call})
+                event("conversation.item.added",item={"type":"function_call_output","call_id":call})
             self.assertIsNone(c.follow)
             c.input({"type":"playback.ack","response_id":"r","played_ms":100},handle,envelope)
             c.maybe_follow(handle,envelope)

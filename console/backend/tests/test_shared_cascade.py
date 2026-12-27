@@ -127,7 +127,7 @@ class SharedOwnershipTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.upload({"type": "conversation.item.create", "item": {
                 "type": "function_call_output", "call_id": "pending", "output": "late"}})
-        for kind in ("response.audio.delta", "response.output_audio.delta", "response.output_text.delta"):
+        for kind in ("response.output_audio.delta", "response.output_audio.delta", "response.output_text.delta"):
             event = {"type": kind, "response_id": "same", "delta": "AA=="}
             self.assertFalse(self.a.download(event))
             self.assertTrue(self.b.download(event))
@@ -144,7 +144,7 @@ class SharedOwnershipTests(unittest.TestCase):
         self.a.upload({"type": "response.create"})
         self.a.upload({"type": "response.cancel"})
         self.a.download({"type": "response.created", "response": {"id": "later"}})
-        self.assertFalse(self.a.download({"type": "response.audio.delta", "response_id": "later"}))
+        self.assertFalse(self.a.download({"type": "response.output_audio.delta", "response_id": "later"}))
 
     def test_limit(self):
         with self.assertRaises(ValueError):

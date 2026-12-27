@@ -103,13 +103,13 @@ async def worker(index, args, pcm, ready, go, results):
                             transcript = msg.get("transcript") or msg.get("text") or msg.get("delta")
                             if isinstance(transcript,str) and transcript.strip() and metric_start is None:
                                 metric_start = at
-                        elif kind in {"response.output_text.delta", "response.text.delta",
-                                    "response.output_audio_transcript.delta", "response.audio_transcript.delta"}:
+                        elif kind in {"response.output_text.delta",
+                                    "response.output_audio_transcript.delta"}:
                             delta = msg.get("delta", "")
                             if isinstance(delta,str) and delta.strip():
                                 first_text = first_text or at
                                 output.append(delta)
-                        elif kind in {"response.output_audio.delta", "response.audio.delta"}:
+                        elif kind in {"response.output_audio.delta"}:
                             delta = msg.get("delta") or msg.get("audio")
                             if delta:
                                 first_audio = first_audio or at

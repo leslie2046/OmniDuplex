@@ -54,15 +54,15 @@ async def run(args):
         async def response(start, *, audio=False):
             first_text = first_audio = None
             while True:
-                at, msg = await until({"response.output_text.delta", "response.text.delta",
-                    "response.output_audio_transcript.delta", "response.audio_transcript.delta",
-                    "response.output_audio.delta", "response.audio.delta", "response.done",
+                at, msg = await until({"response.output_text.delta",
+                    "response.output_audio_transcript.delta",
+                    "response.output_audio.delta", "response.done",
                     "response.listen"})
                 kind = msg["type"]
-                if kind.endswith("transcript.delta") or kind in {"response.text.delta", "response.output_text.delta"}:
+                if kind.endswith("transcript.delta") or kind in {"response.output_text.delta"}:
                     if msg.get("delta") and first_text is None:
                         first_text = at
-                elif kind in {"response.output_audio.delta", "response.audio.delta"}:
+                elif kind in {"response.output_audio.delta"}:
                     if msg.get("delta") or msg.get("audio"):
                         first_audio = first_audio or at
                 elif kind == "response.listen":

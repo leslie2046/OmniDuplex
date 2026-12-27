@@ -8,6 +8,8 @@ import {canConnectApp} from './app-modes'
 import {useAppDefaults} from './session-defaults'
 import type {Schema} from './api-contract'
 import {navigate} from './router'
+import {realtimeGatewayUrl, realtimeSessionFields} from './realtime-wire'
+import quickstart from './quickstart.py?raw'
 import source from './realtime-api.md?raw'
 import './developer-guide.css'
 
@@ -24,7 +26,8 @@ function subscribeHash(refresh:()=>void) {
 
 const opening = [['session.update','配置会话','session'],['session.updated','确认配置','session',true]] as const
 const textFlow = [
-  ['conversation.item.create','写入用户消息','client'],['response.create','请求生成','client'],
+  ['conversation.item.create','写入用户消息','client'],['conversation.item.added','确认消息','server',true],
+  ['response.create','请求生成','client'],
   ['response.output_text.delta','接收文本增量','server',true],
 ] as const
 const voiceFlow = [
@@ -88,14 +91,12 @@ function SessionExample({userId,appId,fallback}:{userId:number|string;appId?:str
   const semantic=policy==='semantic_interrupt'
   const inherited=defaults?.defaults.overlap_policy??defaults?.service_defaults.overlap_policy
   const conflict=!locked&&mic&&!policy&&inherited==='semantic_interrupt'&&!canJudge
-  const session=locked?{}:{
+  const base=realtimeSessionFields('cascade',!locked&&!mic,speaker)
+  // PCM format is transport negotiation, independent of app-controlled modalities.
+  const session=locked?{type:base.type,audio:base.audio}:{
+    ...base,
     input_modalities:mic?['text','audio']:['text'],
-    modalities:speaker?['text','audio']:['text'],
     overlap_policy:policy||undefined,
-    playback_commit_policy:speaker?'ack_only':undefined,
-    input_audio_format:mic?'pcm16':undefined,
-    output_audio_format:speaker?'pcm16':undefined,
-    sample_rate_hz:mic?16000:undefined,
     turn_detection:!mic?null:policy&&!semantic?{
       type:'server_vad',create_response:true,interrupt_response:policy==='barge_in_on_speech',
     }:undefined,
@@ -134,10 +135,10 @@ function SessionExample({userId,appId,fallback}:{userId:number|string;appId?:str
     {!conflict&&<>
       <Snippet code={code} label="JSON · 客户端发送" fallback={fallback}/>
       <h3>收到 session.updated 之后</h3>
-      {locked?<p>按应用的实际设置接入。启用语义打断时，先等待<a href="#interrupt">能力确认</a>再送音频。</p>:<>
+      {locked?<p>按应用的实际设置接入。发送音频前先核对 16 kHz 输入格式。启用语义打断时，先等待<a href="#interrupt">能力确认</a>再送音频。</p>:<>
         <p>核对返回的输入和输出模态。{mic&&(policy==='semantic_interrupt'||!policy)&&<>若启用语义打断，先确认 <code>session.omniduplex_semantic_interrupt</code> 为 true。<a href="#interrupt">查看服务端确认示例 →</a></>}</p>
-        {mic&&<p>按<a href="#audio">音频分片示例</a>发送 <code>input_audio_buffer.append</code>。自动回复时不重复发送 <code>response.create</code>。</p>}
-        <p>文字消息用 <a href="#client">conversation.item.create</a> 写入，在手动回复模式下再发一次 <code>response.create</code>。</p>
+        {mic&&<p>确认 16 kHz 输入格式后，按<a href="#audio">音频分片示例</a>发送 <code>input_audio_buffer.append</code>。自动回复时不重复发送 <code>response.create</code>。</p>}
+        <p>文字消息用 <a href="#client">conversation.item.create</a> 写入，收到匹配的 <code>conversation.item.added</code> 后，在手动回复模式下再发一次 <code>response.create</code>。</p>
         <p>{speaker?<>按已播放的进度发送 <a href="#ack">playback.ack</a>。</>:'纯文本输出无需播放回执。'}</p>
       </>}
     </>}
@@ -148,7 +149,7 @@ function Directory({id,onSelect}:{id:string;onSelect:(match:string)=>void}){
   const [query,setQuery]=useState('')
   const term=query.trim().toLowerCase()
   const results=chapters.flatMap(chapter=>{
-    const text=chapter.body.replace('[[flow]]',[...opening,...voiceFlow,...textFlow].flat().join(' '))
+    const text=chapter.body.replace('[[quickstart]]',quickstart).replace('[[flow]]',[...opening,...voiceFlow,...textFlow].flat().join(' '))
       .replace('[[config]]','首帧示例 应用权限 允许覆盖 禁止覆盖 输入模态 输出模态 打断策略 semantic_interrupt')
     const offset=text.toLowerCase().indexOf(term)
     if(offset<0&&!(chapter.group+chapter.title).toLowerCase().includes(term))return []
@@ -177,9 +178,7 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
   const current=appId?apps.find(app=>app.id===appId):apps.find(app=>app.owner_id===userId)??apps[0]
   const live=current?.enabled&&canConnectApp(current)
   const cascade=live&&current.model==='cascade'
-  const endpoint=new URL('/v1/realtime',location.origin)
-  endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
-  if(cascade)endpoint.searchParams.set('model',current.model)
+  const endpoint=realtimeGatewayUrl(location.origin,'cascade')
   const hash=useSyncExternalStore(subscribeHash,()=>location.hash.slice(1))
   const index=Math.max(0,chapters.findIndex(ch=>ch.id===hash))
   const {group,id,title,body}=chapters[index]
@@ -230,12 +229,16 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
         <div className="title"><small>Realtime API　/　{group}</small>
           <CopyButton key={chapterURL.href} label="复制链接" value={chapterURL.href} onCopyError={()=>setManual(chapterURL.href)}/></div>
         <h2>{title}</h2>
-        {body.split(/(^```[^\n]+\n[\s\S]*?^```$|^\[\[(?:flow|config)\]\]$)/gm).map((part,i)=>{
+        {body.split(/(^```[^\n]+\n[\s\S]*?^```$|^\[\[(?:flow|config|quickstart)\]\]$)/gm).map((part,i)=>{
           if(part==='[[flow]]')return <Flow key={search} search={search}/>
           if(part==='[[config]]')return <SessionExample key={current?.id??'generic'} appId={cascade?current.id:undefined} userId={userId} fallback={setManual}/>
+          if(part==='[[quickstart]]'){
+            const code=quickstart.trim().replace(/\r\n/g,'\n').replace(/^url = ".*"$/m,'url = "'+endpoint.href+'"')
+            return <Snippet key={i} label="Python · hello.py" code={code} fallback={setManual}/>
+          }
           if(part.startsWith('```')){
             const label=part.slice(part.indexOf(' ')+1,part.indexOf('\n'))
-            const code=part.slice(part.indexOf('\n')+1,-4).replace('wss://console.example.com/v1/realtime?model=cascade',endpoint.href)
+            const code=part.slice(part.indexOf('\n')+1,-4).replace('wss://console.example.com/v1/realtime?model=cascade&protocol=od-v2',endpoint.href)
             return <Snippet key={i} label={label} code={code} fallback={setManual}/>
           }
           return <Markdown key={i} remarkPlugins={[remarkGfm]} components={{

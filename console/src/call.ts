@@ -8,6 +8,7 @@ import {recordResponseLink,type ResponseLinks,type LiveTrace,type RealtimeRespon
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
+import {realtimeGatewayUrl,realtimeSessionFields} from './realtime-wire'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
 export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
@@ -46,13 +47,7 @@ type Events = {
   event?:(direction:'发送'|'接收',type:string,payload:unknown,characters:number,binaryBytes?:number)=>void
 }
 
-const settings = {
-  modalities:['text','audio'],
-  input_audio_format:'pcm16', output_audio_format:'pcm16', sample_rate_hz:16000,
-  audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},
-  playback_commit_policy:'ack_only',
-  extra_body:{auto_response:false}
-}
+const defaultExtraBody={auto_response:false}
 
 export class Call {
   private abort = new AbortController()
@@ -185,9 +180,7 @@ export class Call {
       }
       if(this.abort.signal.aborted) return
       error='无法连接实时网关，请检查服务配置。'
-      const url=new URL('/v1/realtime',location.origin)
-      url.searchParams.set('model',model)
-      url.protocol=location.protocol==='https:'?'wss:':'ws:'
+      const url=realtimeGatewayUrl(location.origin,model,['performance','mcp'])
       this.aura=model==='aura'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
@@ -202,10 +195,9 @@ export class Call {
             gain.gain.setTargetAtTime(fraction,time,0.02)
         },5000)
       const extra_body=model==='aura'?
-        {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:{...settings.extra_body}
+        {...defaultExtraBody,presence_penalty:0,repetition_penalty:1}:{...defaultExtraBody}
       const sampling={
-        ...(override.temperature!=null?{temperature:override.temperature}:{}),
-        ...(override.max_tokens!=null?{[model==='aura'?'max_response_output_tokens':'max_tokens']:override.max_tokens}:{})
+        ...(override.temperature!=null?{temperature:override.temperature}:{})
       }
       // Cascade can enable speech later in a text-input session. Keep its session TTS settings even when it starts with text output.
       const supportsTtsOverrides=!this.textOnly||model==='cascade'
@@ -217,10 +209,10 @@ export class Call {
       this.requestedTurn=!this.textOnly&&model==='cascade'?override.turn?.parameters:undefined
       if(this.requestedTurn)Object.assign(extras.console_playground_mode,{turn:this.requestedTurn})
       const prompt=instructions.trim()?{instructions}:{}
-      const modalities=outputAudio?['text','audio']:['text']
+      const wire=realtimeSessionFields(model,this.textOnly,outputAudio,override.max_tokens)
       const session=this.textOnly?
-        {...(outputAudio?settings:{}),model,modalities,turn_detection:null,extra_body:extras,...sampling,...prompt}:
-        {...settings,model,modalities,extra_body:extras,...sampling,...prompt,
+        {...wire,extra_body:extras,...sampling,...prompt}:
+        {...wire,extra_body:extras,...sampling,...prompt,
           ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
             override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
@@ -451,12 +443,12 @@ export class Call {
     if(terminal&&type.startsWith('response.'))return
     const reference=responseInputReference(e)
     const known=id&&Object.hasOwn(this.responseLinks,id)?this.responseLinks[id]:undefined
-    // Legacy serial text sockets may omit response.created and all provenance.
+    // Serialized text input permits a bounded ownership hint when provenance is absent.
     // Never apply that fallback to tool reports, a tracked response or a cancelled ID.
-    const legacy=(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
+    const serialTextHint=(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
       !this.interrupted.has(id)&&((this.aura&&type==='response.created')||
-        (!this.textInFlight&&/^response\.(done|(output_)?(audio_transcript|text)\.delta)$/.test(type)))
-    const hint=legacy?{inputId:this.pendingInput}:reference
+        (!this.textInFlight&&/^response\.(done|output_(audio_transcript|text)\.delta)$/.test(type)))
+    const hint=serialTextHint?{inputId:this.pendingInput}:reference
     const status=type==='response.done'?e.response?.status:type==='response.created'?'in_progress':undefined
     if(id&&(hint.inputId||hint.conflict||status)){
       const next=recordResponseLink(this.responseLinks,{id,...hint,status:this.interrupted.has(id)?'cancelled':status})
@@ -564,8 +556,8 @@ export class Call {
       if(!id&&cleared)this.buffer.discard(cleared)
       this.clearOutput(id||undefined)
       this.syncInterrupt()
-    } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
-      const data=e.delta||e.audio
+    } else if(type==='response.output_audio.delta') {
+      const data=e.delta
       if(data&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
         if(id)this.events.packetTiming?.(id,{audioAt:received})
         if(this.ready)this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
@@ -579,20 +571,19 @@ export class Call {
       this.events.transcript({speaker:'我',channel:'asr',id:'in-'+asrId,text,inputId:asrId,provisional:true},false)
     } else if(type==='conversation.item.input_audio_transcription.failed') {
       const input=realtimeId(e.item_id);if(input)this.retireInput(input,true)
-    } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
-      const text=e.transcript??e.text??e.delta
+    } else if(type==='conversation.item.input_audio_transcription.completed') {
+      const text=e.transcript
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
-      const final=/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'
-      if(asrId&&final){
+      if(asrId){
         if(this.retiredInputs.has(asrId))return
         this.retireInput(asrId,!text?.trim())
         if(text?.trim())this.events.inputTiming?.(asrId,{startedAt:received})
       }
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId,provisional:false},
-        type.endsWith('.delta')&&e.transcript===undefined&&e.text===undefined)
-    } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
+        false)
+    } else if(/^response\.output_(audio_transcript|text)\.(delta|done)$/.test(type)) {
       if(this.interrupted.has(id))return
-      const text=e.transcript??e.text??e.delta
+      const text=type.endsWith('.delta')?e.delta:type.includes('audio_transcript')?e.transcript:e.text
       if(id&&text?.trim())this.events.packetTiming?.(id,{textAt:received})
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
         id:'out-'+(id||e.item_id||this.pendingInput||''),
