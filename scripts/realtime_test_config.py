@@ -169,7 +169,7 @@ def binary(values, name, default="0"):
 
 def load_config(kind, *, root=ROOT, environ=None):
     """Map allowlisted config into the existing CLI; process env wins."""
-    require(kind in ("acceptance", "performance"), "env_test_invalid_runner")
+    require(kind in ("acceptance", "performance", "tts_performance"), "env_test_invalid_runner")
     root = Path(root)
     file_values = read_literal_file(root / ".env.test")
     source = os.environ if environ is None else environ
@@ -184,7 +184,7 @@ def load_config(kind, *, root=ROOT, environ=None):
     confirm = binary(values, "OD_TEST_CONFIRM_TARGET")
     require(not run or confirm, "env_test_run_requires_confirmation")
     perf_keys = KEYS[1:]
-    if kind == "performance":
+    if kind in ("performance", "tts_performance"):
         profile = values.get("OD_PERF_PROFILE") or "both"
         require(profile in ("both", "local", "api"), "env_test_invalid_runner_option")
         perf_keys = KEYS[1:] if profile == "both" else (KEYS[1] if profile == "local" else KEYS[2],)
@@ -229,14 +229,17 @@ def load_config(kind, *, root=ROOT, environ=None):
         if not values.get("OD_ACCEPTANCE_VOICE_WAV"):
             values["OD_ACCEPTANCE_VOICE_WAV"] = values.get("OD_PERF_WAV", "")
     else:
-        wav = values.get("OD_PERF_WAV")
-        speech_end = values.get("OD_PERF_SPEECH_END_SAMPLE")
-        require(wav and speech_end, "env_test_missing_OD_PERF_WAV_or_SPEECH_END_SAMPLE")
-        args += ["--wav=" + str(root / wav), "--speech-end-sample=" + speech_end]
-        args += ["--report-dir=" + str(report_base / "performance" / ("run-" + uuid.uuid4().hex))]
+        if kind == "performance":
+            wav = values.get("OD_PERF_WAV")
+            speech_end = values.get("OD_PERF_SPEECH_END_SAMPLE")
+            require(wav and speech_end, "env_test_missing_OD_PERF_WAV_or_SPEECH_END_SAMPLE")
+            args += ["--wav=" + str(root / wav), "--speech-end-sample=" + speech_end]
+        directory = "performance" if kind == "performance" else "tts-performance"
+        args += ["--report-dir=" + str(report_base / directory / ("run-" + uuid.uuid4().hex))]
         if run:
             args += ["--run", "--confirm-test-target"]
-        mapping = PERFORMANCE
+        mapping = PERFORMANCE if kind == "performance" else {k:v for k,v in PERFORMANCE.items()
+            if k not in ("OD_PERF_TAIL_MS", "OD_PERF_MAX_OUTPUT_TOKENS")}
         keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":
