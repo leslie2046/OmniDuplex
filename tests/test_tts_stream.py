@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+import numpy as np
+
 from omniduplex_native.tts_text import SpeechText, spoken_text
 from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
 from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, route_native_append, submit_append
@@ -115,7 +117,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(spoken_text("1️⃣#️⃣*️⃣"), "")
         self.assertEqual(spoken_text("版本 123 #1", markdown=False), "版本 123 #1")
 
-    def test_display_stream_keeps_markup_emoji_and_html(self):
+    def projection(self, encode_audio=None):
         with patch.dict(sys.modules, {
             "vllm_omni.engine.duplex.contracts": NS(duplex_resource_request_belongs_to_session=None,
                                                    duplex_turn_id_from_request_id=lambda _: 1),
@@ -124,17 +126,69 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             "omniduplex_native.tool_parser": NS(extract_native_calls=lambda *_: []),
         }):
             from omniduplex_native.projection import CascadeDataPlane
-            plane = CascadeDataPlane(None)
-            for rid, source in (("rich", "**喝茶**<br>☕"), ("silent", "🌳☕"),
-                                ("tables", "|表头|\n|---|\n|值|\n```py\n代码\n```")):
-                plane.set_request(rid, ("text", "audio"), [])
-                events = []
-                for n in range(1, len(source)+1):
-                    output = NS(request_id=rid, stage_id=2, finished=n == len(source), text=source[:n])
-                    events.extend(plane.project_output(output, None))
-                self.assertEqual("".join(e.get("text", "") for e in events), source)
-                self.assertEqual(plane.requests[rid].text, source)
-                self.assertEqual(sum(bool(e.get("end_of_turn")) for e in events), int(rid != "rich"))
+            return CascadeDataPlane(encode_audio)
+
+    def test_audio_cursor_matches_whole_pcm_milliseconds_on_every_delta(self):
+        plane = self.projection(lambda *_: "encoded")
+        plane.configure(2, 4, api_tts_stage=5)
+        # The last two fractional chunks used to push the sum of rounded
+        # deltas to 1801 ms, beyond the browser's final 1800 ms ACK.
+        cases = {
+            "api": (5, 24000, [9000, 9600, 9594, 9600, 5412]),
+            "local": (4, 24000, [9609] * 100),
+            "other": (5, 22050, [1024] * 80),
+        }
+        for rid, (stage, _, _) in cases.items():
+            plane.set_request(rid, ("text", "audio"), [])
+            if stage == 5:
+                plane.requests[rid].tts_configuration = {"route": "api"}
+        totals = dict.fromkeys(cases, 0)
+        for i in range(max(len(chunks) for _, _, chunks in cases.values())):
+            for rid, (stage, rate, chunks) in cases.items():
+                if i >= len(chunks):
+                    continue
+                final = i == len(chunks) - 1
+                output = NS(request_id=rid, stage_id=stage, finished=final,
+                            multimodal_output={"audio": np.zeros(chunks[i]), "sr": rate})
+                event, = plane.project_output(output, None)
+                self.assertEqual(event["end_of_turn"], final)
+                self.assertEqual(event["audio_data"], "encoded")
+                totals[rid] += event["audio_duration_ms"]
+                self.assertEqual(totals[rid], sum(chunks[:i + 1]) * 1000 // rate, (rid, i))
+        self.assertEqual(totals["api"], 1800)
+
+    def test_only_emitted_samples_count_and_remainder_stays_with_request(self):
+        encoded = iter(["", "first", "last", "fresh"])
+        plane = self.projection(lambda *_: next(encoded))
+
+        def project(n, final=False):
+            output = NS(request_id="r", stage_id=4, finished=final,
+                        multimodal_output={"audio": np.zeros(n), "sr": 24000})
+            return list(plane.project_output(output, None))
+
+        plane.set_request("r", ("audio",), [])
+        self.assertEqual(project(48), [])
+        self.assertEqual(project(23)[0]["audio_duration_ms"], 0)
+        self.assertEqual(project(24)[0]["audio_duration_ms"], 1)
+        eof, = project(0, final=True)
+        self.assertTrue(eof["audio_complete"])
+        self.assertNotIn("audio_duration_ms", eof)
+        plane.mark_terminal("r")
+        plane.set_request("r", ("audio",), [])
+        self.assertEqual(project(2, final=True)[0]["audio_duration_ms"], 0)
+
+    def test_display_stream_keeps_markup_emoji_and_html(self):
+        plane = self.projection()
+        for rid, source in (("rich", "**喝茶**<br>☕"), ("silent", "🌳☕"),
+                            ("tables", "|表头|\n|---|\n|值|\n```py\n代码\n```")):
+            plane.set_request(rid, ("text", "audio"), [])
+            events = []
+            for n in range(1, len(source)+1):
+                output = NS(request_id=rid, stage_id=2, finished=n == len(source), text=source[:n])
+                events.extend(plane.project_output(output, None))
+            self.assertEqual("".join(e.get("text", "") for e in events), source)
+            self.assertEqual(plane.requests[rid].text, source)
+            self.assertEqual(sum(bool(e.get("end_of_turn")) for e in events), int(rid != "rich"))
 
     def test_tools_and_empty_eof(self):
         self.assertIsNone(self.feed("<think>hidden"))

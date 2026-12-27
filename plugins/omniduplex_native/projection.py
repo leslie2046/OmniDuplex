@@ -1,5 +1,6 @@
 """Project ordinary LLM completions and native codec audio into Duplex events."""
 from dataclasses import dataclass, field
+from fractions import Fraction
 import json
 import time
 from omniduplex_native.otel_logs import request_finished
@@ -28,6 +29,14 @@ class Request:
     input_item_id: str | None = None
     tts_configuration: dict = field(default_factory=dict)
     stage_io: Capture | None = None
+    audio_remainder_ms: Fraction = field(default_factory=Fraction)
+
+    def audio_delta_ms(self, samples: int, rate: int) -> int:
+        # Native adds integer deltas. Carry sub-ms samples across chunks so
+        # sent_ms never exceeds a client's whole-ms ACK after full playback.
+        elapsed = self.audio_remainder_ms + Fraction(samples * 1000, rate)
+        duration, self.audio_remainder_ms = divmod(elapsed, 1)
+        return duration
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -173,7 +182,7 @@ class CascadeDataPlane(DuplexDataPlane):
             if encoded:
                 state.audio_sent = True
                 yield event(stage_role="tts", is_listen=False, audio_data=encoded, audio_format=fmt,
-                            sample_rate_hz=sr, audio_duration_ms=round(samples.size*1000/sr),
+                            sample_rate_hz=sr, audio_duration_ms=state.audio_delta_ms(samples.size, sr),
                             audio_complete=finished, end_of_turn=finished, abort_data_plane_request=finished)
                 if finished:
                     return
