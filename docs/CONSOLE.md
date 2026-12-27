@@ -412,6 +412,10 @@ Stage 运维表保留「Stage」和「操作」两列；确认后仅目标行显
 
 无新增数据库迁移；升级 Console API 与 Web，推理模型无需重启。真实监控采集、线上运维及部署视觉验收待验证。
 
+### Playground 文字播报
+
+[已批准的独立入口和弹窗](design/console/playground-speech-review.html)位于原发送按钮左侧。已连接且确认[文字播报能力](REALTIME_WIRE.md#文字播报)后，弹窗可提交最多 500 字的独立草稿，可选择忙时排队。播报按助手消息单独显示状态和取消操作，保留普通输入草稿与发送控件。票据仅授权当前连接，结束通话清空播报草稿。API 示例见[文档原型](design/console/realtime-api-review.html#speech)。
+
 ### Playground 逐轮数据归属
 
 [整轮性能瀑布图](design/console/playground-waterfall-review.html)以一次用户输入为一轮。同一输入的多次模型请求、各批工具及续答共用一个性能入口。每批按调用逐行显示，并行耗时取最早开始至最晚结束的跨度。工具执行期间可打开查看进度，续答到达后原位更新。

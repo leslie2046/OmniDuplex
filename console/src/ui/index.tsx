@@ -42,7 +42,7 @@ export function ConsoleTheme({mode, children}: {mode: Mode; children: ReactNode}
   return <ConfigProvider locale={zhCN} theme={antTheme(mode)}>{children}</ConfigProvider>
 }
 
-export function Icon({name, size = 18}: {name: keyof typeof paths; size?: 16|18|24|32}) {
+export function Icon({name, size = 18}: {name: keyof typeof paths; size?: 16|18|20|24|32}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
     fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     {paths[name].split('|').map(d => <path key={d} d={d}/>)}

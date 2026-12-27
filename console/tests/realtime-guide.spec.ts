@@ -103,3 +103,21 @@ test('应用列表加载失败可重试，空列表保留通用文档和手动�
   await page.getByRole('button',{name:'复制链接'}).click()
   await expect(page.getByLabel('复制内容')).toHaveValue(/\/guide#intro$/)
 })
+
+test('文字播报示例按场景生成有序独立帧',async({page})=>{
+  await guide(page)
+  await page.goto('/guide/app_demo#speech')
+  await page.setViewportSize({width:375,height:780})
+  for(const name of ['整段','流式追加','排队','取消']){
+    await page.getByRole('group',{name:'播报场景'}).getByRole('button',{name}).click()
+    const example=page.getByLabel('JSON · 每行单独发送一帧',{exact:true})
+    const frames=(await example.textContent())!.split('\n').map(line=>JSON.parse(line))
+    expect(frames[0]).toMatchObject({type:'speech_text_buffer.append',seq:0})
+    expect(new Set(frames.map(frame=>frame.request_id)).size).toBe(1)
+    if(name==='排队'||name==='取消')expect(frames[0].busy).toBe('wait')
+    if(name==='流式追加')expect(frames[1]).toMatchObject({type:'speech_text_buffer.append',seq:1})
+    expect(frames.at(-1)).toMatchObject(name==='取消'?{type:'speech_text_buffer.clear'}:
+      {type:'speech_text_buffer.commit',seq:frames.length-1})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  }
+})

@@ -31,6 +31,7 @@ Console Playground 明确请求两类诊断；普通 SDK 不订阅即可保持�
 | input_audio_buffer.append | GA，音频帧 | 无需逐帧应答；PCM16 采样率见下文 |
 | input_audio_buffer.commit / clear | GA，输入提交/清空 | 自然 VAD 模式不要重复手动 commit |
 | conversation.item.create / delete / truncate | GA，Item 生命周期 | 输入/函数结果属于当前连接，截断至实际播放位置 |
+| speech_text_buffer.append / commit / clear | OmniDuplex [文字播报](#文字播报) | 当前已授权连接，按 request_id 和 seq 提交，不允许指定目标、模型、凭据或音色 |
 | response.create / cancel | GA，生成请求/取消 | create 仅支持空 response 对象，不支持任意响应级覆写 |
 | output_audio_buffer.clear | OmniDuplex WebSocket 扩展；GA 用于 WebRTC/SIP | 按回复归属停止播放 |
 | session.close / heartbeat | 双工扩展 | 确定性关闭；心跳是租约机制，不代表新一轮输入 |
@@ -83,6 +84,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | conversation.item.deleted / truncated | Item 清除、播放截断确认 | 保留 |
 | conversation.item.input_audio_transcription.completed / failed | 最终识别与错误 | 保留 |
 | conversation.item.input_audio_transcription.partial | OmniDuplex 可修订累计识别快照（不像 GA delta 追加）；revision/discarded | 保留并仅在流式 ASR 已授权且绑定确认时透传 |
+| speech_text_buffer.updated | 当前请求的接收、排队、合成或撤销状态 | 保留，不作为成功或播放回执 |
 | response.created / done | 回复起止，done 的 status 可为 completed、failed、cancelled 等 | 保留 |
 | response.output_item.added / done、response.content_part.added / done | 回复中条目与内容分段 | 保留，不能用 Item done 互相替代；按 [GA 事件定义](https://developers.openai.com/api/reference/resources/realtime/server-events#response-content-part-done)，独立 `part.type` 为 `text` / `audio`，条目 `item.content[].type` 为 `output_text` / `output_audio`，二者不可混用，不是旧协议兼容别名 |
 | response.output_text.delta / done | 纯文本以 content_index 关联 | 保留 |
@@ -100,6 +102,30 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 其他 Native 双工事件（如会话恢复、内部处理、session.stats、turn.event）不是全部的
 公开保证。Gateway 仍依现有 Native 能力和授权过滤，不能将上游的完整事件字典当作
 公开 SDK 合约。新事件应增加权限、生产者、消费者、关联 ID、终止语义和测试后再列入此文档。
+
+## 文字播报
+
+全级联客户端先用应用密钥或 Playground 票据建立连接，配置语音输出、24 kHz PCM16 和
+`playback_commit_policy: "ack_only"`。仅在 `session.updated.session.omniduplex_speech`
+为 `buffered` 或 `incremental` 时可用。缺失或 `disabled` 时不可用，包括 AURA、
+仅文本输出、未确认路由和旧 Head。仅文本输入可搭配语音输出。Gateway 在派发前复核账号、
+应用和凭据版本、会话租约与绑定。客户端不能发送内部信号，外部 Agent 不获得主动投递权限。
+
+```jsonl
+{"type":"speech_text_buffer.append","request_id":"notice_1","seq":0,"text":"您好。","busy":"wait"}
+{"type":"speech_text_buffer.append","request_id":"notice_1","seq":1,"text":"请在提示音后留言。"}
+{"type":"speech_text_buffer.commit","request_id":"notice_1","seq":2}
+```
+
+- 每行一帧。每次请求用新的 `request_id`，可选单帧 `event_id`，均匹配 `[A-Za-z0-9_-]{1,64}`。每连接最多 4096 个已接收的请求 ID，终止后不可复用。只接受表内事件的明示字段。
+- `append` 从整数 0 依次递增，非空且非纯空白，单片最多 512 个 Unicode 码点，每次最多 64 片、2048 码点。按序拼接，沿用原 TTS 的正文规整、应用音色、参数和更严格的模型限制。首片可指定 `busy`，默认 `reject`，可选 `wait`。正常说话、输出、工具续答和未确认的余音优先，最多排队一条，首片起最多等 10 秒，不插播。
+- 首片起 30 秒内提交一次 `commit`，序号等于片数。仅声明支持增量输入的 API TTS 可提前合成，无首音时点保证。本地 Talker 和整段模式等提交后启动。合成上限 60 秒，受现有推理容量、Worker 超时和[连接复用边界](API_TTS.md#provider-connection-lifecycle)约束。无自动重试、续播或跨连接恢复。
+- `clear` 仅带 ID，撤销接收、排队或合成中的播报。已创建的响应支持现有定向取消和打断。生成结束后清余音用 `output_audio_buffer.clear`。同步停止对应本地音源，丢弃迟到帧。切为纯文本输出、撤权、会话关闭时清理未完成请求。
+- `speech_text_buffer.updated` 返回 `request_id`、`next_seq`、`committed`、`state`（`buffering`、`queued`、`synthesizing`、`cleared`），已分配响应时附 `response_id`。响应创建前撤销可直接结束。创建后按 `response.created` 和 `response.done` 的 `response.metadata.source = "speech"`、`request_id` 关联，按 `response.id` 处理字幕、PCM、终态和播放回执。仅生成成功、音源播放结束且最后的累计游标获确认后标记播完。
+- 帧拒绝返回 `error.code` 和合法的 `error.request_id`。能力、忙碌、顺序或重复、格式、容量和超时分别为 `speech_unavailable`、`speech_busy`、`speech_conflict`、`speech_invalid`、`speech_limit`、`speech_timeout`。上游故障沿用现有单轮错误和失败终态。失去授权会断开连接。
+- 播报直接进入 TTS，正常用户发声仍走原打断策略。字幕按 assistant 保存并标记来源，播放回执不将其写入模型上下文。响应记录 `origin=speech`，不关联用户输入，不计 LLM 用量和普通 TTFT/TTFA。`trace_detail.speech` 分别给出从接收至提交、派发、首末音和终态的耗时，从创建响应至首末音的耗时、PCM 采样数和确认游标。播放进度来自客户端，不能证明听感或供应商结算用量。
+
+控制台 Realtime API 的「文字播报」章节提供可复制的整段、流式、排队和取消示例。验证见 [S01](VALIDATION.md)。
 
 ## 消息大小与测试
 

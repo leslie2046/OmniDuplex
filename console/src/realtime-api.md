@@ -26,6 +26,7 @@ Authorization: Bearer <APP_API_KEY>
 | --- | --- |
 | 得到第一条回复 | [运行 Python 示例](#python)，再对照[服务端事件](#server)检查终态。 |
 | 实现双工语音 | 先配置[音频与轮次](#audio)，再实现[打断策略](#interrupt)和[播放回执](#ack)。 |
+| 播报指定文字 | 通过[文字播报](#speech)追加开场白或通知，直接合成语音。 |
 | 调用客户端函数 | 了解[Function](#tools)的注册、调用和结果回传流程。 |
 
 <!-- 快速开始 auth -->
@@ -160,6 +161,7 @@ python -m pip install websockets==15.0.1
 | `session.update` `session.heartbeat` `session.close` | 配置、心跳和关闭。Playground 在就绪后每 30 秒发一次心跳。心跳不能替代音频或文字输入。 |
 | `input_audio_buffer.append` `input_audio_buffer.commit` `input_audio_buffer.clear` | 追加、手动提交或清空输入缓冲。启用自动判停时不要重复提交。[音频格式](#audio) |
 | `conversation.item.create` `conversation.item.truncate` `conversation.item.delete` | 创建对话项或写回函数结果。截断和删除请求是否可用需核对服务实现。 |
+| `speech_text_buffer.append` `speech_text_buffer.commit` `speech_text_buffer.clear` | 追加、提交或撤销[文字播报](#speech)。 |
 | `response.create` `response.cancel` `output_audio_buffer.clear` | 发起生成、请求取消、清空输出。[处理已排队的音频](#ack) |
 | `playback.ack` `playback.interrupted` | 回报已播放进度或播放中断。按回复隔离。 |
 | `playback.quality` `client.audio_processing` | 网关允许的扩展事件。具体消费行为需按部署核实，基本对话无需发送。 |
@@ -176,6 +178,7 @@ python -m pip install websockets==15.0.1
 | `conversation.item.input_audio_transcription.partial` | 有中间结果时，按同一 item_id 递增的 revision 用 partial_transcript 替换草稿，discarded 为 true 时撤回。不要把每次草稿追加到正文。 |
 | `conversation.item.input_audio_transcription.completed` `conversation.item.input_audio_transcription.failed` | 用最终 transcript 替换草稿，失败时清除该项。部分路由仅有最终结果。 |
 | `conversation.item.added` `conversation.item.done` | 按 item.id 关联消息写入确认和完成通知。 |
+| `speech_text_buffer.updated` | 按请求 ID 更新[文字播报](#speech)状态。先核对 `session.omniduplex_speech`。 |
 | `response.created` `response.output_text.delta` | 开始回复，按 response_id 匹配并按顺序拼接文本 delta，避免把完整终稿再拼一次。 |
 | `response.output_audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.output_audio_transcript.delta` 应独立处理。 |
 | `response.function_call_arguments.done` | 参数收齐后校验函数名与参数。只执行本连接注册的[客户端函数](#tools)。 |
@@ -259,6 +262,85 @@ def audio_frame(pcm: bytes, index: int) -> str:
 | 普通 VAD `server_vad` | 按静音判断停顿。自动提交和自动回复开启时，继续送音频并等待服务端回复，不再手动触发。 |
 | 语义 VAD `semantic_vad` | 受支持的全级联路由先检测停顿，再由 Smart Turn 判断是否说完。首次静音、最大静音和完成概率以应用及部署为准。 |
 | 手动提交 | 仅在允许手动语音轮次的路由使用 `input_audio_buffer.commit`。关闭自动回复时再发一次 `response.create`。请先检查应用锁定与打断策略。 |
+
+<!-- 实时语音 speech -->
+## 文字播报
+
+让当前应用用已绑定的音色读出开场白或业务通知。文字直接送到 TTS，沿用应用的发音和文本规整规则。无需创建用户消息，也无需发送 `response.create`。
+
+> 先检查 `session.updated`。仅在 `session.omniduplex_speech` 返回 `buffered` 或 `incremental` 时发送。字段缺失或为 `disabled` 时停止。
+
+[[speech]]
+
+### 哪些会话可以播报
+
+仅限已授权的全级联会话。使用应用密钥接入，或在 Playground 连接语音输出后点击发送按钮左侧的「文字播报」。弹窗一次最多 500 个字符，普通消息草稿保持不变。确认 `output_modalities` 为 `["audio"]` 且 `playback_commit_policy` 为 `ack_only`。仅文本输入也可以播报，纯文本输出不可以。无法确认语音能力时，不要改用用户消息重试。
+
+服务端在当前连接上复核应用、账号、密钥、会话和 TTS 路由。播报事件不接受目标会话、模型、音色、凭据或额外合成参数。应用禁止客户端覆盖时，继承应用配置。[查看首帧示例 →](#input)
+
+| 能力值 | 什么时候开始合成 |
+| --- | --- |
+| `buffered` | 允许多次追加。提交后才把完整文本交给 TTS。 |
+| `incremental` | 输出空闲时，可在提交前将可朗读的片段送入 TTS。短句可能到提交后才有首音。即使已收到音频，仍需提交一次。 |
+| `disabled` 或缺失 | 当前会话不可用。检查路由、输出模态、播放策略及部署版本。端到端和 AURA 不切换到其他模型。 |
+
+### 追加、提交与清除
+
+每条上行播报消息都要带 `type` 和 `request_id`。为每次播报生成新的请求 ID，同一播报沿用该值。使用 1 至 64 位字母、数字、下划线或短横线，推荐 UUID。可选 `event_id` 关联单帧错误。
+
+| 客户端事件 | 必填字段与顺序 |
+| --- | --- |
+| `speech_text_buffer.append` | `seq` 从整数 0 开始逐片加 1。`text` 为非空、非纯空白字符串。按原顺序拼接，空格随相邻文字发送。仅首片可选 `busy`。 |
+| `speech_text_buffer.commit` | `seq` 等于已追加的片数。只发一次，不带正文。不可再追加。 |
+| `speech_text_buffer.clear` | 按请求 ID 撤销缓冲、排队或合成中的播报，不带序号。已收到响应 ID 时也可定向使用 `response.cancel`。生成结束后用 `output_audio_buffer.clear` 清除余音。 |
+
+单片最多 512 个 Unicode 码点，每次最多 64 片、2,048 个码点。模型限制更严时按模型限制执行。首片起 30 秒内提交，合成最长 60 秒。模型或服务时限更短时按较短时限执行。每个会话最多保留 4,096 个播报请求 ID，到限后新建会话。
+
+### 在 Python 客户端中发送
+
+沿用[Python 示例](#python)的连接和发送函数，将首帧改为应用允许的语音输出。以下片段在收到 `session.updated` 后使用，`session` 取自该事件。保持接收循环运行，按下表处理音频和回执。
+
+```python Python · 发送一条通知
+if session.get("omniduplex_speech") in ("buffered", "incremental"):
+    rid = uuid.uuid4().hex
+    send("speech_text_buffer.append", request_id=rid, seq=0,
+         text="欢迎来电。")
+    send("speech_text_buffer.commit", request_id=rid, seq=1)
+```
+
+### 忙时如何处理
+
+用户正在说话、正常回复或工具续答未结束、播放器仍有余音时，默认 `busy: "reject"`，返回 `speech_busy`。传 `busy: "wait"` 可短时排队。同一时间最多一条播报占用输出，另可缓冲或排队一条，等待从首片开始最多 10 秒。等待中可继续追加并提交，正常对话优先。
+
+排队时不合成。切换为纯文本输出、撤权或断开连接时丢弃未完成播报。用户新发声仍按[立即打断、语义打断或播放期间聆听](#interrupt)处理。停止时先清本地音频队列，忽略对应响应的迟到帧。不要自动重发，已合成的部分可能产生用量。
+
+### 跟踪播报进度
+
+```json JSON · 已接收首片
+{"type":"speech_text_buffer.updated","request_id":"notice_1","state":"buffering","next_seq":1,"committed":false}
+```
+
+```json JSON · 开始响应，节选
+{"type":"response.created","response":{"id":"res_1","metadata":{"source":"speech","request_id":"notice_1"}}}
+```
+
+| 服务端事件 | 客户端处理 |
+| --- | --- |
+| `speech_text_buffer.updated` | 按 `request_id` 核对 `next_seq` 和 `committed`。`buffering` 正在收集，`queued` 正在等待，`synthesizing` 已启动合成，`cleared` 表示响应创建前已撤销。接收确认不代表合成成功。 |
+| `response.created` `response.done` | 用 `response.metadata.request_id` 对应播报，按 `response.id` 收取字幕和音频。每个已创建的响应有一个生成终态。检查 `completed`、`failed` 或 `cancelled`。 |
+| `response.output_audio_transcript.delta` `response.output_audio.delta` | 按 `response_id` 拼接原文字幕，解码并播放音频。助手播报标记为 `source: "speech"`，不生成用户输入，也不自动加入后续模型上下文。 |
+| `playback.acknowledged` | 按实际播放进度发送 [playback.ack](#ack)。响应生成完成、播放器播完且最后的累计进度得到确认后，才能标记已播完。 |
+
+### 错误与恢复
+
+按 `error.code` 处理拒绝，用 `error.request_id` 关联合法的请求 ID。已创建的响应遇到合成故障时，检查 `response.status_details.reason`。不要把已播放的部分从头再播。
+
+| 错误码 | 如何处理 |
+| --- | --- |
+| `speech_unavailable` | 检查会话授权、能力与语音输出。撤权或过期可能直接关闭连接。 |
+| `speech_busy` `speech_timeout` | 忙时拒绝、队列已满或任务超时。未开始的任务不会进入合成。等待超时后不得继续追加。 |
+| `speech_invalid` `speech_limit` | 检查字段、空白文本、长度和分片上限。无可朗读正文时结束本次请求，不产生空的成功播报。 |
+| `speech_conflict` | 片段乱序、重复提交、请求已终止或 ID 已使用。拒绝该帧，不重复合成。需要放弃仍在进行的请求时显式清除。 |
 
 <!-- 实时语音 interrupt -->
 ## 打断策略

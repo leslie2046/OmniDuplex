@@ -212,7 +212,7 @@ export class Call {
       const prompt=instructions.trim()?{instructions}:{}
       const wire=realtimeSessionFields(model,this.textOnly,outputAudio,override.max_tokens)
       const session=this.textOnly?
-        {...wire,extra_body:extras,...sampling,...prompt}:
+        {...wire,...(model==='cascade'?{playback_commit_policy:'ack_only'}:{}),extra_body:extras,...sampling,...prompt}:
         {...wire,extra_body:extras,...sampling,...prompt,
           ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
             override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
@@ -237,7 +237,7 @@ export class Call {
   }
 
   private speechEnabled=false
-  private speech?:{key:string;text:string;rid?:string;item?:string;ms:number;acked:number;done:boolean}
+  private speech?:{key:string;text:string;rid?:string;item?:string;ms:number;acked:number;done:boolean;committed?:boolean;cancelling?:boolean}
   private speechIds=new Set<string>()
 
   private speechStatus(status:string,active=true){
@@ -251,7 +251,7 @@ export class Call {
   speak(value:string,wait:boolean){
     if(this.speech||!this.ready||!this.speechEnabled||!this.outputState?.audio||this.outputChange||
       this.outputState.unknown||!value.trim()||value.length>500||this.socket?.readyState!==WebSocket.OPEN)return false
-    const key=crypto.randomUUID()
+    const key=this.modeId()
     this.speech={key,text:value,ms:0,acked:0,done:false}
     this.speechStatus('提交中')
     this.send({type:'speech_text_buffer.append',request_id:key,text:value,seq:0,busy:wait?'wait':'reject'})
@@ -260,7 +260,8 @@ export class Call {
 
   cancelSpeech(){
     const task=this.speech
-    if(!task)return
+    if(!task||task.cancelling)return
+    task.cancelling=true
     if(task.rid){
       this.markInterrupted(task.rid)
       this.clearOutput(task.rid)
@@ -447,9 +448,11 @@ export class Call {
     if(type==='speech_text_buffer.updated'){
       if(task&&task.key===e.request_id){
         if(e.state==='cleared')this.speechStatus('已取消',false)
-        else{
-          if(e.next_seq===1&&e.committed===false&&!task.done&&!task.rid)
+        else if(!task.cancelling){
+          if(e.next_seq===1&&e.committed===false&&!task.committed){
+            task.committed=true
             this.send({type:'speech_text_buffer.commit',request_id:task.key,seq:1})
+          }
           if(e.response_id)task.rid=e.response_id
           if(!task.ms)this.speechStatus(e.state==='queued'?'排队中':e.state==='synthesizing'?'合成中':'已接收')
         }
@@ -466,7 +469,7 @@ export class Call {
     }
     if(type==='playback.acknowledged'&&task?.item&&e.event?.item_id===task.item){
       task.acked=Math.max(task.acked,e.event.committed_ms??0)
-      if(task.done&&task.ms>0&&task.acked>=Math.round(task.ms))this.speechStatus('已播完',false)
+      if(!task.cancelling&&task.done&&task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
     }
     this.timing.observe(e,received)
     if(type==='console.output.error'){
@@ -499,13 +502,14 @@ export class Call {
     if(type==='response.created'&&id&&task&&e.response?.metadata?.source==='speech'&&e.response.metadata.request_id===task.key){
       task.rid=id
       this.speechIds.add(id)
-      this.speechStatus('合成中')
+      if(!task.cancelling)this.speechStatus('合成中')
     }
     const direct=this.speechIds.has(id)
     if(task&&id&&task.rid===id){
       if(type==='response.done'&&e.response?.status==='completed'){
         task.done=true
-        if(task.ms>0&&task.acked>=Math.round(task.ms))this.speechStatus('已播完',false)
+        if(task.cancelling)this.speechStatus('已取消',false)
+        else if(task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
         else this.speechStatus('等待播放确认')
       }else if(type==='response.done'||type==='output_audio_buffer.cleared'){
         this.speechStatus(e.response?.status==='failed'?'合成失败':'已取消',false)
@@ -642,8 +646,6 @@ export class Call {
         if(id)this.events.packetTiming?.(id,{audioAt:received})
         if(task&&task.rid===id){
           task.item=e.item_id
-          task.ms+=atob(data).length*500/(e.sample_rate_hz??24000)
-          this.speechStatus('播放中')
         }
         if(this.ready)this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
       }
@@ -687,6 +689,7 @@ export class Call {
     const buffer=ctx.createBuffer(1,pcm.length,rate)
     const channel=buffer.getChannelData(0)
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768
+    if(this.speech?.rid===id)this.speech.ms+=buffer.duration*1000
     this.buffer.append(id,{buffer,id,received,item},buffer.duration*1000,received)
     this.syncInterrupt()
   }
@@ -716,6 +719,7 @@ export class Call {
       this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:Math.round(end),committed_ms:Math.round(end)})
     }
     source.start(this.nextStart)
+    if(this.speech?.rid===id&&!this.speech.done&&!this.speech.cancelling)this.speechStatus('播放中')
     this.timing.track(ctx,id,this.nextStart,received)
     const start=this.nextStart
     this.nextStart+=buffer.duration
