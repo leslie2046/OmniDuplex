@@ -71,7 +71,7 @@ class LiteralConfig(unittest.TestCase):
             root = Path(temp)
             path = write_env(root, f"""# test
 OD_TEST_ENDPOINT="{ENDPOINT}"
-OD_PERF_LOCAL_KEY='{KEY}'
+OD_REALTIME_TEST_API_KEY='{KEY}'
 OD_TEST_REPORT_DIR="folder $(touch harmless)"
 OD_ACCEPTANCE_MAX_TURNS=4
 """)
@@ -117,23 +117,62 @@ OD_ACCEPTANCE_MAX_TURNS=4
             self.assertIn("--confirm-test-target", prepared.argv)
             self.assertNotIn("--dry-run", prepared.argv)
 
-    def test_specialized_acceptance_credentials_are_not_argv_or_rebound(self):
+    def test_canonical_keys_and_selected_suite_target_rebinding(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
-                            f"OD_REALTIME_TEST_API_KEY={KEY}\nOD_ACCEPTANCE_STREAMING_API_KEY={PERF_API}\n"
-                            "OD_ACCEPTANCE_VOICE_WAV=fixture.wav\nOD_ACCEPTANCE_VOICE_EXPECTED_ASR=synthetic\n")
+                            f"OD_REALTIME_TEST_API_KEY={KEY}\nOD_PERF_LOCAL_KEY={PERF_LOCAL}\n"
+                            f"OD_PERF_API_KEY={PERF_API}\nOD_ACCEPTANCE_SUITE=full\n"
+                            "OD_PERF_WAV=fixture.wav\nOD_ACCEPTANCE_VOICE_EXPECTED_ASR=synthetic\n")
             c = config.load_config("acceptance", root=root, environ={})
-            self.assertEqual(c.keys["OD_ACCEPTANCE_STREAMING_API_KEY"],PERF_API)
+            self.assertEqual(c.keys, dict(zip(config.KEYS,(KEY, PERF_LOCAL, PERF_API))))
             self.assertIn("--voice-wav="+str(root/"fixture.wav"),c.argv)
-            self.assertNotIn(PERF_API,str(c.argv))
+            for key in c.keys.values():
+                self.assertNotIn(key,str(c.argv))
             override = {"OD_TEST_ENDPOINT":"wss://alt.example.invalid/v1/realtime", "OD_TEST_RUN":"1",
                         "OD_TEST_CONFIRM_TARGET":"1", "OD_REALTIME_TEST_API_KEY":KEY}
             with self.assertRaisesRegex(config.TestConfigError,"override_requires_env_key"):
                 config.load_config("acceptance",root=root,environ=override)
-            override["OD_ACCEPTANCE_STREAMING_API_KEY"] = PERF_LOCAL
+            override["OD_ACCEPTANCE_SUITE"]="smoke"
+            self.assertEqual(config.load_config("acceptance",root=root,environ=override).keys,
+                             {"OD_REALTIME_TEST_API_KEY":KEY})
+            override.update(OD_ACCEPTANCE_SUITE="protocol", OD_PERF_LOCAL_KEY=PERF_LOCAL)
+            self.assertEqual(set(config.load_config("acceptance",root=root,environ=override).keys),
+                             set(config.KEYS[:2]))
+            override.update(OD_ACCEPTANCE_SUITE="voice", OD_PERF_API_KEY=PERF_API,
+                            OD_ACCEPTANCE_VOICE_WAV="different.wav")
             c = config.load_config("acceptance",root=root,environ=override)
-            self.assertEqual(c.keys["OD_ACCEPTANCE_STREAMING_API_KEY"],PERF_LOCAL)
+            self.assertEqual(set(c.keys),set(config.KEYS[1:]))
+            self.assertIn("--voice-wav="+str(root/"different.wav"),c.argv)
+
+    def test_legacy_key_migration_never_silent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            common = (f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                      f"OD_PERF_LOCAL_KEY={PERF_LOCAL}\nOD_PERF_API_KEY={PERF_API}\n"
+                      "OD_ACCEPTANCE_SUITE=full\n")
+            for legacy, canonical in config.LEGACY_KEYS.items():
+                key = dict(zip(config.KEYS,(KEY,PERF_LOCAL,PERF_API)))[canonical]
+                write_env(root, common+f"{legacy}={key}\n")
+                c=config.load_config("acceptance",root=root,environ={})
+                self.assertNotIn(legacy,c.keys)
+                write_env(root, common+f"{legacy}=different-private-key\n")
+                with self.assertRaisesRegex(config.TestConfigError,"env_test_migrate_") as caught:
+                    config.load_config("acceptance",root=root,environ={})
+                self.assertNotIn("different-private-key",str(caught.exception))
+            # Unselected roles cannot obstruct a basic suite.
+            write_env(root, common+ "OD_ACCEPTANCE_VOICE_API_KEY=different-private-key\n")
+            c=config.load_config("acceptance",root=root,environ={"OD_ACCEPTANCE_SUITE":"smoke"})
+            self.assertEqual(c.keys,{"OD_REALTIME_TEST_API_KEY":KEY})
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_ACCEPTANCE_SUITE=voice\n"
+                            f"OD_ACCEPTANCE_VOICE_API_KEY={PERF_LOCAL}\n")
+            with self.assertRaisesRegex(config.TestConfigError,"env_test_migrate_"):
+                config.load_config("acceptance",root=root,environ={})
+
+    def test_suite_key_roles_match_actual_cases(self):
+        from test_realtime_acceptance import runner
+        for name,cases in runner.SUITES.items():
+            self.assertEqual(config.SUITE_KEYS[name],config.acceptance_key_names(cases))
 
     def test_single_profile_target_rebinding_requires_only_selected_process_key(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -229,7 +268,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             async with serve(fixture, "127.0.0.1", 0) as server:
                 url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
                 # Process key wins over wrong file key, defaults never run.
-                common = f"OD_TEST_ENDPOINT={url}\nOD_PERF_LOCAL_KEY=od_sk_wrong-fixture\n"
+                common = f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY=od_sk_wrong-fixture\n"
                 write_env(root, common)
                 code, out, err = await self.child(root, "realtime-acceptance.py")
                 self.assertEqual(code, 0, err)
@@ -237,7 +276,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fixture.connections, 0)
                 write_env(root, common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
                                      "OD_ACCEPTANCE_RELEASE_WAIT=0.1\n")
-                code, out, err = await self.child(root, "realtime-acceptance.py", OD_PERF_LOCAL_KEY=KEY)
+                code, out, err = await self.child(root, "realtime-acceptance.py", OD_REALTIME_TEST_API_KEY=KEY)
                 self.assertEqual(code, 0, (out, err))
             self.assertEqual(fixture.requests, 4)
             report = json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
@@ -246,16 +285,37 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
 
     async def test_acceptance_full_no_args_previews_then_continues_independent_blocks(self):
         fixture = Fixture(full_protocol=True)
-        secret="invalid-specialized-private-test-value"
+        local_calls = []
+        async def routes(ws):
+            if ws.request.headers.get("Authorization") != "Bearer " + PERF_LOCAL:
+                return await fixture(ws)
+            cfg = json.loads(await ws.recv())["session"]
+            if cfg["output_modalities"] == ["audio"]:
+                local_calls.append("P04")
+                self.assertEqual(cfg["audio"]["input"]["turn_detection"]["create_response"],False)
+                cfg["turn_detection"]={**cfg["audio"]["input"].pop("turn_detection"),"create_response":True}
+            else:
+                local_calls.append("V03")
+                self.assertEqual(cfg["output_modalities"],["text"])
+                # Incompatible V03 fixture acknowledges the session but does
+                # not confirm requested PCM format; no generation allowed.
+                cfg["audio"]={}
+            sid="local-voice-fixture-"+str(len(local_calls))
+            for kind in ("session.created","session.updated"):
+                await ws.send(json.dumps({"type":kind,"session":{**cfg,"id":sid}}))
+            self.assertEqual(json.loads(await ws.recv())["type"],"session.close")
+            await ws.send(json.dumps({"type":"session.closed","session_id":sid,
+                                      "reason":"client_close"}))
+            await ws.close(code=1000)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
             install_copy(root)
-            async with serve(fixture,"127.0.0.1",0) as server:
+            async with serve(routes,"127.0.0.1",0) as server:
                 url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
                 common=(f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
                         "OD_ACCEPTANCE_SUITE=full\nOD_ACCEPTANCE_MAX_TURNS=11\n"
                         "OD_ACCEPTANCE_MAX_CONNECTIONS=19\nOD_ACCEPTANCE_RELEASE_WAIT=0.1\n"
-                        f"OD_ACCEPTANCE_TOOL_API_KEY={secret}\n")
+                        f"OD_PERF_LOCAL_KEY={PERF_LOCAL}\n")
                 write_env(root,common)
                 code,out,err=await self.child(root,"realtime-acceptance.py")
                 self.assertEqual(code,0,err)
@@ -263,6 +323,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(planned["planned_turns"],11)
                 self.assertEqual(planned["planned_connections"],19)
                 self.assertEqual(fixture.connections,0)
+                self.assertEqual(local_calls,[])
                 write_env(root,common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
                 code,out,err=await self.child(root,"realtime-acceptance.py")
                 self.assertEqual(code,2,(out,err))
@@ -273,14 +334,32 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rows["P04"]["reason"],"vad_unconfirmed")
             self.assertEqual(rows["P04"]["attempts"]["input_turns"],0)
             self.assertEqual(rows["V01"]["reason"],"voice_fixture_required")
-            self.assertEqual(rows["F01"]["reason"],"invalid_tool_test_key")
+            self.assertEqual(rows["F01"]["reason"],"tool_permission_unconfirmed")
             self.assertEqual(rows["T01"]["status"],"PASS")
             self.assertEqual(rows["C01"]["status"],"PASS")
             self.assertEqual(rows["P02"]["status"],"PASS")
             self.assertEqual(fixture.requests,4)
+            self.assertEqual(local_calls,["P04","V03"])
+            self.assertNotIn(PERF_LOCAL,json.dumps(report)+out+err)
             self.assertEqual(fixture.audio_frames,0)
             self.assertNotIn(KEY,json.dumps(report)+out+err)
-            self.assertNotIn(secret,json.dumps(report)+out+err)
+
+    async def test_conflicting_legacy_key_never_connects(self):
+        fixture=Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                write_env(root, f"OD_TEST_ENDPOINT={url}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                                f"OD_REALTIME_TEST_API_KEY={KEY}\nOD_ACCEPTANCE_TOOL_API_KEY={PERF_API}\n"
+                                "OD_ACCEPTANCE_SUITE=tools\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,2,(out,err))
+                self.assertIn("env_test_migrate_OD_ACCEPTANCE_TOOL_API_KEY",out)
+                self.assertEqual(fixture.connections,0)
+                self.assertNotIn(KEY,out+err)
+                self.assertNotIn(PERF_API,out+err)
 
     async def test_acceptance_no_args_budget_failure_safe_report(self):
         fixture = Fixture()

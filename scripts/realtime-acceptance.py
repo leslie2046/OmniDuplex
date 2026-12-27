@@ -1295,6 +1295,7 @@ def write_report(directory, report):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     config = None
+    cfg = extension("realtime_test_config")
     if not argv:
         if __name__ == "__main__":
             from realtime_test_config import TestConfigError, load_config, safe_parse
@@ -1339,21 +1340,37 @@ def main(argv=None):
         require(args.mode and args.confirm_test_target, "explicit_test_target_confirmation_required", blocked=True)
         require(args.url, "missing_target", blocked=True)
         validate_url(args.url)
-        key = config.keys[KEY_ENV] if config is not None else os.environ.get(KEY_ENV, "")
-        require(KEY_PATTERN.fullmatch(key), "missing_or_invalid_test_key", blocked=True)
+        source = config.keys if config is not None else os.environ
+        names = cfg.acceptance_key_names(cases)
+        cfg.check_legacy_keys(source, names)
+        key = source.get(KEY_ENV, "")
+        if KEY_ENV in names:
+            require(key_valid(key), "missing_or_invalid_test_key", blocked=True)
+        else:
+            key = ""  # Voice-only suites never use the base App.
         from websockets.asyncio.client import connect as _  # fail early without key disclosure
         from websockets import __version__
         require(__version__.split(".")[0] == "16", "unsupported_websockets_version", blocked=True)
-        source = config.keys if config is not None else os.environ
-        voice_keys = {name: source.get(env) for name, env in (
-            ("voice", "OD_ACCEPTANCE_VOICE_API_KEY"), ("streaming", "OD_ACCEPTANCE_STREAMING_API_KEY"),
-            ("batch", "OD_ACCEPTANCE_BATCH_API_KEY")) if source.get(env)}
-        tool_key = source.get("OD_ACCEPTANCE_TOOL_API_KEY") or None
+        local = source.get("OD_PERF_LOCAL_KEY", "")
+        api = source.get("OD_PERF_API_KEY", "")
+        voice_keys = {}
+        if cfg.KEYS[1] in names:
+            voice_keys.update(voice=local, batch=local)
+        if cfg.KEYS[2] in names:
+            voice_keys["streaming"] = api
+        # No fallback to the base App when a selected voice App is missing.
+        # Full's independent preflight treats blank credentials as blocked.
         if not independent_full(args,cases):
-            for alternate in [*voice_keys.values(), tool_key]:
-                require(alternate is None or key_valid(alternate), "invalid_specialized_test_key", blocked=True)
+            if cfg.KEYS[1] in names:
+                require(key_valid(local), "missing_or_invalid_local_test_key", blocked=True)
+            if cfg.KEYS[2] in names:
+                require(key_valid(api) and local != api, "voice_route_keys_required", blocked=True)
+        tool_key = None  # Client Function Calling uses the base App.
         code = asyncio.run(execute(args, key, report, cases, voice_keys=voice_keys, tool_key=tool_key))
     except CheckError as exc:
+        report.update(status="BLOCKED", reason=exc.code)
+        code = 2
+    except cfg.TestConfigError as exc:
         report.update(status="BLOCKED", reason=exc.code)
         code = 2
     except ImportError:

@@ -17,10 +17,43 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE = 32 * 1024
 KEYS = ("OD_REALTIME_TEST_API_KEY", "OD_PERF_LOCAL_KEY", "OD_PERF_API_KEY")
-ACCEPTANCE_KEYS = ("OD_ACCEPTANCE_VOICE_API_KEY", "OD_ACCEPTANCE_STREAMING_API_KEY",
-                   "OD_ACCEPTANCE_BATCH_API_KEY", "OD_ACCEPTANCE_TOOL_API_KEY")
+# Recognize retired names solely to avoid silently changing an existing App.
+LEGACY_KEYS = {
+    "OD_ACCEPTANCE_VOICE_API_KEY": KEYS[1],
+    "OD_ACCEPTANCE_BATCH_API_KEY": KEYS[1],
+    "OD_ACCEPTANCE_STREAMING_API_KEY": KEYS[2],
+    "OD_ACCEPTANCE_TOOL_API_KEY": KEYS[0],
+}
+# No-argument suites use the same App roles as the runner. Explicit selections
+# are resolved against actual case IDs by acceptance_key_names below.
+VOICE_CASES = frozenset(("P04", "V01", "V02", "V03"))
+SUITE_KEYS = {
+    "smoke": (KEYS[0],), "concurrency": (KEYS[0],),
+    "capacity": (KEYS[0],), "tools": (KEYS[0],),
+    "protocol": KEYS[:2], "voice": KEYS[1:], "full": KEYS,
+}
+
+
+def acceptance_key_names(cases):
+    names = []
+    if set(cases) - VOICE_CASES:
+        names.append(KEYS[0])
+    if VOICE_CASES.intersection(cases):
+        names.append(KEYS[1])
+    if "V02" in cases:
+        names.append(KEYS[2])
+    return tuple(names)
+
+
+def check_legacy_keys(values, names):
+    for old, canonical in LEGACY_KEYS.items():
+        if canonical in names and values.get(old):
+            require(values.get(old) == values.get(canonical),
+                    "env_test_migrate_" + old + "_to_" + canonical)
+
+
 COMMON = ("OD_TEST_ENDPOINT", "OD_TEST_RUN", "OD_TEST_CONFIRM_TARGET",
-          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS, *ACCEPTANCE_KEYS)
+          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS, *LEGACY_KEYS)
 ACCEPTANCE = {
     "OD_ACCEPTANCE_SUITE": "--suite",
     "OD_ACCEPTANCE_PARALLEL": "--parallel",
@@ -108,7 +141,7 @@ def read_literal_file(path: Path):
         values[name] = value
     # Restrict persisted credentials on POSIX. Windows ACLs aren't expressed
     # reliably by the POSIX mode bits, so document protecting that file there.
-    if os.name == "posix" and any(values.get(key) for key in (*KEYS, *ACCEPTANCE_KEYS)):
+    if os.name == "posix" and any(values.get(key) for key in (*KEYS, *LEGACY_KEYS)):
         require(not (info.st_mode & 0o077), "env_test_permissions_use_chmod_600")
     return values
 
@@ -140,6 +173,13 @@ def load_config(kind, *, root=ROOT, environ=None):
         profile = values.get("OD_PERF_PROFILE") or "both"
         require(profile in ("both", "local", "api"), "env_test_invalid_runner_option")
         perf_keys = KEYS[1:] if profile == "both" else (KEYS[1] if profile == "local" else KEYS[2],)
+    if kind == "acceptance":
+        suite = values.get("OD_ACCEPTANCE_SUITE") or "smoke"
+        require(suite in SUITE_KEYS, "env_test_invalid_runner_option")
+        selected_keys = SUITE_KEYS[suite]
+        check_legacy_keys(values, selected_keys)
+    else:
+        selected_keys = perf_keys
     mode = values.get("OD_TEST_MODE", "staging")
     require(mode in ("staging", "live"), "env_test_invalid_mode")
     # Changing target in process env must not send a stored file's Key to a
@@ -147,13 +187,8 @@ def load_config(kind, *, root=ROOT, environ=None):
     if run and "OD_TEST_ENDPOINT" in process and endpoint != file_values.get("OD_TEST_ENDPOINT"):
         require(process.get("OD_TEST_RUN") == "1" and process.get("OD_TEST_CONFIRM_TARGET") == "1",
                 "env_test_endpoint_override_requires_env_confirmation")
-        if kind == "acceptance":
-            key_name = "OD_REALTIME_TEST_API_KEY" if values.get("OD_REALTIME_TEST_API_KEY") else "OD_PERF_LOCAL_KEY"
-            require(bool(process.get(key_name)), "env_test_endpoint_override_requires_env_key")
-            require(all(not values.get(name) or process.get(name) for name in ACCEPTANCE_KEYS),
-                    "env_test_endpoint_override_requires_env_key")
-        else:
-            require(all(process.get(key) for key in perf_keys), "env_test_endpoint_override_requires_env_key")
+        require(all(not values.get(name) or process.get(name) for name in selected_keys),
+                "env_test_endpoint_override_requires_env_key")
     # Only build option values (not secrets) as literal single argv elements.
     # --name=value cannot be interpreted as another option, even if malformed.
     report_base = root / values.get("OD_TEST_REPORT_DIR", "test-results")
@@ -163,8 +198,10 @@ def load_config(kind, *, root=ROOT, environ=None):
         args += ["--mode=" + mode, "--report-dir=" + str(report_base / "acceptance")]
         args += ["--confirm-test-target"] if run else ["--dry-run"]
         mapping = ACCEPTANCE
-        keys = {KEYS[0]: values.get(KEYS[0]) or values.get(KEYS[1], ""),
-                **{name: values[name] for name in ACCEPTANCE_KEYS if values.get(name)}}
+        keys = {name: values.get(name, "") for name in selected_keys}
+        # Explicit independent fixture wins; otherwise share the performance WAV.
+        if not values.get("OD_ACCEPTANCE_VOICE_WAV"):
+            values["OD_ACCEPTANCE_VOICE_WAV"] = values.get("OD_PERF_WAV", "")
     else:
         wav = values.get("OD_PERF_WAV")
         speech_end = values.get("OD_PERF_SPEECH_END_SAMPLE")
