@@ -29,14 +29,14 @@ async def _tail(s, api, *, wait=0.25):
         return
 
 
-async def _failed_turn(runner, ev, api, s):
+async def _failed_turn(runner, ev, api, s, *, prompt=FAULT_PROMPT, expect_no_delta=False):
     """Expect exactly one request-scoped error and fully correlated failure."""
     req = api.require
     s.phase = "fault_input_ack"
     runner.budget.generation()
     user = "item_" + secrets.token_hex(12)
     s.inputs.add(user)
-    content = [{"type": "input_text", "text": FAULT_PROMPT}]
+    content = [{"type": "input_text", "text": prompt}]
     await s.send("conversation.item.create", item={
         "id": user, "type": "message", "role": "user", "content": content})
     while True:
@@ -168,6 +168,7 @@ async def _failed_turn(runner, ev, api, s):
                 and isinstance(outputs, list) and len(outputs) == 1,
                 "fault_failed_terminal_invalid")
             check_item({"item": outputs[0]}, initial=False)
+            req(not expect_no_delta or length == 0, "fault_pre_response_text_unexpected")
             s.finished.add(rid)
             s.inputs.add(iid)
             ev.turns.append({"session_ref": runner.anonymous(s.session_id),

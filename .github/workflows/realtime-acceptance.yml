@@ -5,6 +5,9 @@ on:
       - 'scripts/realtime-acceptance.py'
       - 'scripts/realtime_acceptance_*.py'
       - 'scripts/realtime_fault_provider_fixture.py'
+      - 'scripts/realtime_r01_provider_fixture.py'
+      - 'scripts/realtime-r01-catalog-fixture.py'
+      - 'tests/test_realtime_r01_provider_fixture.py'
       - 'tests/test_realtime_acceptance_*.py'
       - 'scripts/realtime_test_config.py'
       - 'tests/test_realtime_test_config.py'
@@ -67,3 +70,4 @@ jobs:
             curl --retry 2 --max-time 30 -fsSL "https://raw.githubusercontent.com/vllm-project/vllm-omni/$pin/vllm_omni/$path" > "$root/vllm_omni/$path"
           done
           OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
+          python -B -m unittest discover -s tests -p test_realtime_r01_provider_fixture.py -v

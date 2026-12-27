@@ -36,7 +36,8 @@ def install_copy(root):
                      "realtime_acceptance_voice.py", "realtime_acceptance_tools.py",
                      "realtime_acceptance_interrupt.py", "realtime_acceptance_recovery.py",
                      "realtime_acceptance_playback.py","realtime_acceptance_aggregate.py", "realtime_acceptance_cancel.py",
-                     "realtime_acceptance_fixture.py","realtime_paced_tts_fixture.py"):
+                     "realtime_acceptance_fixture.py","realtime_paced_tts_fixture.py",
+                     "realtime_acceptance_r01.py","realtime_r01_provider_fixture.py","realtime_acceptance_faults.py"):
         shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
 
 
@@ -323,6 +324,35 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "PASS")
             self.assertNotIn(KEY, json.dumps(report)+out+err)
 
+    async def test_fault_suite_uses_own_key_and_zero_network_preflight(self):
+        fixture=Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                common=(f"OD_TEST_ENDPOINT={url}\nOD_ACCEPTANCE_SUITE=fault\n"
+                        "OD_TEST_MODE=staging\nOD_ACCEPTANCE_MAX_TURNS=auto\n"
+                        "OD_ACCEPTANCE_MAX_CONNECTIONS=auto\n"
+                        f"OD_REALTIME_TEST_API_KEY={KEY}\n"
+                        f"OD_ACCEPTANCE_FAULT_API_KEY={KEY}\n"
+                        "OD_ACCEPTANCE_R01_FIXTURE_CONFIRMED=1\n"
+                        "OD_ACCEPTANCE_R01_FIXTURE_HOST=127.0.0.1\n"
+                        "OD_ACCEPTANCE_R01_FIXTURE_TOKEN=od_fixture_"+"0123456789abcdef"*4+"\n")
+                write_env(root,common)
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                plan=json.loads(out)
+                self.assertEqual(code,0,err)
+                self.assertEqual((plan["planned_turns"],plan["planned_connections"]),(4,2))
+                write_env(root,common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,2,(out,err))
+                report=json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+                self.assertEqual(report["reason"],"r01_dedicated_fixture_app_key_required")
+                self.assertEqual(report["actual_connection_attempts"],0)
+                self.assertEqual(fixture.connections,0)
+                self.assertNotIn(KEY,json.dumps(report)+out+err)
+
     async def test_unified_no_args_once_config_auto_plan_only(self):
         fixture=Fixture()
         with tempfile.TemporaryDirectory() as temp:
@@ -337,8 +367,8 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(code,0,err)
                 report=json.loads(out)
                 self.assertEqual(report["status"],"PLANNED")
-                self.assertEqual((report["planned_turns"],report["max_turns"]),(23,23))
-                self.assertEqual((report["planned_connections"],report["max_connections"]),(41,41))
+                self.assertEqual((report["planned_turns"],report["max_turns"]),(27,27))
+                self.assertEqual((report["planned_connections"],report["max_connections"]),(43,43))
                 self.assertEqual(report["actual_connection_attempts"],0)
                 self.assertEqual(fixture.connections,0)
                 self.assertNotIn(KEY,out+err)
@@ -354,7 +384,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 common=(f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
                         "OD_ACCEPTANCE_SUITE=all\nOD_ACCEPTANCE_MAX_TURNS=auto\n"
                         "OD_ACCEPTANCE_MAX_CONNECTIONS=auto\n")
-                for capacity,expected in ((10,51),(17,None)):
+                for capacity,expected in ((10,53),(17,None)):
                     write_env(root,common+f"OD_ACCEPTANCE_EXPECT_CAPACITY={capacity}\n")
                     code,out,err=await self.child(root,"realtime-acceptance.py")
                     report=json.loads(out)
@@ -364,7 +394,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(code,0,(out,err))
                         self.assertEqual(report["status"],"PLANNED")
-                        self.assertEqual((report["planned_turns"],report["max_turns"]),(23,23))
+                        self.assertEqual((report["planned_turns"],report["max_turns"]),(27,27))
                         self.assertEqual((report["planned_connections"],report["max_connections"]),(expected,expected))
                     self.assertNotIn(KEY,out+err)
                 self.assertEqual(fixture.connections,0)
