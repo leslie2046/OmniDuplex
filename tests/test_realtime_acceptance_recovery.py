@@ -22,9 +22,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Gateway:
     def __init__(self, *, capacity=1, retain=0, leak=False, reject_code="capacity_exhausted",
-                 reject_close=1013):
+                 reject_close=1013, reject_message="fixture-private",
+                 head_reject=None, head_message=None, head_created=False):
         self.capacity, self.retain, self.leak = capacity, retain, leak
         self.reject_code, self.reject_close = reject_code, reject_close
+        self.reject_message = reject_message
+        self.head_reject, self.head_message = head_reject, head_message
+        self.head_created = head_created
+        self.head_rejected = 0
+        self.head_closed = 0
         self.active = 0
         self.serial = 0
         self.requests = 0
@@ -37,9 +43,34 @@ class Gateway:
         self.serial += 1
         assert parse_qs(urlsplit(ws.request.path).query).get("protocol") == ["od-v2"]
         assert ws.request.headers["Authorization"] == "Bearer " + KEY
-        if self.active >= self.capacity or asyncio.get_running_loop().time() < self.detached_until:
+        retained = asyncio.get_running_loop().time() < self.detached_until
+        if retained and self.head_reject is not None and self.active == 0:
+            # Gateway admitted the WebSocket; Native responds only to its
+            # session.update, without acquiring a session in the real case.
+            e = json.loads(await ws.recv())
+            assert e["type"] == "session.update"
+            self.head_rejected += 1
+            if self.head_created:
+                await ws.send(json.dumps({"type":"session.created","session":{
+                    "id":"fixture-unexpected-acquired-session","type":"realtime",
+                    "output_modalities":["text"]}}))
+            await ws.send(json.dumps({"type":"error","error":{"code":self.head_reject,
+                                                             "message":self.head_message}}))
+            if self.head_created:
+                e = json.loads(await ws.recv())
+                assert e["type"] == "session.close"
+                await ws.send(json.dumps({"type":"session.closed","reason":"client_close",
+                    "session_id":"fixture-unexpected-acquired-session"}))
+                await ws.close(code=1000)
+            else:
+                # No 1013: a Native session-update rejection may leave the
+                # socket open. The runner must release the Gateway connection.
+                await ws.wait_closed()
+            self.head_closed += 1
+            return
+        if self.active >= self.capacity or retained:
             await ws.send(json.dumps({"type":"error","error":{"code":self.reject_code,
-                                                             "message":"fixture-private"}}))
+                                                             "message":self.reject_message}}))
             await ws.close(code=self.reject_close)
             return
         sid = "repeat-fixture-session-" + str(self.serial)
@@ -164,9 +195,62 @@ class RecoveryAcceptance(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(row["reason"],"slot_not_released_within_recovery_window")
 
+    async def test_r02_head_retained_after_gateway_released(self):
+        with patch.object(probes,"RECOVERY_WAIT_SECONDS",.2):
+            for retain, expected_code, expected_rejected in ((.09,0,1),(10,1,2)):
+                with self.subTest(retain=retain):
+                    fixture=Gateway(retain=retain,head_reject="resource_exhausted",
+                        head_message="duplex_session_capacity_exhausted: limit=1")
+                    code,report=await self.execute(fixture,"recovery","--expect-capacity","1",
+                        "--timeout","45","--global-timeout","60","--max-turns","0","--max-connections","4")
+                    self.assertEqual(code,expected_code,report)
+                    self.assertEqual(report["actual_connection_attempts"],4)
+                    self.assertEqual(report["actual_turn_send_attempts"],0)
+                    self.assertEqual(report["actual_response_create_attempts"],0)
+                    self.assertEqual(fixture.aborts,1)
+                    self.assertEqual(fixture.requests,0)
+                    self.assertEqual(fixture.head_rejected,expected_rejected)
+                    self.assertEqual(fixture.head_closed,expected_rejected)
+                    row=report["cases"][0]
+                    self.assertTrue(row["checks"]["occupied_slot_rejected"])
+                    self.assertTrue(row["checks"]["abnormal_disconnect_observed"])
+                    self.assertFalse(row["checks"]["first_post_drop_admitted"])
+                    self.assertEqual(row["checks"]["first_post_drop_rejection_scope"],"head")
+                    self.assertIn({"code":"resource_exhausted","phase":"session_update",
+                        "capacity_scope":"head","capacity_limit":1},row["server_errors"])
+                    if code == 0:
+                        self.assertEqual(row["checks"]["recovery_observation"],"deferred_release")
+                        self.assertEqual(row["attempts"]["ready_connections"],2)
+                        self.assertEqual(row["attempts"]["graceful_close_acks"],1)
+                        self.assertFalse(row["checks"]["lease_expiry_cause_verified"])
+                    else:
+                        self.assertEqual(row["reason"],"slot_not_released_within_recovery_window")
+                        self.assertEqual(row["checks"]["late_post_drop_rejection_scope"],"head")
+                        self.assertFalse(row["checks"].get("slot_readmitted",False))
+
+    async def test_r02_other_native_rejections_never_retry(self):
+        with patch.object(probes,"RECOVERY_WAIT_SECONDS",.2):
+            for code_value, message, created in (
+                    ("resource_exhausted","duplex_session_capacity_exhausted: limit=5",False),
+                    ("resource_exhausted","replica_capacity_exhausted: no replica group has capacity on every stage",False),
+                    ("resource_exhausted","fixture-private",False),
+                    ("internal_error","duplex_session_capacity_exhausted: limit=1",False),
+                    ("resource_exhausted","duplex_session_capacity_exhausted: limit=1",True)):
+                with self.subTest(code=code_value,message=message,created=created):
+                    f=Gateway(retain=10,head_reject=code_value,head_message=message,head_created=created)
+                    code,report=await self.execute(f,"recovery","--expect-capacity","1",
+                        "--timeout","45","--global-timeout","60","--max-turns","0","--max-connections","4")
+                    self.assertNotEqual(code,0,report)
+                    self.assertEqual(report["actual_connection_attempts"],3)
+                    self.assertEqual(report["actual_turn_send_attempts"],0)
+                    self.assertEqual(f.head_closed,1)
+                    self.assertFalse(report["cases"][0]["checks"].get("slot_readmitted",False))
+
     async def test_r02_wrong_target_and_rejection_do_not_abort_owner(self):
         for fixture in (Gateway(capacity=2),Gateway(reject_code="authorization_error"),
-                        Gateway(reject_close=1008)):
+                        Gateway(reject_close=1008),
+                        Gateway(reject_code="resource_exhausted",
+                                reject_message="duplex_session_capacity_exhausted: limit=1")):
             with self.subTest(capacity=fixture.capacity, reject_code=fixture.reject_code):
                 code,report=await self.execute(fixture,"recovery","--expect-capacity","1",
                     "--timeout","45","--global-timeout","60","--max-turns","0","--max-connections","4")
