@@ -5,48 +5,65 @@ const inheritedSession={
   audio:{input:{format:{type:'audio/pcm',rate:16000}},output:{format:{type:'audio/pcm',rate:24000}}},
 }
 
-async function guide(page:Page, allow=true, supported=true){
+async function guide(page:Page, allow=true, supported=true, defaultsGate?:Promise<void>){
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,username:'demo',role:'admin',status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[{
     id:'app_demo',name:'客服助手',owner_id:1,enabled:true,model:'cascade',version:1,active_keys:1,
   }]}))
-  await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{
-    defaults:{allow_override:allow,overlap_policy:'listen_only'},service_defaults:{},semantic_interrupt_supported:supported,
-  }}))
+  await page.route('**/api/me/apps/app_demo/defaults',async r=>{
+    await defaultsGate
+    await r.fulfill({json:{
+      defaults:{allow_override:allow,overlap_policy:'listen_only'},service_defaults:{},semantic_interrupt_supported:supported,
+    }})
+  })
   await page.goto('/guide/app_demo#input')
+  // The generic preview can render before the app list resolves. Do not test
+  // its permissions as if they were the selected application's permissions.
+  await expect(page.getByRole('link',{name:'管理当前应用密钥'})).toHaveAttribute('href','/apps/app_demo/keys')
   return page.getByLabel('JSON · 客户端发送')
 }
 
 test('首帧区分输入输出，按权限预览并复制当前实际示例',async({page,context})=>{
   await context.grantPermissions(['clipboard-read','clipboard-write'])
-  const example=await guide(page)
+  // Force the selected-app permission read to remain pending. This is the
+  // same intermediate state seen intermittently on the Windows runner.
+  let releaseDefaults=()=>{}
+  const defaultsGate=new Promise<void>(resolve=>{releaseDefaults=resolve})
+  const example=page.getByLabel('JSON · 客户端发送')
+  const fields=async()=>JSON.parse((await example.textContent())!).session
+  try{
+    await guide(page,true,true,defaultsGate)
+    await expect(page.getByText('正在读取应用权限…',{exact:true})).toBeVisible()
+    await expect.poll(fields).toEqual(inheritedSession)
+    await expect(page.getByRole('button',{name:'允许覆盖'})).toBeDisabled()
+  }finally{releaseDefaults()}
+  await expect(page.getByRole('button',{name:'允许覆盖'})).toBeEnabled()
   await expect(example).toContainText('semantic_interrupt')
   const choose=(group:string,name:string)=>page.getByRole('group',{name:group}).getByRole('button',{name}).click()
-  const fields=async()=>JSON.parse((await example.textContent())!).session
-  expect(await fields()).toMatchObject({...inheritedSession,output_modalities:['audio'],overlap_policy:'semantic_interrupt'})
+  await expect.poll(fields).toMatchObject({...inheritedSession,output_modalities:['audio'],overlap_policy:'semantic_interrupt'})
   await choose('输入模态','仅文本')
-  expect(await fields()).toMatchObject({input_modalities:['text'],output_modalities:['audio'],turn_detection:null})
+  await expect.poll(fields).toMatchObject({input_modalities:['text'],output_modalities:['audio'],turn_detection:null})
   await expect(page.getByLabel('打断策略',{exact:true})).toBeDisabled()
   await choose('输入模态','语音＋文本')
   await choose('输出模态','仅文本')
-  expect(await fields()).toMatchObject({input_modalities:['text','audio'],output_modalities:['text']})
-  expect(await fields()).toMatchObject({overlap_policy:'listen_only',turn_detection:{interrupt_response:false}})
+  await expect.poll(fields).toMatchObject({input_modalities:['text','audio'],output_modalities:['text']})
+  await expect.poll(fields).toMatchObject({overlap_policy:'listen_only',turn_detection:{interrupt_response:false}})
   await expect(page.getByText(/示例改为播放期间聆听/)).toBeVisible()
   await page.getByLabel('打断策略',{exact:true}).selectOption('barge_in_on_speech')
-  expect(await fields()).toMatchObject({turn_detection:{interrupt_response:true}})
+  await expect.poll(fields).toMatchObject({turn_detection:{interrupt_response:true}})
   await page.getByRole('button',{name:'复制',exact:true}).click()
   // Windows converts clipboard line endings to CRLF. Keep all other whitespace exact.
   const expected=await example.textContent()
   await expect.poll(async()=> (await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n')).toBe(expected)
   await choose('允许客户端覆盖','禁止覆盖')
-  expect(await fields()).toEqual(inheritedSession)
+  await expect.poll(fields).toEqual(inheritedSession)
 })
 
 test('锁定应用不能切换为允许覆盖',async({page})=>{
   const example=await guide(page,false)
   await expect(page.getByText(/沿用应用配置。禁止覆盖时/)).toBeVisible()
   await expect(page.getByRole('button',{name:'允许覆盖'})).toBeDisabled()
-  expect(JSON.parse((await example.textContent())!)).toEqual({type:'session.update',session:inheritedSession})
+  await expect.poll(async()=>JSON.parse((await example.textContent())!)).toEqual({type:'session.update',session:inheritedSession})
 })
 
 test('无语义能力的应用不能选语义打断',async({page})=>{
