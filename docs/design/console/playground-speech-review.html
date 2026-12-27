@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Playground · 文字播报审核稿</title>
+<title>Playground · 文字播报直接发送审核稿</title>
 <link rel="stylesheet" href="ui/tokens.css">
 <link rel="stylesheet" href="ui/console.css">
 <link rel="stylesheet" href="ui/controls.css">
@@ -11,10 +11,6 @@
 <style>
 header select{width:auto;max-width:46vw}
 .row{flex-wrap:wrap}
-dialog label{display:grid;gap:var(--od-space-2)}
-dialog label.row{display:flex;gap:var(--od-space-2);align-items:center}
-dialog input{width:auto;accent-color:var(--od-action)}
-dialog textarea{resize:vertical;width:100%}
 #open svg{width:var(--od-gap);height:var(--od-gap)}
 #open:hover{color:var(--od-link);background:var(--od-selected)}
 #open:disabled{opacity:.45}
@@ -63,29 +59,36 @@ dialog textarea{resize:vertical;width:100%}
 <div class="utterance assistant" id="speechItem" hidden><span class="speaker-icon" data-icon="Volume2"></span><div class="message"><small>助手 · 文字播报 <span id="speechStatus" role="status"></span><button class="ghost" id="cancel">取消播报</button></small><p class="bubble" id="result"></p></div></div>
 </div>
 <div class="chat-composer">
-<textarea rows="2" maxlength="500" placeholder="输入消息…" aria-label="输入消息">还有其他注意事项吗？</textarea>
+<textarea id="draft" rows="2" maxlength="500" placeholder="输入消息…" aria-label="输入消息"></textarea>
 <div class="composer-actions"><div class="composer-controls">
 <button class="negative" id="call" data-icon="PhoneOff">结束通话</button><select disabled aria-label="输入模式"><option>语音＋文本输入</option></select>
 <button class="ghost review-icon" data-icon="Mic" aria-label="静音"></button><button class="ghost review-icon" id="cut" data-icon="MessageCutoff" aria-label="打断回复"></button>
-</div><div class="composer-controls tools-right"><button class="ghost review-icon" aria-label="语音输出" id="sound" data-icon="Volume2"></button><button class="ghost review-icon" aria-label="文字播报" title="文字播报" id="open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12M3 10h7M3 15h5M3 20h5M13 10l8 5-8 5z"/></svg></button><button class="primary review-icon" aria-label="发送文字" title="发送文字" data-icon="Send"></button></div></div>
+</div><div class="composer-controls tools-right"><button class="ghost review-icon" aria-label="语音输出" id="sound" data-icon="Volume2"></button><button class="ghost review-icon" aria-label="文字播报" title="文字播报" id="open" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12M3 10h7M3 15h5M3 20h5M13 10l8 5-8 5z"/></svg></button><button class="primary review-icon" aria-label="发送文字" title="发送文字" id="send" data-icon="Send"></button></div></div>
 <small id="failure" role="status"></small></div>
 </section>
 <div class="studio-config" id="settings"><section><h2>会话参数</h2><small>会话已连接，结束通话后可调整。</small><h3>轮次与打断</h3><dl><dt>打断策略</dt><dd>语义打断</dd><dt>判停方式</dt><dd>服务端 VAD</dd></dl><h3>模型配置</h3><small>沿用应用的模型、音色与合成参数。</small></section>
 <section><h2>客户端设置</h2><div class="between">语音输出 <span id="audio">已开启</span></div><div class="between">麦克风 <small>系统默认</small></div></section></div>
 </div></main>
-<dialog aria-labelledby="dialogTitle"></dialog>
+
 <script src="ui/icons.js"></script>
 <script src="ui/components.js"></script>
 <script>
 const $=s=>document.querySelector(s)
 for(const el of document.querySelectorAll('[data-icon]'))el.insertAdjacentHTML('afterbegin',icons[el.dataset.icon]||'')
 const sample='温馨提示，请提前十分钟到达入口，出示预约码。'
-const states=['通话中','编辑播报','排队中','合成中','播放中','等待播放确认','已播完','已取消','合成失败','未连接','连接中','纯文本输出','不支持播报','无权访问','忙时拒绝','排队超时']
+const states=['可播报','空输入','排队中','合成中','播放中','等待播放确认','已播完','已取消','合成失败','未连接','连接中','纯文本输出','不支持播报','无权访问','忙时拒绝','排队超时']
 states.forEach(s=>$('#scene').add(new Option('原型 · '+s,s)))
-let draft=sample,timer
-const dialog=$('dialog')
-function show(s){
- clearTimeout(timer)
+const input=$('#draft')
+let draft=sample,timer,state='可播报'
+function refresh(){
+ const off=['未连接','连接中','无权访问'].includes(state),text=state==='纯文本输出',active=states.slice(2,6).includes(state)
+ const reason=active?'已有播报任务':off?'请先连接语音输出会话':text?'开启语音输出后可使用文字播报。':state==='不支持播报'?'当前会话未确认播报能力。':!input.value.trim()?'请先输入要播报的文字':''
+ $('#open').disabled=!!reason
+ $('#open').title=reason||'文字播报（直接朗读输入内容）'
+ $('#send').disabled=off||!input.value.trim()
+}
+function show(s,reset=false){
+ clearTimeout(timer);state=s
  $('#scene').value=s
  const off=['未连接','连接中','无权访问'].includes(s),text=s==='纯文本输出',active=states.slice(2,6).includes(s)
  $('#phase').textContent=off?s:'通话中'
@@ -98,34 +101,33 @@ function show(s){
  $('#result').textContent=draft
  $('#audio').textContent=text?'已关闭':'已开启'
  $('#sound').innerHTML=icons[text?'VolumeX':'Volume2']
- $('#failure').textContent=({'忙时拒绝':'当前正在对话。请稍后播报或选择忙时排队。','排队超时':'等待超过 10 秒，本次未播报。','无权访问':'应用不可用或无权访问，请重新选择。','合成失败':'合成失败，通话可以继续。','纯文本输出':'开启语音输出后可使用文字播报。','不支持播报':'当前会话未确认播报能力。'})[s]||''
- $('#open').disabled=active||off||text||s==='不支持播报'
- $('#open').title=$('#open').disabled?(active?'已有播报任务':$('#failure').textContent||'请先连接语音输出会话'):'文字播报'
+ $('#failure').textContent=({'忙时拒绝':'当前正在对话，请稍后播报。','排队超时':'等待超过 10 秒，本次未播报。','无权访问':'应用不可用或无权访问，请重新选择。','合成失败':'合成失败，通话可以继续。','纯文本输出':'开启语音输出后可使用文字播报。','不支持播报':'当前会话未确认播报能力。'})[s]||''
+ if(reset)input.value=s==='空输入'||active||['已播完','已取消','合成失败','排队超时'].includes(s)?'':sample
+ refresh()
  $('.conversation').scrollTop=$('.conversation').scrollHeight
- if(s==='编辑播报')edit()
 }
-function edit(){
- odDialog(dialog,{title:'文字播报',submit:'开始播报',content:'<small>使用当前应用的音色直接朗读，不调用大模型。</small><label>播报内容<textarea rows="5" maxlength="500" placeholder="输入要朗读的文字…"></textarea></label><div class="between"><label class="row"><input type="checkbox" id="wait">忙时排队，最多 10 秒</label><small id="count"></small></div>'})
- const input=$('dialog textarea')
- input.value=draft
- input.oninput=()=>{$('#count').textContent=input.value.length+' / 500';$('dialog .primary').disabled=!input.value.trim()}
- input.oninput()
- dialog.querySelectorAll('[data-do=close]').forEach(b=>b.onclick=()=>dialog.close())
- $('dialog form').onsubmit=e=>{
-  e.preventDefault()
-  draft=input.value
-  const stages=[...($('#wait').checked?['排队中']:[]),'合成中','播放中','等待播放确认','已播完']
-  dialog.close()
-  function next(){show(stages.shift());if(stages.length)timer=setTimeout(next,2000)}
-  next()
- }
+function broadcast(){
+ if($('#open').disabled)return
+ if(state==='忙时拒绝'){show('忙时拒绝');return}
+ draft=input.value;input.value=''
+ const stages=['合成中','播放中','等待播放确认','已播完']
+ function next(){show(stages.shift());if(stages.length)timer=setTimeout(next,1800)}
+ next()
 }
-$('#scene').onchange=e=>show(e.target.value)
-$('#open').onclick=edit
+function sendNormal(){
+ if($('#send').disabled)return
+ const x=document.createElement('div');x.className='utterance user';x.innerHTML='<span class="speaker-icon">'+icons.UserRound+'</span><div class="message"><small>我</small><p class="bubble"></p></div>';x.querySelector('.bubble').textContent=input.value
+ $('#turn').append(x);input.value='';refresh();$('.conversation').scrollTop=$('.conversation').scrollHeight
+}
+$('#scene').onchange=e=>show(e.target.value,true)
+$('#open').onclick=broadcast
+$('#send').onclick=sendNormal
+input.oninput=refresh
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendNormal()}}
 $('#theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('#theme').innerHTML=icons[dark?'Sun':'Moon']}
 $('#cancel').onclick=$('#cut').onclick=()=>show('已取消')
-$('#sound').onclick=()=>show($('#scene').value==='纯文本输出'?'编辑播报':'纯文本输出')
-$('#call').onclick=()=>show($('#scene').value==='未连接'?'编辑播报':'未连接')
+$('#sound').onclick=()=>show(state==='纯文本输出'?'可播报':'纯文本输出')
+$('#call').onclick=()=>show(state==='未连接'?'可播报':'未连接')
 $('#toggle').onclick=()=>{$('#settings').hidden=!$('#settings').hidden;$('#toggle').textContent=$('#settings').hidden?'展开配置':'收起配置'}
-show('通话中')
+show('可播报',true)
 </script></body></html>

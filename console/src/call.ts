@@ -25,6 +25,7 @@ type OutputAck={request_id:string;audio:boolean;can_update:boolean}
 export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
 type Events = {
   speechCapability?:(available:boolean)=>void
+  speechRejected?:(text:string)=>void
   performance?:(record:LiveTrace)=>void
   response?:(link:RealtimeResponseLink)=>void
   playback?:(record:BrowserPlaybackRecord)=>void
@@ -248,13 +249,13 @@ export class Call {
     if(!active)this.speech=undefined
   }
 
-  speak(value:string,wait:boolean){
+  speak(value:string){
     if(this.speech||!this.ready||!this.speechEnabled||!this.outputState?.audio||this.outputChange||
       this.outputState.unknown||!value.trim()||value.length>500||this.socket?.readyState!==WebSocket.OPEN)return false
     const key=this.modeId()
     this.speech={key,text:value,ms:0,acked:0,done:false}
     this.speechStatus('提交中')
-    this.send({type:'speech_text_buffer.append',request_id:key,text:value,seq:0,busy:wait?'wait':'reject'})
+    this.send({type:'speech_text_buffer.append',request_id:key,text:value,seq:0,busy:'reject'})
     return true
   }
 
@@ -461,8 +462,9 @@ export class Call {
     }
     if(type==='error'&&e.error?.code?.startsWith('speech_')){
       if(task&&e.error.request_id===task.key){
-        const message=e.error.code==='speech_busy'?'当前正在对话，请稍后播报或选择忙时排队。':
+        const message=e.error.code==='speech_busy'?'当前正在对话，请稍后播报。':
           e.error.code==='speech_timeout'?'播报超时，已停止。':'播报失败，请检查文字内容与会话能力。'
+        if(!task.rid&&!task.cancelling)this.events.speechRejected?.(task.text)
         this.speechStatus(message,false)
       }
       return
