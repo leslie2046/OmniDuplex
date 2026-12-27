@@ -101,7 +101,6 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appListState h2,.appListState p { margin:0 }
 .appListStateIcon { display:grid;place-items:center;width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-panel-radius);background:var(--od-selected);color:var(--od-action) }
 @media(max-width:700px){ .appListState { min-block-size:calc(10 * var(--od-space-8)) } .appFiltersBar { grid-template-columns:minmax(0,1fr) } .appFiltersBar .appFilters { grid-template-columns:minmax(0,1fr) } }
-.developerGuideSections { display:grid;gap:var(--od-gap);min-width:0 }
 .keyControl { display:inline-flex;align-items:center;gap:var(--od-space-2);white-space:nowrap }
 
 

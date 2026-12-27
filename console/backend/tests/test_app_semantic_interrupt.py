@@ -81,6 +81,28 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             ack = ws.receive_json()["session"]
             assert ack.get(SEMANTIC_INTERRUPT) is not True
             assert received[-1]["session"]["turn_detection"] is None
+        sdk = {"type": "session.update", "session": {
+            "input_modalities": ["text", "audio"], "modalities": ["text", "audio"],
+            "overlap_policy": APP_POLICY, "playback_commit_policy": "ack_only",
+        }}
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json(sdk)
+            ack = ws.receive_json()["session"]
+            assert ack["input_modalities"] == ["text", "audio"]
+            assert ack["overlap_policy"] == APP_POLICY
+            assert ack[SEMANTIC_INTERRUPT] is True
+            assert "input_modalities" not in received[-1]["session"]
+            assert received[-1]["session"]["overlap_policy"] == "listen_only"
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({"type":"session.update","session":{"input_modalities":["text"],"modalities":["text","audio"]}})
+            ack = ws.receive_json()["session"]
+            assert ack["input_modalities"] == ["text"] and "audio" in ack["modalities"]
+            assert ack.get(SEMANTIC_INTERRUPT) is not True
+            ws.send_json({"type":"input_audio_buffer.append","audio":"AAAA"})
+            with pytest.raises(WebSocketDisconnect) as close:
+                ws.receive_json()
+            assert close.value.code == 1008
+
         saved = client.patch(root+"/configuration", json={"version": view["version"], "defaults":{
             "overlap_policy": APP_POLICY, "allow_override": False, "vad_mode": "server_vad",
         }})
@@ -96,6 +118,15 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             "version":view["version"]})
         assert model_change.status_code == 422
         assert model_change.json()["detail"] == "semantic_interrupt_route_unsupported"
+
+        for forbidden in ({"input_modalities": ["text"]}, {"overlap_policy": APP_POLICY}):
+            count = len(received)
+            with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+                ws.send_json({"type": "session.update", "session": forbidden})
+                with pytest.raises(WebSocketDisconnect) as close:
+                    ws.receive_json()
+                assert close.value.code == 1008
+            assert len(received) == count
 
         def browser():
             assert client.post("/v1/realtime/tickets", json={"app_id": created.json()["id"]}).status_code == 204
@@ -162,6 +193,26 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                 assert ack["type"] == "session.updated", ack
                 assert ack["session"].get(SEMANTIC_INTERRUPT) is not True
                 assert received[-1]["session"]["overlap_policy"] == policy
+
+        view = client.get(root+"/defaults").json()
+        assert client.patch(root+"/configuration", json={"version": view["version"], "defaults": {
+            "overlap_policy": "barge_in_on_speech", "allow_override": True,
+        }}).is_success
+        for capable in (False, True):
+            supported[0] = capable
+            with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+                count = len(received)
+                ws.send_json(sdk)
+                ws.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})
+                if supported[0]:
+                    ack = ws.receive_json()["session"]
+                    assert ack["overlap_policy"] == APP_POLICY and ack[SEMANTIC_INTERRUPT] is True
+                    assert ws.receive_json()["type"] == "input_audio_buffer.append"
+                else:
+                    with pytest.raises(WebSocketDisconnect) as close:
+                        ws.receive_json()
+                    assert close.value.code == 1011
+                    assert [row["type"] for row in received[count:]] == ["session.update"]
 
 
 def test_unsupported_apps_cannot_save_semantic_interruption(setup):

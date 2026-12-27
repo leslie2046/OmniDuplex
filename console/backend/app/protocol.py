@@ -65,10 +65,15 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
     if kind == "session.update":
         session = event.get("session")
         fields = SESSION_FIELDS | ({"max_response_output_tokens"} if model == AURA_MODEL else set())
+        sdk_options = model == PUBLIC_MODEL and policy is not None and policy.sdk_options
+        if sdk_options:
+            fields = fields | {"input_modalities"}
         extra_fields = EXTRA_FIELDS | ({"aura_history_turns", "aura_max_tool_rounds"} if model == AURA_MODEL else set())
         if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
+        if session.get("overlap_policy") == "semantic_interrupt" and not sdk_options:
+            raise ValueError("unsupported_options")
         extra = session.get("extra_body", {})
         if semantic_allowed and model == PUBLIC_MODEL:
             extra_fields = extra_fields | {SEMANTIC_INTERRUPT}

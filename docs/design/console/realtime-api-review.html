@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · Realtime API 文档 · 交互原型</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/components.css">
+<style>
+:root{--pad:var(--od-space-6);--s:var(--od-space-2);--m:var(--od-space-3);--l:var(--od-space-4)}
+header,.mast{gap:var(--s)}
+header .avatar{color:var(--od-link);background:var(--od-selected)}
+button.ghost{min-height:var(--od-control)}
+.brand svg{width:var(--od-title);height:var(--od-title)}
+aside footer .navlink.on{border:0;border-radius:var(--od-control-radius);padding:var(--m);flex:1}
+select{width:auto;max-width:100%}
+#scene{font-size:var(--od-caption);color:var(--od-muted)}
+.layout{display:grid;grid-template-columns:var(--od-sidebar) minmax(0,1fr);gap:var(--od-gap);align-items:start}
+.index{position:sticky;top:var(--l);max-height:calc(100dvh - var(--od-space-8));overflow:auto;padding:var(--l)}
+.searchbox{display:flex;align-items:center;gap:var(--s);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding-inline:var(--m);color:var(--od-muted)}
+.searchbox:focus-within{outline:var(--od-focus) solid var(--od-link)}
+.searchbox input{background:none;min-width:0;border:0;outline:none;width:100%;padding:0;height:var(--od-control);box-shadow:none;color:var(--od-text)}
+.searchbox input::placeholder{color:var(--od-muted)}
+nav h4{margin:var(--od-gap) var(--s) var(--s);font-size:var(--od-caption);color:var(--od-muted);font-weight:500}
+nav a{padding:var(--s) var(--m);display:block;border-radius:var(--od-control-radius);line-height:1.6;overflow-wrap:anywhere}
+nav a:hover,nav a[aria-current],.switch [aria-pressed=true]{color:var(--od-link);background:var(--od-selected)}
+nav a[aria-current]{font-weight:600}
+nav a small{display:block;font-family:var(--od-mono)}
+nav p{margin:var(--l) 0}
+article{padding:var(--pad) var(--od-space-8);border-radius:var(--od-panel-radius);border:1px solid var(--od-line);background:var(--od-surface);min-width:0}
+article h2{font-size:var(--od-title);letter-spacing:0}
+article h3{font-size:var(--od-heading);margin-top:var(--pad);margin-bottom:var(--s)}
+article h3:first-child{margin-top:0}
+article h2:focus{outline:0}
+article p{color:var(--od-text);line-height:1.9;margin:var(--s) 0}
+article a{color:var(--od-link);font-weight:500}
+article a:hover{text-decoration:underline}
+article code,pre,.mono{font:var(--od-caption)/1.7 var(--od-mono)}
+article p code,td code{color:var(--od-link);overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--l);color:var(--od-text)}
+pre em{font-style:normal;color:var(--od-success)}
+pre b{font-weight:400;color:var(--od-blue)}
+.sample,.flow{border-radius:var(--od-control-radius);border:1px solid var(--od-line);overflow:hidden;margin:var(--m) 0}
+.sample{background:var(--od-bg)}
+.cap{padding:var(--od-space-1) var(--m);border-bottom:1px solid var(--od-line);font-size:var(--od-caption);color:var(--od-muted)}
+.cap strong{color:var(--od-success);font-family:var(--od-mono)}
+.cap button{color:var(--od-text);min-height:var(--od-compact)}
+.hint{padding:var(--m) var(--l);border-left:var(--od-focus) solid var(--od-action);background:var(--od-hero);line-height:1.8;margin-top:var(--l)}
+.switch{display:flex;gap:var(--od-space-1);border:1px solid var(--od-line);padding:var(--od-space-1);border-radius:var(--od-control-radius)}
+.switch button{border:0;min-height:var(--od-compact);padding:var(--od-space-1) var(--m);font-size:var(--od-caption)}
+.line{display:grid;grid-template-columns:6em 1fr 6em;align-items:center;gap:var(--m);text-align:center;padding:var(--s) var(--l);font-size:var(--od-caption)}
+.line:first-child{background:var(--od-bg);padding-block:var(--m)}
+.line+.line{border-top:1px solid var(--od-line)}
+.line .arrow{display:flex;align-items:center;gap:var(--s);min-width:0}
+.arrow:before,.arrow:after{content:"";flex:1;height:1px;background:var(--od-line)}
+.line small{display:block}
+.line.in a{color:var(--od-success)}
+.line svg{color:var(--od-link)}
+.line.in svg{color:var(--od-success)}
+.flowtitle{margin-top:var(--pad)}
+.flowtitle h3{margin:0}
+.io{display:flex;flex-wrap:wrap;gap:var(--l) var(--pad);margin:var(--l) 0}
+.io .switch,.io select{margin-top:var(--s)}
+.io .switch button{flex:1}
+.io select{display:block;width:100%;min-height:var(--od-hit)}
+.io button[aria-pressed=true]{font-weight:600}
+#ioNotes .hint{margin:var(--s) 0}
+#ioNotes small{display:block}
+#ioFrame{max-height:none}
+.cap .badge{color:var(--od-warning)}
+.io .locked{color:var(--od-muted)}
+.doc-preview{color:var(--od-warning);font-size:var(--od-caption);font-weight:500}
+#ioNext p{margin-bottom:var(--m)}
+@media(max-width:700px){
+  .io{flex-direction:column;gap:var(--s)}
+  .io>div{display:flex;align-items:center;gap:var(--s);flex-wrap:wrap}
+  .io strong{min-width:4em}
+  .io select{flex:1;margin:0}
+  .io .switch{margin-top:0;flex:1}
+  .io button{min-width:0;padding-inline:var(--s)}
+}
+table{width:100%;border-collapse:collapse;margin:var(--m) 0;table-layout:fixed}
+th,td{text-align:left;padding:var(--m);vertical-align:top;border-bottom:1px solid var(--od-line);white-space:normal;overflow-wrap:anywhere;line-height:1.7}
+th{background:var(--od-bg);font-weight:500}
+article th:last-child,article td:last-child{text-align:left}
+th:first-child{width:38%}
+article tr:hover td{background:var(--od-bg)}
+.mark{background:var(--od-selected);outline:var(--od-focus) solid var(--od-action);outline-offset:var(--od-space-1)}
+aside footer a.ghost{display:grid;place-items:center;min-height:var(--od-hit);min-width:var(--od-hit)}
+#context{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s)}
+.pager{margin-top:var(--od-space-8);padding-top:var(--l);border-top:1px solid var(--od-line)}
+.mobile{display:none}
+#context:empty{display:none}
+#context{padding:var(--m) var(--l);border:1px solid var(--od-line);background:var(--od-surface);border-radius:var(--od-control-radius)}
+#context a{color:var(--od-link)}
+dialog p{margin:var(--s) 0}
+@media(max-width:1150px){.layout{grid-template-columns:14em minmax(0,1fr)}article{padding:var(--od-gap)}.index{padding:var(--m)}}
+@media(max-width:800px){
+.mobile{display:flex}.index,.desktop{display:none}.layout{display:block}
+article{padding:var(--l)}article h2{font-size:var(--od-gap)}
+.mast .row{width:100%;flex-wrap:nowrap;gap:var(--s)}.mast select{flex:1;width:0}
+.line{grid-template-columns:3.5em minmax(0,1fr) 3.5em;padding:var(--s) var(--od-space-1);gap:0}
+.arrow:after,.arrow:before{display:none}.line .arrow{justify-content:center}.line:first-child{grid-template-columns:5em 1fr 5em}
+th,td{padding:var(--s)}th:first-child{width:41%}
+button,button.ghost,.cap button,.switch button,nav a,select{min-height:var(--od-hit)}
+#scene{padding-inline:var(--s)}
+pre{padding:var(--m)}
+.mast button{padding:var(--s)}
+}
+@media(max-width:460px){.userInfo,.keys span{display:none!important}.keys{min-width:var(--od-hit)}.line small{font-size:var(--od-caption)}.crumb{gap:0}}
+</style>
+<body>
+<aside></aside><button class="veil" aria-label="关闭导航" data-action="fold"></button>
+<header>
+  <div class="row crumb"><button class="ghost" data-action="fold" aria-label="切换导航" data-icon="PanelLeft"></button><span class="sep"></span><small>个人</small><span class="arr" data-icon="ChevronRight"></span>API 文档</div>
+  <div class="row"><button id="scene" class="ghost" data-action="scene">原型预览</button>
+  <button class="ghost" data-action="theme" aria-label="切换主题" data-icon="Moon"></button>
+  <span class="topBell" data-icon="Bell"></span><span class="avatar" data-icon="UserRound"></span><span class="userInfo"></span></div>
+</header>
+<main>
+  <div class="between mast"><h1>API 文档</h1><button class="mobile" data-action="menu" data-icon="BookOpen">目录与搜索</button><div class="row" id="apps"></div></div>
+  <div id="context" role="status"></div>
+  <div class="layout"><section class="index"></section><article></article></div>
+</main>
+<dialog aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<template id="intro" data-group="快速开始" data-title="接入必读">
+<p>通过 WebSocket 连接 OmniDuplex，在同一会话中发送文字或语音，流式接收回复。连接前先<a href="#input">设置输入模态</a>，再选择回复方式。首次接入可先跑通<a href="#python">文本示例</a>。</p>
+<h3>连接地址</h3>
+<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade
+Authorization: Bearer &lt;APP_API_KEY&gt;</pre>
+<p>在服务端使用应用密钥。在 Playground 调试可用应用时，无需填写密钥。<a href="#auth">查看鉴权说明 →</a></p>
+<div class="between flowtitle"><h3>输入模态</h3><a href="#input">配置输入、输出与打断策略 →</a></div>
+<p>当前版本通过发送的事件区分输入，<code>session.modalities</code> 选择输出。草案允许应用密钥客户端在首次 <code>session.update</code> 中设置 <a href="#input">input_modalities</a> 和<a href="#interrupt">语义打断</a>。两项均受应用的「允许客户端覆盖」控制。</p>
+<div class="between flowtitle"><h3>一轮对话的事件顺序</h3><div class="switch"><button data-action="text" aria-pressed="true">文本</button><button data-action="voice" aria-pressed="false">语音</button></div></div>
+<div class="flow"></div>
+<p id="caption"></p>
+<h3>选择接入方式</h3>
+<table><tr><th>目标</th><th>建议阅读</th></tr>
+<tr><td>得到第一条回复</td><td><a href="#python">运行 Python 示例</a>，再对照<a href="#server">服务端事件</a>检查终态。</td></tr>
+<tr><td>实现双工语音</td><td>先配置<a href="#audio">音频与轮次</a>，再实现<a href="#interrupt">打断策略</a>和<a href="#ack">播放回执</a>。</td></tr>
+<tr><td>连接业务工具</td><td>了解<a href="#tools">客户端 Function 与云端 MCP</a>的执行位置和续答规则。</td></tr></table>
+</template>
+<template id="auth" data-group="快速开始" data-title="连接与鉴权">
+<p>在「应用 → 快速接入」确认接入地址和推理模式。由应用所有者在「API 密钥」创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。</p>
+<pre data-label="WebSocket 握手">wss://console.example.com/v1/realtime?model=cascade
+Authorization: Bearer &lt;APP_API_KEY&gt;
+X-OmniDuplex-User-Id: demo_42</pre>
+<table><tr><th>字段</th><th>网关规则</th></tr>
+<tr><td><code>model</code><br>查询参数 · 可选</td><td>仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 <code>cascade</code>。不接受其他查询参数。</td></tr>
+<tr><td><code>Authorization</code><br>请求头 · 密钥接入必填</td><td>仅一个 Bearer 头。使用应用密钥，不传供应商凭据。密钥握手不可携带 Origin。请勿在浏览器代码、URL 或日志中写入密钥。</td></tr>
+<tr><td><code>X-OmniDuplex-User-Id</code><br>请求头 · 可选</td><td>仅限密钥接入，最多一个。取值匹配 <code>[A-Za-z0-9_.:-]{1,128}</code>。使用不含个人资料的稳定标识。省略或填 <code>defaultUser</code> 时，计入该应用的同一个默认用户组。该字段只用于统计，不能授予权限。</td></tr></table>
+<h3>控制台在线调试</h3>
+<p>Playground 使用登录态、同源 Cookie 和一次性短期票据。重连时重新申请票据。第三方服务接入使用上面的密钥方式。</p>
+<h3>握手之后</h3>
+<p>使用 JSON 文本帧，每帧一个对象，顶层 <code>type</code> 为事件名。连接后先发 <a href="#session">session.update</a>，等候配置确认。若握手直接被拒绝，先检查应用状态、密钥和请求头。<a href="#errors">查看排查步骤</a></p>
+</template>
+<template id="input" data-group="快速开始" data-title="输入模态与打断">
+<p>首次发送 <code>session.update</code> 时，用 <code>input_modalities</code> 声明输入，用 <code>modalities</code> 选择回复通道，用 <code>overlap_policy</code> 指定用户插话时的处理方式。</p>
+<div class="between flowtitle"><h3>首帧示例</h3><small>仅预览，不修改应用</small></div>
+<div class="io">
+  <div><strong>应用权限</strong><div role="group" aria-label="允许客户端覆盖" class="switch">
+    <button data-io="access" value="allow">允许覆盖</button><button data-io="access" value="deny">禁止覆盖</button>
+  </div></div>
+  <div><strong>输入模态</strong><div role="group" aria-label="输入模态" class="switch">
+    <button data-io="input" value="voice">语音＋文本</button><button data-io="input" value="text">仅文本</button>
+  </div></div>
+  <div><strong>输出模态</strong><div role="group" aria-label="输出模态" class="switch">
+    <button data-io="output" value="voice">语音＋文本</button><button data-io="output" value="text">仅文本</button>
+  </div></div>
+  <div><strong>打断策略</strong><select aria-label="打断策略" id="policy">
+    <option value="">沿用应用设置</option>
+    <option value="semantic_interrupt">语义打断</option>
+    <option value="barge_in_on_speech">立即打断</option>
+    <option value="listen_only">播放期间聆听</option>
+  </select></div>
+</div>
+<div id="ioNotes" aria-live="polite"></div>
+<pre data-label="JSON · 客户端发送" id="ioFrame"></pre>
+<h3>收到 session.updated 之后</h3>
+<div id="ioNext"></div>
+<h3>输入模态与权限</h3>
+<table><tr><th>选择</th><th>客户端行为</th></tr>
+<tr><td>仅文本输入<br><code>["text"]</code></td><td>用 <code>conversation.item.create</code> 提交 <code>input_text</code>。不开启麦克风，关闭自动判停。网关拒绝追加或提交音频。可以请求语音回复。</td></tr>
+<tr><td>语音＋文本输入<br><code>["text","audio"]</code></td><td>用 <code>input_audio_buffer.append</code> 发送音频，也可单独发送文字。仅需说话时可以只发音频。<a href="#audio">查看格式与轮次</a></td></tr>
+<tr><td>允许客户端覆盖</td><td>本次连接可选输入模态及<a href="#interrupt">打断策略</a>。仅文本输入时不启用语音打断。语音输入、仅文本输出时不请求语义打断。</td></tr>
+<tr><td>禁止客户端覆盖</td><td>省略新增的输入模态和语义打断请求。即使客户端构造请求，网关也会拒绝这两项显式覆盖。权限在应用中配置，不能通过会话自行开启。</td></tr>
+<tr><td>旧客户端</td><td>省略新增字段时保留现有行为。纯文本沿用 <code>turn_detection: null</code> 和 <code>modalities: ["text"]</code>。语义打断可继承应用设置。</td></tr></table>
+<p>更改输入模态或启停语义打断请重新连接。Playground 的输入模式在「开始通话」旁设置，内部协商字段不对应用密钥客户端开放。</p>
+</template>
+<template id="python" data-group="快速开始" data-title="Python 文本示例">
+<p>准备一个允许仅文本输出、未启用工具的测试应用。使用 Python 3.11+，在可信服务端安装依赖。将接入地址填入下方脚本，通过进程环境提供 <code>OMNIDUPLEX_API_KEY</code>。这是示例脚本读取的变量。</p>
+<pre data-label="Shell">python -m pip install websockets==15.0.1</pre>
+<p>保存为 <code>hello.py</code>，执行 <code>python hello.py</code>。下面的客户端一次只发一条消息，只在收到成功终态且有文本时输出回复。</p>
+<pre data-label="Python · hello.py">import json
+import os
+import time
+import uuid
+from websockets.sync.client import connect
+
+url = "wss://console.example.com/v1/realtime?model=cascade"
+if url.startswith("wss://console.example.com/"):
+    raise ValueError("请先替换为可信的应用接入地址")
+key = os.environ["OMNIDUPLEX_API_KEY"]
+headers = {"Authorization": "Bearer " + key}
+
+with connect(url, additional_headers=headers, open_timeout=10) as ws:
+    def send(kind, **fields):
+        ws.send(json.dumps({"type": kind, **fields}))
+
+    send("session.update", session={
+        "modalities": ["text"], "turn_detection": None,
+        "extra_body": {"auto_response": False}
+    })
+    deadline = time.monotonic() + 60
+    sent = False
+    parts = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining &lt;= 0:
+            raise TimeoutError("等待回复超时")
+        event = json.loads(ws.recv(timeout=remaining))
+        kind = event["type"]
+        if kind == "error":
+            raise RuntimeError("请检查连接和应用配置")
+        if kind == "session.updated" and not sent:
+            send("conversation.item.create", item={
+                "id": "item_" + uuid.uuid4().hex,
+                "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "你好"}]
+            })
+            send("response.create")
+            sent = True
+        elif sent and kind in ("response.output_text.delta",
+                               "response.text.delta"):
+            parts.append(event["delta"])
+        elif sent and kind == "response.done":
+            status = event["response"]["status"]
+            if status != "completed" or not "".join(parts):
+                raise RuntimeError("没有完整的文本回复")
+            print("".join(parts))
+            break</pre>
+<p>预期终端打印一条回复，随后关闭连接。60 秒是此示例的本地等待上限。若只收到音频，检查应用是否锁定输出。若会话失败，请查看<a href="#errors">错误与重连</a>。</p>
+</template>
+<template id="session" data-group="协议参考" data-title="session.update">
+<p>客户端 → 服务端。按<a href="#input">输入模态和输出模态</a>准备首帧，连接后首先发送此事件。收到 <code>session.updated</code> 后再投递输入。单独收到 <code>session.created</code> 时继续等待。</p>
+<pre data-label="JSON · 仅文本会话">{
+  "type": "session.update",
+  "session": {
+    "modalities": ["text"],
+    "turn_detection": null,
+    "extra_body": {"auto_response": false}
+  }
+}</pre>
+<h3>常用字段</h3>
+<p>顶层 <code>type</code> 和 <code>session</code> 必填，可带 <code>event_id</code> 标记请求。下表以 session 为根。字段省略时由应用或服务决定，已锁定的设置不能由客户端覆盖。</p>
+<table><tr><th>字段与类型</th><th>用法和适用条件</th></tr>
+<tr><td><code>model</code> · string</td><td>可省略，传入时应与应用绑定的公开模式一致。</td></tr>
+<tr><td><code>input_modalities</code><br>string[] · 可选 · 新增</td><td>首次配置时指定<a href="#input">输入模态</a>。可选 ["text"] 或 ["text","audio"]。省略保留旧行为。仅应用允许覆盖时可指定，拒绝空数组、重复值、未知模态和单独的 ["audio"]。</td></tr>
+<tr><td><code>overlap_policy</code><br>string · 可选</td><td><a href="#interrupt">打断策略</a>。已有 <code>barge_in_on_speech</code>、<code>listen_only</code>。新增 <code>semantic_interrupt</code>，仅可在允许覆盖、支持该能力的语音会话首次配置。省略时沿用应用策略，纯文本输入不触发语音打断。</td></tr>
+<tr><td><code>modalities</code> · string[]</td><td>输出模态。文本用 ["text"]，语音和文本用 ["text","audio"]。仅切换输出不会关闭麦克风。</td></tr>
+<tr><td><code>turn_detection</code> · object | null</td><td>服务端轮次判停。纯文本接入与 ["text"] 一起显式传 null。语音应用可继承已设置的轮次策略。<a href="#audio">查看语音配置</a></td></tr>
+<tr><td><code>instructions</code> · string</td><td>会话提示词。沿用应用配置时省略。</td></tr>
+<tr><td><code>temperature</code> · number<br><code>max_tokens</code> · integer</td><td>采样温度与生成 Token 上限。以应用绑定模型的参数声明和覆盖权限为准。</td></tr>
+<tr><td><code>extra_body</code> · object</td><td>文本示例将 <code>auto_response</code> 设为 false，通过 <code>response.create</code> 主动请求回复。不能任意透传供应商参数。</td></tr>
+<tr><td><code>playback_commit_policy</code> · string</td><td>语音播放确认策略。语义打断要求 <code>ack_only</code>，按实际已播进度<a href="#ack">发送回执</a>。纯文本回复无需回执。</td></tr>
+<tr><td><code>tools</code> · array</td><td>首次配置注册本连接的 <a href="#tools">Function</a>。未注册时省略。</td></tr></table>
+<div class="hint">应用的模型和配置版本在鉴权时确定。修改应用设置后请新建连接。更新单个参数前先检查路由支持情况，避免把某个模式的扩展字段发给另一个模式。</div>
+</template>
+<template id="client" data-group="协议参考" data-title="客户端事件">
+<p>每次发送一个 JSON 文本帧。以下按任务列出网关识别的上行事件。具体能力还要由所选推理服务支持。</p>
+<h3>发送一条文字消息</h3>
+<p>完成<a href="#session">会话配置</a>后，给每条消息分配新的 item.id。手动回复模式下依次发送以下两帧。</p>
+<pre data-label="JSON · 写入用户消息">{
+  "type": "conversation.item.create",
+  "item": {
+    "id": "item_demo_1", "type": "message", "role": "user",
+    "content": [{"type": "input_text", "text": "你好"}]
+  }
+}</pre>
+<pre data-label="JSON · 请求生成">{"type": "response.create"}</pre>
+<p><code>response.create</code> 可省略 response 或传空对象。网关拒绝在此事件中携带生成选项。请在 <code>session.update</code> 中设置允许的参数。</p>
+<h3>按任务查找事件</h3>
+<table><tr><th>事件</th><th>用途</th></tr>
+<tr><td><code>session.update</code><br><code>session.heartbeat</code><br><code>session.close</code></td><td>配置、心跳和关闭。Playground 在就绪后每 30 秒发一次心跳。心跳不能替代音频或文字输入。</td></tr>
+<tr><td><code>input_audio_buffer.append</code><br><code>input_audio_buffer.commit</code><br><code>input_audio_buffer.clear</code></td><td>追加、手动提交或清空输入缓冲。启用自动判停时不要重复提交。<a href="#audio">音频格式</a></td></tr>
+<tr><td><code>conversation.item.create</code><br><code>conversation.item.truncate</code><br><code>conversation.item.delete</code></td><td>创建对话项或写回函数结果。截断和删除请求是否可用需核对服务实现。</td></tr>
+<tr><td><code>response.create</code><br><code>response.cancel</code><br><code>output_audio_buffer.clear</code></td><td>发起生成、请求取消、清空输出。<a href="#ack">处理已排队的音频</a></td></tr>
+<tr><td><code>playback.ack</code><br><code>playback.interrupted</code></td><td>回报已播放进度或播放中断。按回复隔离。</td></tr>
+<tr><td><code>playback.quality</code><br><code>client.audio_processing</code></td><td>网关允许的扩展事件。具体消费行为需按部署核实，基本对话无需发送。</td></tr></table>
+</template>
+<template id="server" data-group="协议参考" data-title="服务端事件">
+<p>按 type 分发。输入项用 <code>item_id</code> 关联，回复用 <code>response_id</code> 或 <code>response.id</code> 关联，工具调用用 <code>call_id</code>。同一连接可能交错返回多条事件。</p>
+<table><tr><th>事件</th><th>客户端处理</th></tr>
+<tr><td><code>session.created</code><br><code>session.updated</code></td><td>创建会话和确认配置。显式指定输入模态时核对返回的 input_modalities。使用语义打断前还要检查<a href="#interrupt">能力确认字段</a>。</td></tr>
+<tr><td><code>input_audio_buffer.speech_started</code><br><code>input_audio_buffer.speech_stopped</code><br><code>input_audio_buffer.committed</code></td><td>检测到发声、停顿和输入提交。检测到发声时旧回复可能仍在播放，按打断策略处理。</td></tr>
+<tr><td><code>conversation.item.input_audio_transcription.partial</code></td><td>有中间结果时，按同一 item_id 递增的 revision 用 partial_transcript 替换草稿，discarded 为 true 时撤回。不要把每次草稿追加到正文。</td></tr>
+<tr><td><code>conversation.item.input_audio_transcription.completed</code><br><code>conversation.item.input_audio_transcription.failed</code></td><td>用最终 transcript 替换草稿，失败时清除该项。部分路由仅有最终结果。</td></tr>
+<tr><td><code>response.created</code><br><code>response.output_text.delta</code><br><code>response.text.delta</code></td><td>开始回复，按到达顺序拼接文本 delta。兼容不同事件名，避免把完整终稿再拼一次。</td></tr>
+<tr><td><code>response.output_audio.delta</code><br><code>response.audio.delta</code></td><td>解码 Base64 音频并排队。音频字幕事件 <code>response.audio_transcript.delta</code> 或 <code>response.output_audio_transcript.delta</code> 应独立处理。</td></tr>
+<tr><td><code>response.function_call_arguments.done</code></td><td>参数收齐后校验函数名与参数。只执行本连接注册的<a href="#tools">客户端函数</a>。</td></tr>
+<tr><td><code>output_audio_buffer.cleared</code></td><td>停止对应播放，丢弃队列和迟到帧。</td></tr>
+<tr><td><code>response.done</code></td><td>读取 response.status。completed 表示本次生成完成，cancelled 表示取消，failed 时检查 status_details.reason。工具可能触发续答，播放器也可能仍有余量。</td></tr>
+<tr><td><code>error</code><br><code>session.closed</code><br><code>session.expired</code></td><td>处理错误、关闭或过期。结合连接状态判断<a href="#errors">能否继续</a>。</td></tr></table>
+<h3>文本回复示意</h3>
+<p>以下仅展示消费所需的字段。</p>
+<pre data-label="JSON · 文本增量">{"type":"response.output_text.delta","response_id":"resp_1","delta":"你好"}</pre>
+<pre data-label="JSON · 生成结束">{"type":"response.done","response":{"id":"resp_1","status":"completed"}}</pre>
+</template>
+<template id="audio" data-group="实时语音" data-title="音频与轮次">
+<p>本例选择<a href="#input">语音＋文本输入</a>，沿用应用的语音判停策略，适用于已配置自动判停和自动回复、允许语音输出的应用。先协商 PCM16，收到 <code>session.updated</code> 后按真实采集节奏送音频。</p>
+<pre data-label="JSON · 语音会话">{
+  "type": "session.update",
+  "session": {
+    "modalities": ["text", "audio"],
+    "input_audio_format": "pcm16",
+    "output_audio_format": "pcm16",
+    "sample_rate_hz": 16000,
+    "audio": {
+      "input": {"sample_rate_hz": 16000},
+      "output": {"sample_rate_hz": 24000}
+    },
+    "playback_commit_policy": "ack_only"
+  }
+}</pre>
+<h3>每 20 ms 发送一帧</h3>
+<p>沿用 Playground 的分包方式。16 kHz 单声道、16 位小端 PCM，每 20 ms 包含 320 个采样点，共 640 字节。将原始字节编码为 Base64，去掉 WAV 文件头。下例的 audio 是占位符。</p>
+<pre data-label="JSON · 首帧">{
+  "type": "input_audio_buffer.append",
+  "audio": "&lt;BASE64_PCM16&gt;",
+  "format": "pcm16",
+  "sample_rate_hz": 16000,
+  "duration_ms": 20,
+  "audio_end_ms": 20
+}</pre>
+<p>按已发送音频累计更新 audio_end_ms。第二个等长分片应填 40。输出按返回的 sample_rate_hz 播放，本例请求 24 kHz。按<a href="#ack">实际播放进度</a>确认。</p>
+<h3>从 PCM 采集流构造分片</h3>
+<p>下面的函数接收已按 20 ms 切好的原始 PCM 字节串。接入实时采集回调时，每取得一帧就调用一次。每次新建连接时将帧序号从 1 重新计数。</p>
+<pre data-label="Python · 构造上行事件">import base64
+import json
+
+def audio_frame(pcm: bytes, index: int) -&gt; str:
+    if len(pcm) != 640 or index &lt; 1:
+        raise ValueError("检查音频帧长度或帧序号")
+    return json.dumps({
+        "type": "input_audio_buffer.append",
+        "audio": base64.b64encode(pcm).decode("ascii"),
+        "format": "pcm16", "sample_rate_hz": 16000,
+        "duration_ms": 20, "audio_end_ms": 20 * index
+    })</pre>
+<h3>什么时候结束一轮</h3>
+<table><tr><th>模式</th><th>判断方式</th></tr>
+<tr><td>普通 VAD<br><code>server_vad</code></td><td>按静音判断停顿。自动提交和自动回复开启时，继续送音频并等待服务端回复，不再手动触发。</td></tr>
+<tr><td>语义 VAD<br><code>semantic_vad</code></td><td>受支持的全级联路由先检测停顿，再由 Smart Turn 判断是否说完。首次静音、最大静音和完成概率以应用及部署为准。</td></tr>
+<tr><td>手动提交</td><td>仅在允许手动语音轮次的路由使用 <code>input_audio_buffer.commit</code>。关闭自动回复时再发一次 <code>response.create</code>。请先检查应用锁定与打断策略。</td></tr></table>
+</template>
+<template id="interrupt" data-group="实时语音" data-title="打断策略">
+<p>用户在 AI 播放期间说话时，<code>overlap_policy</code> 决定是否停止当前回复。<code>turn_detection</code> 负责判停，<code>playback_commit_policy</code> 负责记录实际播放进度。</p>
+<table><tr><th>策略</th><th>用户插话时的行为</th></tr>
+<tr><td>立即打断<br><code>barge_in_on_speech</code></td><td>满足连续发声条件后中止原回复。使用服务端 VAD 时将 <code>interrupt_response</code> 设为 true。</td></tr>
+<tr><td>播放期间聆听<br><code>listen_only</code></td><td>保留当前播放并接收新输入。使用服务端 VAD 时将 <code>interrupt_response</code> 设为 false。</td></tr>
+<tr><td>语义打断 · 新增可选值<br><code>semantic_interrupt</code></td><td>由服务端判断插话是否需要打断。客户端可以临时降音。确认取消时停止播放，确认恢复时恢复音量。</td></tr></table>
+<h3>主动请求语义打断</h3>
+<p>全级联语音会话需允许客户端覆盖、开启语音输入和输出，并由推理服务确认判定能力。以下示例继承应用的判停设置。使用普通或语义 VAD 均可，语义 VAD 本身不会开启语义打断。</p>
+<pre data-label="JSON · 首次发送 · 新协议">{
+  "type": "session.update",
+  "session": {
+    "input_modalities": ["text", "audio"],
+    "modalities": ["text", "audio"],
+    "overlap_policy": "semantic_interrupt",
+    "playback_commit_policy": "ack_only",
+    "input_audio_format": "pcm16",
+    "output_audio_format": "pcm16",
+    "sample_rate_hz": 16000
+  }
+}</pre>
+<p>如果显式配置判停，需使用 <code>server_vad</code> 或 <code>semantic_vad</code>，并保持 <code>create_response: true</code> 和 <code>interrupt_response: false</code>。不要把内部语义开关放入 extra_body。</p>
+<h3>先确认，再发送音频</h3>
+<pre data-label="JSON · 服务端确认关键字段 · 新协议">{
+  "type": "session.updated",
+  "session": {
+    "input_modalities": ["text", "audio"],
+    "modalities": ["text", "audio"],
+    "omniduplex_semantic_interrupt": true
+  }
+}</pre>
+<p>核对输入模态和回复通道。只有 <code>session.omniduplex_semantic_interrupt</code> 为 true 才能按语义打断送音频。仅收到 session.created、能力未确认或连接关闭时停止发送。检查应用权限和实例版本，不要自动换成其他策略。</p>
+<h3>判定期间如何播放</h3>
+<p>听到用户发声时可降低当前回复的音量，继续按<a href="#ack">实际播放进度回执</a>。收到同一输入和回复的 <code>overlap.decision</code>，且 reason 为 <code>semantic_interrupt_restore</code> 时恢复音量。收到 <code>output_audio_buffer.cleared</code> 或取消终态时停播，丢弃迟到的音频分片。</p>
+<h3>主动停止当前回复</h3>
+<p>立即停掉本地音源、清空对应队列，再发送定向清空请求。也可用 <code>response.cancel</code> 取消生成。一次主动取消不会切换后续的打断策略。</p>
+<pre data-label="JSON · 清空输出">{"type":"output_audio_buffer.clear","response_id":"resp_1"}</pre>
+</template>
+<template id="ack" data-group="实时语音" data-title="播放回执">
+<p><code>playback_commit_policy</code> 决定服务端怎样把已播放的回复计入对话历史。收到音频分片、收到 <code>response.done</code> 都不能证明用户已听完。</p>
+<h3>选择确认策略</h3>
+<table><tr><th>策略</th><th>适用条件</th></tr>
+<tr><td><code>ack_only</code></td><td>实时语音推荐使用。服务端按客户端确认的播放进度处理历史。<a href="#interrupt">语义打断</a>要求此策略。漏报可能阻塞后续回复或工具续答。</td></tr>
+<tr><td><code>commit_all_on_done</code></td><td>原生引擎的另一种策略。正常生成完成且缺少回执时，可能将整段回复计入历史。是否生效取决于实际运行时，不适用于语义打断。</td></tr></table>
+<h3>生成了 10 秒，只播放了 3 秒</h3>
+<p>如果播放器已经播放到 3 秒，此时用户打断，只确认 3000 ms。不要填入已经下载的音频时长，也不要把排队但尚未播放的部分计入回执。</p>
+<pre data-label="JSON · 客户端发送">{
+  "type": "playback.ack",
+  "response_id": "resp_1",
+  "item_id": "item_audio_1",
+  "played_ms": 3000,
+  "committed_ms": 3000
+}</pre>
+<table><tr><th>字段</th><th>填写方式</th></tr>
+<tr><td><code>response_id</code> · string</td><td>下行音频所属的回复 ID。每条回复单独累计，新回复重新计时。</td></tr>
+<tr><td><code>item_id</code> · string</td><td>使用下行音频对应的对话项 ID，不能用用户输入项的 ID 代替。</td></tr>
+<tr><td><code>played_ms</code> · integer</td><td>当前回复实际播放到的位置，单位毫秒。先播放 200 ms，再播放 120 ms，第二次应报 320。</td></tr>
+<tr><td><code>committed_ms</code> · integer</td><td>允许服务端计入历史的累计进度。按已播放的位置递增提交，不超过 played_ms。通常两者填同一数值。</td></tr></table>
+<h3>什么时候发送</h3>
+<p>在播放器确认分片已播放后发送。即使已收到生成终态，仍需确认剩余的实际播放。主动停止播放时只保留确实已播的进度，丢弃被取消分片的迟到回调。纯文本回复不发送播放回执。</p>
+</template>
+<template id="tools" data-group="应用扩展" data-title="Function 与 MCP">
+<p>应用密钥客户端只能注册 Function。MCP 服务只能在 Console 注册和启用，并在应用中授权，由平台执行。客户端不能注册 MCP、提交服务地址或凭据，也不能代交云端调用结果。</p>
+<h3>注册客户端函数</h3>
+<p>把 tools 合并进首次 <a href="#session">session.update</a>。重连后重新注册。声明仅在当前连接内有效。</p>
+<pre data-label="JSON · 声明函数">{
+  "type": "session.update",
+  "session": {
+    "tools": [{
+      "type": "function",
+      "name": "read_volume",
+      "description": "读取设备当前音量百分比",
+      "parameters": {"type":"object","properties":{},"required":[]}
+    }]
+  }
+}</pre>
+<h3>接收调用并回传</h3>
+<p>以下是 <code>response.function_call_arguments.done</code> 的关键字段。确认函数属于本连接，解析 arguments 字符串并按 Schema 校验。对每个 call_id 最多执行一次。</p>
+<pre data-label="JSON · 收到调用">{"type":"response.function_call_arguments.done","call_id":"call_7","name":"read_volume","arguments":"{}"}</pre>
+<p>使用同一个 call_id 回传字符串结果。取消、超时或断开后丢弃旧回调。</p>
+<pre data-label="JSON · 回传结果">{
+  "type": "conversation.item.create",
+  "item": {
+    "type": "function_call_output",
+    "call_id": "call_7",
+    "output": "{\"volume\":35}"
+  }
+}</pre>
+<h3>由谁发起续答</h3>
+<p>仅客户端工具的手动续答流程中，等待本次生成完成、相关结果全部回传，再发一次 <code>response.create</code>。云端或混合调用由网关协调续答。收到 <code>console_mcp_pending: true</code> 时继续等待，不要代交云端结果或重复触发。</p>
+<div class="hint">客户端函数不要与 Console 已授权的工具重名。合并时名称须匹配 <code>[A-Za-z0-9_-]{1,64}</code>，总数最多 32 个。更改工具集后请重连。切勿在 tools 中提交 MCP 地址或凭据。</div>
+</template>
+<template id="modes" data-group="应用扩展" data-title="模型与输出切换">
+<p>接入地址使用应用的公开模式名。实际的 ASR、LLM、TTS 选择由应用绑定决定，不在 URL 指定供应商模型。</p>
+<table><tr><th>应用模式</th><th>接入范围</th></tr>
+<tr><td>全级联 · <code>cascade</code></td><td>文字与语音。可绑定本地或受管服务。语义 VAD、语义打断等能力依赖实际路由和服务确认。</td></tr>
+<tr><td>端到端 · <code>minicpm-o</code></td><td>当前控制台网关未开放此模式的 Realtime 接入，不生成该模式的连接示例。</td></tr></table>
+<h3>切换回复通道</h3>
+<p>首次连接通过 <code>session.modalities</code> 选择输出。<a href="#input">查看输入模态的独立设置</a>。允许覆盖、服务明确支持会话更新时，检查最新 <code>session.updated</code> 中的实际结果。不能确认时请按目标配置重建连接。启用了语义打断的密钥语音会话需要音频输出。</p>
+<p>Playground 在支持并确认切换的全级联连接中可以切换文字和语音＋文字输出，确认后从下一条回复生效。历史音频仍可能在播放。Playground 专用控制消息不属于应用密钥协议。</p>
+<h3>参数覆盖</h3>
+<p>未传的参数先继承应用设置，再沿用服务默认。应用锁定的参数不能覆盖。受管 LLM 不接受 <code>extra_body.top_k</code>、<code>min_p</code> 和 <code>repetition_penalty</code>。其它采样项与 <code>tts_parameters</code> 需按所选模型声明、范围和适用条件填写。</p>
+</template>
+<template id="errors" data-group="排查问题" data-title="错误与重连">
+<p>先区分握手拒绝、会话关闭和单轮失败。保留脱敏时间、事件类型、回复 ID 和明确返回的错误码。请勿记录授权头、原始音频、对话内容或工具参数。</p>
+<h3>首次配置未生效</h3>
+<p>先检查应用是否允许客户端覆盖。关闭时请省略新增的输入模态和语义打断参数。检查输入数组、打断策略和播放确认是否冲突。仅文本输入不能发音频或请求语义打断。不要反复重发被拒绝的配置。</p>
+<p>旧版网关尚不识别新增字段。未收到匹配的 <a href="#interrupt">session.updated 确认</a> 时请停止上传，核对网关和推理服务版本。</p>
+<h3>握手或会话中断</h3>
+<pre data-label="JSON · 并发已满">{"type":"error","error":{"code":"capacity_exhausted","message":"Platform connection limit reached"}}</pre>
+<table><tr><th>现象或错误码</th><th>处理方法</th></tr>
+<tr><td>握手被拒绝</td><td>可能只有 HTTP 失败。检查应用和密钥是否有效、是否误带 Origin、model 是否匹配、用户标识是否合规。</td></tr>
+<tr><td>1008</td><td>检查权限变更、帧格式、事件名与参数。使用 JSON 文本帧，勿发送原始二进制音频。请勿原样循环重试。</td></tr>
+<tr><td>1011</td><td>可能是上游异常、复核失败或能力未确认。保留已有错误信息，联系管理员检查路由。没有明确原因时不要推断为超时。</td></tr>
+<tr><td>1013<br><code>capacity_exhausted</code></td><td>并发已满。释放闲置连接，稍后退避重连。</td></tr>
+<tr><td>1013<br><code>service_maintenance</code><br><code>no_healthy_instance</code></td><td>分别表示维护中或无健康实例。等待服务恢复，持续失败时联系管理员。</td></tr></table>
+<h3>仅本轮失败</h3>
+<p>检查 <code>response.done</code> 的 <code>response.status</code> 是否为 failed，再查看 <code>response.status_details.reason</code>。以下已知原因在连接仍然有效时可结束本轮、等待新的输入。</p>
+<table><tr><th>reason</th><th>处理方法</th></tr>
+<tr><td><code>api_asr_turn_failed</code></td><td>未完成识别，提示用户重新说话。</td></tr>
+<tr><td><code>api_llm_turn_failed</code></td><td>本次生成失败。由用户决定是否重新提问。</td></tr>
+<tr><td><code>api_tts_turn_failed</code><br><code>native_tts_input_stream_closed</code></td><td>语音合成失败或输入提前结束。保留已经收到的文字，清理该轮播放状态。</td></tr>
+<tr><td><code>request_context_budget_exceeded</code></td><td>缩短输入或减少上下文后再试。</td></tr></table>
+<div class="hint">连接关闭后清理旧队列、计时器和未完成的工具调用，重新鉴权、配置会话并注册函数。不要自动重放音频或可能产生副作用的调用。</div>
+</template>
+<script>
+/*! Primer Octicons, mark-github-24. https://github.com/primer/octicons
+ * MIT License
+ * Copyright (c) 2026 GitHub Inc.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+const githubMark=`<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/>
+  </svg>`
+const $=q=>document.querySelector(q)
+const topics=[...document.querySelectorAll('template')]
+const current=()=>topics.find(t=>t.id===location.hash.slice(1))||topics[0]
+const dialog=$('dialog')
+const glyphs=()=>document.querySelectorAll('[data-icon]').forEach(el=>{
+  el.insertAdjacentHTML('afterbegin',icons[el.dataset.icon])
+  el.removeAttribute('data-icon')
+})
+const states={owner:'所有者 · 全级联',member:'同域成员 · 全级联',paused:'应用已停用',unsupported:'未开放接入',empty:'暂无应用',loading:'加载中',failed:'加载失败',denied:'无权访问'}
+const apps={owner:'客服助手 · 全级联',member:'语音助手 · 全级联',paused:'会议助手 · 已停用',unsupported:'端到端体验 · 未开放'}
+let state='owner',admin=true,voice=false,match=''
+const live=()=>['owner','member'].includes(state)
+function shell(){
+  const group=(title,links)=>'<small>'+title+'</small>'+links.map(([icon,name])=>'<span class="navlink">'+icons[icon]+name+'</span>').join('')
+  $('aside').innerHTML='<div class="brand"><i>'+icons.AudioLines+'</i>OmniDuplex</div>'+
+    group('个人',[['ChartNoAxesCombined','仪表盘'],['Mic','Playground'],['Blocks','应用'],['Mcp','MCP']])+
+    (admin?group('推理管理',[['Workflow','推理服务'],['Cloud','模型供应商'],['Bell','告警中心']])+group('系统管理',[['Users','用户'],['ScrollText','审计'],['SlidersHorizontal','系统设置']]):'')+
+    '<footer class="row"><a class="ghost" aria-label="GitHub 开源仓库" href="https://github.com/leslie2046/OmniDuplex" target="_blank" rel="noopener noreferrer">'+githubMark+'</a><a class="navlink on" href="#intro">'+icons.BookOpen+'API 文档</a></footer>'
+  $('.userInfo').innerHTML='林舟　<small>'+(admin?'管理员':'普通用户')+'</small> '+icons.ChevronDown
+  const opt=Object.entries(apps).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')
+  $('#apps').innerHTML=(apps[state]?'<select aria-label="切换应用">'+opt+'</select>':'')+
+    (state==='owner'?'<button class="keys" data-action="keys" aria-label="管理密钥">'+icons.KeyRound+'<span>管理密钥</span></button>':'')+
+    (live()?'<button class="primary" data-action="debug">'+icons.Mic+'在线调试</button>':'')
+  if($('#apps select'))$('#apps select').value=state
+  $('#context').innerHTML=({
+    empty:'还没有应用，可先阅读通用示例。 <button data-action="apps">前往应用</button>',
+    failed:'未能加载应用，当前展示通用示例。 <button data-action="reload">重新加载</button>',
+    denied:'应用不存在或无权访问，已隐藏应用信息。 <button data-action="apps">返回应用</button>',
+    loading:'正在加载应用，可先阅读通用示例。',
+    paused:'应用已停用，以下为通用示例。请联系应用所有者恢复后再连接。',
+    unsupported:'此应用暂不支持 Realtime 接入。以下仅展示通用示例。'
+  })[state]||''
+}
+const search='<label class="searchbox">'+icons.Search+'<input type="search" placeholder="搜索事件或参数" aria-label="搜索文档"></label><nav aria-label="文档目录"></nav>'
+function index(parent){
+  parent.innerHTML=search
+  const input=parent.querySelector('input'),nav=parent.querySelector('nav')
+  function filter(){
+    const query=input.value.trim().toLowerCase()
+    let group='',found=0
+    nav.replaceChildren()
+    for(const t of topics){
+      const events=t.id==='intro'?[...flowRows(false),...flowRows(true)].map(row=>row[0]).join(' '):''
+      const body=([...t.content.querySelectorAll('h3,p,th,td,pre,.hint')].map(node=>node.textContent).join(' ')+' '+events).replace(/\s+/g,' ')
+      const pos=body.toLowerCase().indexOf(query)
+      if(pos<0&&!(t.dataset.title+t.dataset.group).toLowerCase().includes(query))continue
+      if(group!==t.dataset.group){
+        group=t.dataset.group
+        nav.append(Object.assign(document.createElement('h4'),{textContent:group}))
+      }
+      const a=Object.assign(document.createElement('a'),{href:'#'+t.id,textContent:t.dataset.title})
+      if(t===current())a.setAttribute('aria-current','page')
+      if(query)a.dataset.query=query
+      if(query&&pos>=0)a.append(Object.assign(document.createElement('small'),{textContent:body.slice(pos,pos+27)+'…'}))
+      nav.append(a)
+      found++
+    }
+    if(!found)nav.innerHTML='<p>未找到匹配内容</p><button type="button" data-action="reset">清除搜索</button>'
+  }
+  input.oninput=filter
+  input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();nav.querySelector('a')?.click()}}
+  filter()
+}
+function flowRows(voice){
+  return [
+    ['session.update','配置会话','session'],['session.updated','确认配置','session',1],
+    ...(voice?[['input_audio_buffer.append','连续发送语音','audio'],['input_audio_buffer.committed','服务端判停并提交','server',1],['response.output_audio.delta','接收音频分片','server',1],['playback.ack','确认实际播放进度','ack']]:
+    [['conversation.item.create','写入用户消息','client'],['response.create','请求生成','client'],['response.output_text.delta','接收文本增量','server',1]]),
+    ['response.done','检查生成状态','server',1]]
+}
+function diagram(){
+  if(!$('.flow'))return
+  const rows=flowRows(voice)
+  $('.flow').innerHTML='<div class="line"><b>客户端</b><small>WebSocket</small><b>服务端</b></div>'+rows.map(([event,label,id,recv])=>
+    '<div class="line '+(recv?'in':'')+'"><span>'+(recv?icons.ArrowLeft:'发送')+'</span><div class="arrow"><div><a class="mono" href="#'+id+'">'+event+'</a><small>'+label+'</small></div></div><span>'+(recv?'发送':icons.ArrowRight)+'</span></div>').join('')
+  $('#caption').innerHTML=voice?'图示为自动判停、自动回复的一轮。播放回执与生成可交错，生成结束后仍需确认剩余播放进度。':'图示省略部分通知，文本增量可出现多次。点击事件名查看字段和处理方式。'
+  for(const b of document.querySelectorAll('.switch button'))b.setAttribute('aria-pressed',String((b.dataset.action==='voice')===voice))
+}
+function paint(pre,code){
+    pre.textContent=''
+    for(const token of code.split(/("[^"\n]*?"(?=\s*:)|"[^"\n]*?"|Authorization|X-OmniDuplex-User-Id|Bearer|wss:\/\/[^\s]+)/g)){
+      if(token.startsWith('"')||/^(Authorization|X-OmniDuplex-User-Id|Bearer|wss:)/.test(token))pre.append(Object.assign(document.createElement(token.startsWith('"')?'em':'b'),{textContent:token}))
+      else pre.append(token)
+    }
+}
+const io={access:'allow',input:'voice',output:'voice',policy:'semantic_interrupt'}
+function inputExample(){
+  const frame=$('#ioFrame')
+  if(!frame)return
+  const lock=io.access==='deny',mic=io.input==='voice',speaker=io.output==='voice'
+  for(const b of document.querySelectorAll('[data-io]')){
+    b.disabled=lock&&b.dataset.io!=='access'
+    b.setAttribute('aria-pressed',String(!b.disabled&&io[b.dataset.io]===b.value))
+  }
+  const menu=$('#policy')
+  menu.disabled=lock||!mic
+  menu.querySelector('[value=semantic_interrupt]').disabled=!mic||!speaker||lock
+  const policy=lock||!mic?'':!speaker&&io.policy==='semantic_interrupt'?'listen_only':io.policy
+  menu.value=policy
+  menu.options[0].textContent=lock?'沿用应用设置':mic?'沿用应用设置':'不适用'
+  const semantic=policy==='semantic_interrupt'
+  const session={}
+  if(!lock){
+    session.input_modalities=mic?['text','audio']:['text']
+    session.modalities=speaker?['text','audio']:['text']
+    if(policy)session.overlap_policy=policy
+    if(speaker)session.playback_commit_policy='ack_only'
+    if(mic)session.input_audio_format='pcm16'
+    if(speaker)session.output_audio_format='pcm16'
+    if(mic)session.sample_rate_hz=16000
+    if(!mic){
+      session.turn_detection=null
+      session.extra_body={auto_response:false}
+    }else if(policy&&!semantic){
+      session.turn_detection={type:'server_vad',create_response:true,interrupt_response:policy==='barge_in_on_speech'}
+    }
+  }
+  const note=lock?'当前示例沿用应用配置。网关拒绝客户端显式指定 input_modalities 或请求 semantic_interrupt。':
+    !mic?'仅文本输入关闭自动判停，无需麦克风。语音打断不适用。':
+    !speaker?'仅文本输出仍可接收语音输入。此组合不支持语义打断。'+(io.policy==='semantic_interrupt'?'示例改为播放期间聆听，请确认后使用。':!policy?'若应用默认启用语义打断，需明确选择其他策略。':''):
+    semantic?'语义打断需要语音输入、语音输出和实际播放回执。发送音频前请等待服务端确认。':
+    !policy?'沿用应用的打断与判停策略。若应用启用语义打断，仍需等待能力确认。':
+    policy==='listen_only'?'用户插话时继续播放。示例使用普通 VAD，保留新输入。':'达到发声条件后自动打断。示例使用普通 VAD。'
+  $('#ioNotes').innerHTML='<div class="'+(lock||!mic||!speaker?'hint':'')+'">'+note+'</div>'
+  const button=frame.closest('.sample').querySelector('[data-action=copy]')
+  clearTimeout(button.resetTimer)
+  button.innerHTML=icons.Copy+'复制'
+  frame.scrollTop=0
+  const code=JSON.stringify({type:'session.update',session},null,2)
+    .replace(/\[\s+"text"(,\s+"audio")?\s+\]/g,v=>JSON.stringify(JSON.parse(v)))
+  paint(frame,code)
+  $('#ioNext').innerHTML=lock?'<p>按当前应用实际设置接入。若应用启用了语义打断，需等待<a href="#interrupt">能力确认</a>后再送音频。不要通过其他字段绕过应用权限。</p>':
+    '<p>先核对服务端返回的输入和输出模态。'+(semantic?'确认 <code>session.omniduplex_semantic_interrupt</code> 为 true 后再送音频。<a href="#interrupt">查看语义打断确认示例 →</a>':'')+'</p>'+
+    (mic?'<p>按<a href="#audio">音频分片示例</a>发送 <code>input_audio_buffer.append</code>。自动回复时不重复发送 <code>response.create</code>。</p>':'')+
+    '<p>文字消息用 <a href="#client">conversation.item.create</a> 写入，在手动回复模式下再发一次 <code>response.create</code>。</p>'+
+    (speaker?'<p>按已播放的进度发送 <a href="#ack">playback.ack</a>。</p>':'<p>纯文本输出无需播放回执。</p>')
+}
+function render(focus=false){
+  shell()
+  const t=current(),article=$('article'),i=topics.indexOf(t)
+  article.innerHTML='<div class="between"><small>Realtime API　/　'+t.dataset.group+'　<span class="doc-preview">协议草案 · 未上线</span></small><button class="text" data-action="link">'+icons.Copy+'复制链接</button></div><h2 tabindex="-1">'+t.dataset.title+'</h2>'
+  article.append(t.content.cloneNode(true))
+  for(const pre of article.querySelectorAll('pre')){
+    const block=document.createElement('div'),title=pre.dataset.label
+    block.className='sample'
+    block.innerHTML='<div class="between cap"><span>'+title.replace('WebSocket','<strong>WSS</strong>　WebSocket')+'</span><button class="ghost" data-action="copy">'+icons.Copy+'复制</button></div>'
+    pre.replaceWith(block)
+    block.append(pre)
+    pre.tabIndex=0
+    const code=pre.textContent.replaceAll('?model=cascade',live()?'?model=cascade':'')
+    paint(pre,code)
+  }
+  inputExample()
+  const prev=topics[i-1],next=topics[i+1]
+  article.insertAdjacentHTML('beforeend','<div class="between pager"><span>'+(prev?'<a href="#'+prev.id+'">← '+prev.dataset.title+'</a>':'')+'</span>'+(next?'<a href="#'+next.id+'">'+next.dataset.title+' →</a>':'<a href="#intro">返回接入必读 ↑</a>')+'</div>')
+  index($('.index'))
+  if(t.id==='intro'&&match){
+    const found=v=>flowRows(v).some(row=>row[0].includes(match))
+    if(!found(voice)&&found(!voice))voice=!voice
+  }
+  diagram()
+  glyphs()
+  if(focus){$('article h2').focus({preventScroll:true});window.scrollTo(0,0)}
+  if(match){
+    const target=[...article.querySelectorAll('.line, h3, p, tr, pre, .hint')].find(el=>el.textContent.toLowerCase().includes(match))
+    match=''
+    if(target){
+      target.classList.add('mark')
+      target.scrollIntoView({block:'center'})
+      setTimeout(()=>target.classList.remove('mark'),2200)
+    }
+  }
+}
+function popup(title,content,drawer=false){
+  odDialog(dialog,{title,content,drawer})
+  dialog.querySelector('form').onsubmit=e=>e.preventDefault()
+}
+function preview(){
+  popup('原型预览','<p>沿用控制台侧栏底部和应用详情的原有入口。本版演示应用允许和禁止覆盖时的首帧、输入模态及打断策略。新增字段处于提案阶段，尚未接入网关。支持目录搜索、分章链接、文本与语音时序、示例复制和应用切换。手机通过目录抽屉选章。</p><p>页面使用演示应用和域名。复制的章节链接仅演示地址格式。密钥管理与在线调试只预览跳转目标。正式页面不显示本面板。</p><label>控制台角色<select id="role"><option value="admin">管理员</option><option value="user">普通用户</option></select></label><label>应用状态<select id="state">'+Object.entries(states).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><button class="primary" data-action="apply" type="button">查看此状态</button>')
+  $('#role').value=admin?'admin':'user'
+  $('#state').value=state
+}
+async function copy(button){
+  const link=button.dataset.action==='link'
+  const value=link?'https://console.example.com/guide'+(live()?'/demo-'+state:'')+'#'+current().id:button.closest('.sample').querySelector('pre').textContent
+  const old=icons.Copy+(link?'复制链接':'复制')
+  try{
+    await navigator.clipboard.writeText(value)
+    if(!link&&button.closest('.sample').querySelector('pre').textContent!==value)return
+    clearTimeout(button.resetTimer)
+    button.innerHTML=icons.Check+(link?'已复制演示链接':'已复制')
+    button.resetTimer=setTimeout(()=>button.innerHTML=old,1700)
+  }catch{
+    popup('请手动复制','<p>浏览器未允许访问剪贴板，请选中下方内容复制。</p><textarea readonly rows="6" aria-label="复制内容"></textarea>')
+    dialog.querySelector('textarea').value=value
+    dialog.querySelector('textarea').select()
+  }
+}
+document.addEventListener('click',e=>{
+  const a=e.target.closest('a')
+  if(a){
+    match=a.dataset.query||''
+    dialog.close()
+    if(matchMedia('(max-width:1000px)').matches)document.body.classList.remove('fold')
+    if(a.hash===location.hash)render(true)
+    return
+  }
+  const b=e.target.closest('button')
+  if(!b)return
+  const action=b.dataset.action||b.dataset.do
+  if(b.dataset.io){
+    io[b.dataset.io]=b.value
+    inputExample()
+    return
+  }
+  if(action==='fold')document.body.classList.toggle('fold')
+  if(action==='theme'){
+    const dark=document.documentElement.dataset.theme!=='dark'
+    document.documentElement.dataset.theme=dark?'dark':'light'
+    b.innerHTML=dark?icons.Sun:icons.Moon
+  }
+  if(action==='scene')preview()
+  if(action==='apply'){
+    admin=$('#role').value==='admin'
+    state=$('#state').value
+    dialog.close()
+    render()
+  }
+  if(action==='menu'){popup('文档目录','<div id="drawer"></div>',true);index($('#drawer'));$('#drawer input').focus()}
+  if(action==='close')dialog.close()
+  if(action==='reset'){const input=b.closest('nav').previousElementSibling.querySelector('input');input.value='';input.oninput();input.focus()}
+  if(action==='text'||action==='voice'){voice=action==='voice';diagram()}
+  if(action==='copy'||action==='link')copy(b)
+  if(action==='reload'){state='owner';render(true)}
+  if(['debug','keys','apps'].includes(action))popup('跳转预览','<p>'+({debug:'进入 Playground，已选中「'+apps[state]+'」。',keys:'进入当前应用的「API 密钥」页面。',apps:'返回「应用」列表。'})[action]+'</p><p>此原型不会发起连接或读取密钥。</p>')
+})
+document.addEventListener('change',e=>{
+  if(e.target.id==='policy'){io.policy=e.target.value;inputExample()}
+  if(e.target.matches('#apps select')){state=e.target.value;render();$('#apps select').focus()}})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&matchMedia('(max-width:1000px)').matches)document.body.classList.remove('fold')})
+window.addEventListener('hashchange',()=>render(true))
+render()
+</script>
+</body></html>

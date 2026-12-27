@@ -177,9 +177,13 @@ def native_fields(model):
 
 
 class SessionPolicy:
-    """A snapshot fixed at authentication. Apply defaults only, not transport controls."""
-    def __init__(self, model, defaults):
+    """Apply the authenticated defaults and enforce the negotiated input and interruption modes."""
+    def __init__(self, model, defaults, *, sdk=False):
         self.model = model
+        self.sdk_options = sdk and model == "cascade"
+        self.input_modalities = None
+        self.sdk_started = False
+        self.sdk_semantic = False
         self.defaults = SessionDefaults.model_validate(defaults or {})
         self.initialized = False
         self.values = self.defaults.model_dump(exclude_none=True)
@@ -192,11 +196,64 @@ class SessionPolicy:
             # The app enum is not a Native overlap-policy value.
             self.values.pop("overlap_policy")
 
+    def _sdk_session(self, session):
+        """Consume public options before applying defaults. Native never sees SDK-only fields."""
+        semantic = session.get("overlap_policy") == SEMANTIC_APP_POLICY
+        if "input_modalities" in session or semantic:
+            if self.initialized or self.sdk_started or not self.defaults.allow_override:
+                raise ValueError("sdk_override_unavailable")
+        if "input_modalities" in session:
+            modes = session.pop("input_modalities")
+            if modes not in (["text"], ["text", "audio"], ["audio", "text"]):
+                raise ValueError("invalid_input_modalities")
+            self.input_modalities = ["text"] if modes == ["text"] else ["text", "audio"]
+        if self.input_modalities == ["text"]:
+            if session.get("turn_detection") is not None or "overlap_policy" in session:
+                raise ValueError("text_input_only")
+            if not self.initialized:
+                session["turn_detection"] = None
+        if semantic:
+            self.sdk_semantic = True
+            self.app_semantic = True
+            self.values.pop("overlap_policy", None)
+            session.pop("overlap_policy")
+        if self.sdk_semantic:
+            outputs = session.get("modalities", ["text", "audio"])
+            if not isinstance(outputs, list) or "audio" not in outputs:
+                raise ValueError("invalid_semantic_interrupt")
+            turn = session.get("turn_detection", {})
+            if (not isinstance(turn, dict) or turn.get("interrupt_response", False) is not False
+                    or turn.get("create_response", True) is not True
+                    or session.get("playback_commit_policy", "ack_only") != "ack_only"
+                    or "overlap_policy" in session):
+                raise ValueError("invalid_semantic_interrupt")
+
+    def _check_sdk_input(self, event):
+        if event["type"] not in {"session.heartbeat", "session.close"}:
+            self.sdk_started = True
+        if self.input_modalities is not None and event.get("video_frames"):
+            raise ValueError("unsupported_input_modality")
+        if self.input_modalities != ["text"]:
+            return
+        if event["type"] in {"input_audio_buffer.append", "input_audio_buffer.commit"}:
+            raise ValueError("text_input_only")
+        if event["type"] == "conversation.item.create":
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") != "function_call_output":
+                content = item.get("content")
+                if not isinstance(content, list) or any(
+                    not isinstance(part, dict) or part.get("type") not in {"input_text", "text"}
+                    for part in content
+                ):
+                    raise ValueError("text_input_only")
+
     def apply(self, event, *, playground_text_input=False, playground_voice_input=False, semantic_route=False):
         if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
                 and not self.defaults.allow_override and event.get("video_frames")):
             raise ValueError("video_input_disabled")
         if event["type"] != "session.update":
+            if self.sdk_options:
+                self._check_sdk_input(event)
             if self.semantic_sdk_text and event["type"] in {"input_audio_buffer.append", "input_audio_buffer.commit"}:
                 raise ValueError("semantic_interrupt_reconnect_required")
             if not self.initialized and self.has_defaults:
@@ -205,6 +262,13 @@ class SessionPolicy:
             return
         session = event["session"]
         first = not self.initialized
+        if self.sdk_options:
+            # Turn detection can be nested in audio.input. Check both spellings
+            # before deciding whether an explicit SDK request is consistent.
+            if ("input_modalities" in session or self.input_modalities is not None
+                    or session.get("overlap_policy") == SEMANTIC_APP_POLICY or self.sdk_semantic):
+                self._normalize_turn(session)
+            self._sdk_session(session)
         self.initialized = True
         values = self.values
         locked = not self.defaults.allow_override
@@ -215,7 +279,7 @@ class SessionPolicy:
         ):
             raise ValueError("semantic_interrupt_reconnect_required")
         requested_overlap = session.get("overlap_policy")
-        app_semantic = self.app_semantic and (
+        app_semantic = self.app_semantic and self.input_modalities != ["text"] and (
             self.semantic_turn is not None or (first and (locked or requested_overlap is None))
         )
         if app_semantic:
@@ -255,13 +319,7 @@ class SessionPolicy:
         if smart is not None or app_semantic:
             # The pinned Native contract accepts both locations. Apply app
             # policy to either form before forwarding a single canonical value.
-            audio = session.get("audio")
-            audio_input = audio.get("input") if isinstance(audio, dict) else None
-            if isinstance(audio_input, dict) and "turn_detection" in audio_input:
-                turn = audio_input.pop("turn_detection")
-                if "turn_detection" in session and session["turn_detection"] != turn:
-                    raise ValueError("conflicting_turn_detection")
-                session["turn_detection"] = turn
+            self._normalize_turn(session)
             if locked and "turn_detection" in session and session["turn_detection"] is None:
                 # Output modalities do not identify the input mode. Only the
                 # authenticated Playground can negotiate text input separately.
@@ -271,7 +329,7 @@ class SessionPolicy:
         # Text-only input has nothing to interrupt. Realtime SDK clients using
         # pure text retain the established explicit-null/text-only convention.
         if app_semantic:
-            text_session = (first and session.get("turn_detection", {}) is None
+            text_session = (first and self.input_modalities is None and session.get("turn_detection", {}) is None
                             and (playground_text_input or session.get("modalities") == ["text"]))
             if text_session:
                 self.semantic_sdk_text = not playground_text_input
@@ -284,8 +342,8 @@ class SessionPolicy:
                     session["turn_detection"] = dict(self.semantic_turn)
 
         # Preserve explicit text sessions; never enable the camera implicitly.
-        if session.get("turn_detection", {}) is not None:
-            if (first or locked) and ("vad_mode" in values or "silence_ms" in values or smart is not None):
+        if session.get("turn_detection", {}) is not None or self.input_modalities == ["text"]:
+            if self.input_modalities != ["text"] and (first or locked) and ("vad_mode" in values or "silence_ms" in values or smart is not None):
                 turn = session.get("turn_detection", {})
                 if not isinstance(turn, dict):
                     raise ValueError("invalid_turn_detection")
@@ -349,3 +407,13 @@ class SessionPolicy:
                 raise ValueError("invalid_overlap_policy")
             if isinstance(session.get("turn_detection"), dict):
                 session["turn_detection"]["interrupt_response"] = policy == "barge_in_on_speech"
+
+    @staticmethod
+    def _normalize_turn(session):
+        audio = session.get("audio")
+        audio_input = audio.get("input") if isinstance(audio, dict) else None
+        if isinstance(audio_input, dict) and "turn_detection" in audio_input:
+            turn = audio_input.pop("turn_detection")
+            if "turn_detection" in session and session["turn_detection"] != turn:
+                raise ValueError("conflicting_turn_detection")
+            session["turn_detection"] = turn
