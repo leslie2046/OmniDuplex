@@ -21,6 +21,7 @@ class Request:
     modalities: tuple = ("text", "audio")
     tools: list = field(default_factory=list)
     text: str = ""
+    speech: str | None = None
     audio_sent: bool = False
     calls_emitted: bool = False
     timing: StageTiming = field(default_factory=StageTiming)
@@ -163,6 +164,9 @@ class CascadeDataPlane(DuplexDataPlane):
             return
         if stage != audio_stage:
             return
+        if state.speech is not None and state.speech:
+            yield event(stage_role="tts", is_listen=False, text=state.speech, end_of_turn=False)
+            state.speech = ""
         mm = getattr(output, "multimodal_output", None) or getattr(completion(output), "multimodal_output", None) or {}
         audio = mm.get("audio") if isinstance(mm, Mapping) else None
         chunks = [] if audio is None else audio if isinstance(audio, (list, tuple)) else [audio]

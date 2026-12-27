@@ -72,6 +72,19 @@ EVENT_EDITS = [
 def patch():
     edit(RUNNER, RUNNER_EDITS)
     edit(EVENTS, EVENT_EDITS)
+    edit(RUNNER, [(
+        '        elif isinstance(command, SignalTurn):\n',
+        '        elif isinstance(command, SignalTurn):\n'
+        '            if command.event == "omniduplex.speech":\n'
+        '                from omniduplex_native.direct_speech import handle\n'
+        '                await handle(self, command)\n'
+        '                return\n',
+    )])
+    edit("vllm_omni.engine.duplex.session.engine_session", [(
+        '            "playback_commit_policy": self.config.playback_commit_policy,',
+        '            "playback_commit_policy": self.config.playback_commit_policy,\n'
+        '            "_omniduplex_speech_v1": self.runtime_config.get("_speech_enabled") is True,',
+    )])
 
 
 if __name__ == "__main__":

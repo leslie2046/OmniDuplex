@@ -201,7 +201,7 @@ export function UsagePie({browser,sdk,compact=false}:{browser:number;sdk:number;
   </figure>
 }
 
-export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
+export { Checkbox, Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
 
 /** A native picker for compact filters where a popover would compete with the dialog's scroll layer. */
 export function NativeSelect({className='',...props}:ComponentPropsWithRef<'select'>) {

@@ -191,6 +191,9 @@ class ResponseObservation:
     tool_pending: bool = False
     last_latency: tuple | None = None
     reply: Reply = field(default_factory=Reply, repr=False)
+    speech: bool = False
+    last_audio: float | None = None
+    audio_samples: int = 0
 
 
 class Collector:
@@ -367,7 +370,9 @@ class Collector:
             if len(self.active) >= 32:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
-            self.active[rid] = ResponseObservation(rid, key, now(), stamp, input_ambiguous=len(refs) > 1)
+            speech = obj(response.get("metadata")).get("source") == "speech"
+            self.active[rid] = ResponseObservation(rid, None if speech else key, now(), stamp,
+                                                   input_ambiguous=speech or len(refs) > 1, speech=speech)
         ref, snapshot = request_snapshot(event)
         if self.provider_usage and ref is not None and ref not in self.usage_seen:
             pair = api_usage_snapshot(snapshot)
@@ -410,7 +415,7 @@ class Collector:
             delta = event.get("delta") if t in TEXT_EVENTS else event.get("text") or event.get("transcript") or event.get("delta")
             if isinstance(delta, str) and delta.strip():
                 row.first_text = stamp
-        if t in AUDIO_EVENTS and row.first_audio is None:
+        if t in AUDIO_EVENTS and (row.first_audio is None or row.speech):
             data = event.get("delta")
             if (isinstance(data, str) and data and len(data) % 4 == 0
                     and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
@@ -421,12 +426,15 @@ class Collector:
                     except (ValueError, binascii.Error):
                         decoded = b""
                     if len(decoded) == size:
-                        row.first_audio = stamp
+                        if row.first_audio is None:
+                            row.first_audio = stamp
+                        row.last_audio = stamp
+                        row.audio_samples += size // 2
         if (t.startswith("response.function_call_arguments.") or
                 (t in {"response.output_item.added", "response.output_item.done"}
                  and obj(event.get("item")).get("type") == "function_call")):
             row.tool_pending = True
-        if self.latency and (row.first_text is not None or row.first_audio is not None):
+        if not row.speech and self.latency and (row.first_text is not None or row.first_audio is not None):
             source = self.inputs.get(row.input_id)
             at = source.at if source else None
             metrics = (span(at, row.first_text), span(at, row.first_audio))
@@ -475,11 +483,13 @@ class Collector:
         row = self.active.pop(rid)
         bounded_put(self.seen, rid, True, 4096)
         source = self.inputs.get(row.input_id)
-        origin = source.origin if source else None
+        origin = "speech" if row.speech else source.origin if source else None
         at = source.at if source else None
         endpoint = source.endpoint if source else None
         pair, token_source = row.usage, "response_usage" if row.usage else None
-        if pair is None and status == "completed":
+        if row.speech:
+            pair = token_source = None
+        elif pair is None and status == "completed":
             # Do not treat a merged multi-request snapshot as a full usage count.
             stage_source = (next(iter(row.native_requests.values())) if len(row.native_requests) == 1
                             else row.stages if not row.native_requests else {})
@@ -517,6 +527,9 @@ class Collector:
             "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
             "token_source": token_source, "stages": row.stages,
             "trace_detail": {"gateway": gateway_timeline(row, source, self.clock() if stamp is None else stamp),
+                **({"speech": {"source": "speech", "audio_samples": row.audio_samples,
+                               "first_audio_ms": span(row.created_tick, row.first_audio),
+                               "last_audio_ms": span(row.created_tick, row.last_audio)}} if row.speech else {}),
                 "turn_pending": status == "completed" and row.tool_pending,
                 "native_requests": [{"request_ref": ref, "stages": values} for ref, values in list(requests.items())[:8]],
                 "native_requests_truncated": truncated},

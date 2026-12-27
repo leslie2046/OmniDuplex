@@ -41,6 +41,7 @@ from .session_defaults import SEMANTIC_APP_POLICY, SessionPolicy, semantic_route
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
 from .shared_session import SharedSession
+from .direct_speech import PREFIX as SPEECH_PREFIX, SpeechLane
 from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
@@ -325,6 +326,14 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     if grant.asr_binding is None and grant.tts_binding is None and not shared and not local_asr_values:
         route_ready.set()
 
+    async def speech_authorized():
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
+        except (TimeoutError, SQLAlchemyError):
+            return False
+
+    speech = SpeechLane(grant, upstream.send, lambda event: socket.send_json(event), speech_authorized)
+
     async def upload():
         nonlocal route_update_sent, initial_parameters, semantic_requested, stage_io, stage_io_requested
         while True:
@@ -338,6 +347,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             try:
                 event = parse_event(raw)
                 wire.normalize_upload(event)
+                if event["type"].startswith(SPEECH_PREFIX):
+                    await speech.upload(event)
+                    continue
                 if event['type'] == PLAYBACK_EVENT:
                     if grant.key_id is not None:
                         return 'invalid_frame', 1008
@@ -427,6 +439,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if str(error) == "semantic_interrupt_route_unavailable":
                     return "semantic_interrupt_unavailable", 1011
                 return "invalid_frame", 1008
+            if event["type"] in ("response.create", "response.cancel", "output_audio_buffer.clear",
+                                 "playback.interrupted", "session.close"):
+                speech.client_event(event)
             if not mcp:
                 if event["type"] == "conversation.item.create":
                     trace.upload(event, received_tick)
@@ -531,6 +546,13 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if playground.turn_confirmed:
                     turn_ready.set()
                 raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+            if event["type"] in ("session.created", "session.updated") or speech.mode != "disabled" or speech.active:
+                ready = route_ready.is_set() and route_update_sent and (
+                    grant.key_id is not None or playground.negotiated and playground.pending is None)
+                if not await speech.observe(event, ready):
+                    continue
+                if event["type"] in ("session.created", "session.updated", "response.done"):
+                    raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
                 await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)), event["type"])
                 await send_metrics()
@@ -604,7 +626,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
         await mcp.failed.wait()
         return "upstream_error", 1011
 
-    tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor)]
+    tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor, speech.run)]
     if mcp:
         tasks.append(asyncio.create_task(tool_failure()))
     try:

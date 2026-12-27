@@ -74,8 +74,6 @@ def judge2llm(source_outputs, prompt=None, requires_multimodal_data=False, strea
 
 
 def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, target_model_config):
-    tokenizer = cached_tokenizer_from_config(target_model_config)
-    config = target_model_config.hf_config.talker_config
     result = []
     for output, source in source_prompts(source_outputs, prompt):
         info = (source or {}).get("additional_information") or {}
@@ -84,17 +82,23 @@ def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
             text = spoken_text(text)
         if not text:
             continue
-        speaker = str(info.get("tts_speaker", "Vivian")).strip().lower()
-        if speaker not in {str(key).lower() for key in (getattr(config, "spk_id", {}) or {})}:
-            raise ValueError("Unsupported Qwen3-TTS speaker: " + speaker)
-        tts = {"task_type": ["CustomVoice"], "language": [info.get("tts_language", "Chinese")],
-               "speaker": [speaker], "instruct": [info.get("tts_instruct", "")], "text": [text]}
-        condition(tts, output)
-        length = Qwen3TTSPromptEmbedsBuilder.estimate_prompt_len_from_additional_information(
-            additional_information=tts, task_type="CustomVoice",
-            tokenize_prompt=lambda text: tokenizer.encode(text, add_special_tokens=True),
-            codec_language_id=getattr(config, "codec_language_id", None),
-            spk_is_dialect=getattr(config, "spk_is_dialect", None))
-        result.append(OmniTokensPrompt(prompt_token_ids=[0] * max(1, length),
-                                      additional_information=tts, model_intermediate_buffer=dict(tts)))
+        result.append(talker_prompt(text, info, target_model_config, output))
     return result
+
+
+def talker_prompt(text, info, target_model_config, output=None):
+    tokenizer = cached_tokenizer_from_config(target_model_config)
+    config = target_model_config.hf_config.talker_config
+    speaker = str(info.get("tts_speaker", "Vivian")).strip().lower()
+    if speaker not in {str(key).lower() for key in (getattr(config, "spk_id", {}) or {})}:
+        raise ValueError("Unsupported Qwen3-TTS speaker: " + speaker)
+    tts = {"task_type": ["CustomVoice"], "language": [info.get("tts_language", "Chinese")],
+           "speaker": [speaker], "instruct": [info.get("tts_instruct", "")], "text": [text]}
+    condition(tts, output)
+    length = Qwen3TTSPromptEmbedsBuilder.estimate_prompt_len_from_additional_information(
+        additional_information=tts, task_type="CustomVoice",
+        tokenize_prompt=lambda text: tokenizer.encode(text, add_special_tokens=True),
+        codec_language_id=getattr(config, "codec_language_id", None),
+        spk_is_dialect=getattr(config, "spk_is_dialect", None))
+    return OmniTokensPrompt(prompt_token_ids=[0] * max(1, length),
+                            additional_information=tts, model_intermediate_buffer=dict(tts))

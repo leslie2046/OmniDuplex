@@ -10,7 +10,7 @@ import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 import {realtimeGatewayUrl,realtimeSessionFields} from './realtime-wire'
 
-export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
+export type Line = {speech?:{status:string;active:boolean},id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
 export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
 export type TurnOverride={parameters:TurnParameters;preset?:'fast'|'balanced'|'patient'|'custom'}
 export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
@@ -24,6 +24,7 @@ export type GatewayLatency={ttft_ms:number|null;ttfa_ms:number|null}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
 export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
 type Events = {
+  speechCapability?:(available:boolean)=>void
   performance?:(record:LiveTrace)=>void
   response?:(link:RealtimeResponseLink)=>void
   playback?:(record:BrowserPlaybackRecord)=>void
@@ -235,6 +236,40 @@ export class Call {
     } catch { this.stop(error) }
   }
 
+  private speechEnabled=false
+  private speech?:{key:string;text:string;rid?:string;item?:string;ms:number;acked:number;done:boolean}
+  private speechIds=new Set<string>()
+
+  private speechStatus(status:string,active=true){
+    const task=this.speech
+    if(!task)return
+    this.events.transcript({id:'speech-'+task.key,speaker:'助手',channel:'speech',text:task.text,
+      responseId:task.rid,speech:{status,active}},false)
+    if(!active)this.speech=undefined
+  }
+
+  speak(value:string,wait:boolean){
+    if(this.speech||!this.ready||!this.speechEnabled||!this.outputState?.audio||this.outputChange||
+      this.outputState.unknown||!value.trim()||value.length>500||this.socket?.readyState!==WebSocket.OPEN)return false
+    const key=crypto.randomUUID()
+    this.speech={key,text:value,ms:0,acked:0,done:false}
+    this.speechStatus('提交中')
+    this.send({type:'speech_text_buffer.append',request_id:key,text:value,seq:0,busy:wait?'wait':'reject'})
+    return true
+  }
+
+  cancelSpeech(){
+    const task=this.speech
+    if(!task)return
+    if(task.rid){
+      this.markInterrupted(task.rid)
+      this.clearOutput(task.rid)
+      this.syncInterrupt()
+      this.send({type:'output_audio_buffer.clear',response_id:task.rid})
+    }else this.send({type:'speech_text_buffer.clear',request_id:task.key})
+    this.speechStatus('取消中')
+  }
+
   sendText(value:string) {
     const text=value.trim()
     if(!text||!this.ready||this.outputChange||this.outputState?.unknown||this.pendingInput||this.currentResponse||
@@ -365,6 +400,7 @@ export class Call {
 
   stop=(error?:string)=>{
     if(this.abort.signal.aborted) return
+    this.speechStatus('已中止',false)
     this.abort.abort()
     this.ready=false
     this.duck?.setConfirmed(false)
@@ -398,11 +434,40 @@ export class Call {
     }
   }
 
-  private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
+  private receive(e:RealtimeInputReference & {type:string,response_id?:string,state?:string,next_seq?:number,committed?:boolean,response?:{id:string,status:string,metadata?:{source?:string;request_id?:string},status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
-    session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
-    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
+    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
+    const task=this.speech
+    if(type==='session.updated'){
+      this.speechEnabled=['buffered','incremental'].includes(e.session?.omniduplex_speech??'')
+      this.events.speechCapability?.(this.speechEnabled)
+    }
+    if(type==='speech_text_buffer.updated'){
+      if(task&&task.key===e.request_id){
+        if(e.state==='cleared')this.speechStatus('已取消',false)
+        else{
+          if(e.next_seq===1&&e.committed===false&&!task.done&&!task.rid)
+            this.send({type:'speech_text_buffer.commit',request_id:task.key,seq:1})
+          if(e.response_id)task.rid=e.response_id
+          if(!task.ms)this.speechStatus(e.state==='queued'?'排队中':e.state==='synthesizing'?'合成中':'已接收')
+        }
+      }
+      return
+    }
+    if(type==='error'&&e.error?.code?.startsWith('speech_')){
+      if(task&&e.error.request_id===task.key){
+        const message=e.error.code==='speech_busy'?'当前正在对话，请稍后播报或选择忙时排队。':
+          e.error.code==='speech_timeout'?'播报超时，已停止。':'播报失败，请检查文字内容与会话能力。'
+        this.speechStatus(message,false)
+      }
+      return
+    }
+    if(type==='playback.acknowledged'&&task?.item&&e.event?.item_id===task.item){
+      task.acked=Math.max(task.acked,e.event.committed_ms??0)
+      if(task.done&&task.ms>0&&task.acked>=Math.round(task.ms))this.speechStatus('已播完',false)
+    }
     this.timing.observe(e,received)
     if(type==='console.output.error'){
       this.outputReply(undefined,e.request_id)
@@ -431,9 +496,24 @@ export class Call {
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
+    if(type==='response.created'&&id&&task&&e.response?.metadata?.source==='speech'&&e.response.metadata.request_id===task.key){
+      task.rid=id
+      this.speechIds.add(id)
+      this.speechStatus('合成中')
+    }
+    const direct=this.speechIds.has(id)
+    if(task&&id&&task.rid===id){
+      if(type==='response.done'&&e.response?.status==='completed'){
+        task.done=true
+        if(task.ms>0&&task.acked>=Math.round(task.ms))this.speechStatus('已播完',false)
+        else this.speechStatus('等待播放确认')
+      }else if(type==='response.done'||type==='output_audio_buffer.cleared'){
+        this.speechStatus(e.response?.status==='failed'?'合成失败':'已取消',false)
+      }
+    }
     const wasActive=Boolean(id&&id===this.currentResponse)
     const recoverableFailed=type==='response.done'&&e.response?.status==='failed'&&this.ready&&
-      Boolean(knownTurnFailure(e.response.status_details?.reason))
+      (direct||Boolean(knownTurnFailure(e.response.status_details?.reason)))
     if(this.managedResponse&&type==='input_audio_buffer.committed'&&!e.event?.semantic_interrupt_pending){
       this.markInterrupted(this.managedResponse)
       this.syncInterrupt()
@@ -445,7 +525,7 @@ export class Call {
     const known=id&&Object.hasOwn(this.responseLinks,id)?this.responseLinks[id]:undefined
     // Serialized text input permits a bounded ownership hint when provenance is absent.
     // Never apply that fallback to tool reports, a tracked response or a cancelled ID.
-    const serialTextHint=(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
+    const serialTextHint=!direct&&(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
       !this.interrupted.has(id)&&((this.aura&&type==='response.created')||
         (!this.textInFlight&&/^response\.(done|output_(audio_transcript|text)\.delta)$/.test(type)))
     const hint=serialTextHint?{inputId:this.pendingInput}:reference
@@ -465,7 +545,7 @@ export class Call {
     if(type==='response.created'&&id&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
       // Only for releasing the composer on early cancellation before any
       // model event. This lifecycle handle never assigns a message or trace.
-      if(this.pendingInput&&!link.conflict&&(!link.inputId||link.inputId===this.pendingInput))this.textInFlight=id
+      if(!direct&&this.pendingInput&&!link.conflict&&(!link.inputId||link.inputId===this.pendingInput))this.textInFlight=id
       this.managedResponse=undefined
       this.buffer.open(id)
       this.currentResponse=id
@@ -560,6 +640,11 @@ export class Call {
       const data=e.delta
       if(data&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
         if(id)this.events.packetTiming?.(id,{audioAt:received})
+        if(task&&task.rid===id){
+          task.item=e.item_id
+          task.ms+=atob(data).length*500/(e.sample_rate_hz??24000)
+          this.speechStatus('播放中')
+        }
         if(this.ready)this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
       }
     } else if(type==='conversation.item.input_audio_transcription.partial') {
@@ -582,7 +667,7 @@ export class Call {
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId,provisional:false},
         false)
     } else if(/^response\.output_(audio_transcript|text)\.(delta|done)$/.test(type)) {
-      if(this.interrupted.has(id))return
+      if(direct||this.interrupted.has(id))return
       const text=type.endsWith('.delta')?e.delta:type.includes('audio_transcript')?e.transcript:e.text
       if(id&&text?.trim())this.events.packetTiming?.(id,{textAt:received})
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
