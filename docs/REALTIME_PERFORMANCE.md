@@ -246,3 +246,20 @@ python -m unittest discover -s tests -p test_realtime_performance.py -v
 
 通过本地确定性 fixture 和 TCP WebSocket 假网关验证脚本，不访问真实测试应用、GPU
 或 Provider。CI 同样为离线测试，不在每个 PR 自动发起付费性能测试。
+
+## 直接播报 TTS 性能专项
+
+已升级支持 [文字播报](REALTIME_WIRE.md#文字播报) 的 Console API 和 Native Head 后，可在已有专用测试应用运行以下独立脚本，绕开 ASR、VAD、Response Judge、LLM 与工具。
+
+```sh
+python scripts/realtime-tts-performance.py
+```
+
+共用 `.env.test` 的 `OD_PERF_PROFILE`、Local/API SDK Key、并发、轮数、预热、总轮数/时间/音频上限及原有两个执行确认开关。没有新增变量，不要求 WAV、speech_end_sample、LLM token 上限或 VAD 参数。默认未设置即 dry-run，无网络。若并发档位未配置，脚本使用 1,2,5；已配置则尊重现有值和预算，不自动提高。专用 API 应用必须恢复真实 Provider，不要使用 V04 fixture。检查计划后才开启两个执行开关；可能计费，预算仅约束发送的合成次数。
+
+每轮在同一会话新建独立 request_id，固定短句两片，200ms 固定发送间隔，首片 busy=reject。检查实际 session.updated 能力为 buffered / incremental，且输出为 24kHz PCM16、ack_only、无工具。两片及 commit 由客户端单调时钟计划，发送与接收并行，允许增量模式在 commit 前收到 PCM。不发送麦克风、用户消息或 response.create。只有匹配 request_id、source=speech、response.id，完整正确字幕、有效非空 PCM、正常终态和明确累计播放 ACK 才纳入成功样本。播放 ACK 为模拟接收器，不是物理播放证明。
+
+- **Speech-TTFA**：客户端开始发送首片 append 到收到匹配的第一份非空、合法 PCM16；不等于 ASR-final→首音 TTFA。另记录 append→commit、commit→PCM（首音在 commit 前时空值并标记 pcm_before_commit）、append→done、发送调度滞后。
+- Gateway 同源 trace_detail.speech：accepted→dispatch（submit_ms）、accepted→commit、accepted→首/末音、response.created→首/末音、accepted→结束。与客户端时钟不混减。
+- 仅用本次匹配的 speech trace native_requests 计算 stage 局部首输出/总时长。API 应为 Stage5；本地应为 Stage3/4。无证据为未知，不填0，不推断实际供应商；记录实际 provider cache 生冷、WS 新建/复用，缺字段标 unknown。输出每组 P50/P95、样本量、真实 admission、失败原因和分状态报告，小样本不代表 SLA。
+- 失败尝试清除当前播报，然后显式 session.close 并停止后续批次，无自动重试。报告位于 `test-results/tts-performance/run-*/`，含 report.json、turns.csv、stages.csv；不保存原始文本、音频、报文、真实标识和密钥。退出 0 完整、2 观测缺失/配置阻塞、1 实测失败。实际用户应用及供应商未验证前不代表验收。

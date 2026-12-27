@@ -3,6 +3,8 @@ on:
   push:
     paths: &paths
       - 'scripts/realtime-performance.py'
+      - 'scripts/realtime-tts-performance.py'
+      - 'tests/test_realtime_tts_performance.py'
       - 'scripts/realtime_test_config.py'
       - 'tests/test_realtime_test_config.py'
       - '.env.test.example'
@@ -24,4 +26,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install 'websockets==16.0'
-      - run: python -m unittest discover -s tests -p test_realtime_performance.py -v
+      - run: python -m unittest discover -s tests -p 'test_realtime*performance.py' -v
