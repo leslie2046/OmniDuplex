@@ -52,7 +52,7 @@ class VoiceFixture:
 
 def preflight(args, voice_keys, cases, require):
     """Validate once before networking, retaining only bounded in-memory PCM."""
-    if not {"V01", "V02"}.intersection(cases):
+    if not {"V01", "V02", "V05"}.intersection(cases):
         return None
     path = getattr(args, "voice_wav", None)
     expected = getattr(args, "voice_expected_asr", None)

@@ -34,7 +34,8 @@ def install_copy(root):
     scripts.mkdir()
     for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py",
                      "realtime_acceptance_voice.py", "realtime_acceptance_tools.py",
-                     "realtime_acceptance_interrupt.py", "realtime_acceptance_recovery.py"):
+                     "realtime_acceptance_interrupt.py", "realtime_acceptance_recovery.py",
+                     "realtime_acceptance_playback.py"):
         shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
 
 
@@ -174,6 +175,21 @@ OD_ACCEPTANCE_MAX_TURNS=4
         from test_realtime_acceptance import runner
         for name,cases in runner.SUITES.items():
             self.assertEqual(config.SUITE_KEYS[name],config.acceptance_key_names(cases))
+
+    def test_playback_selected_local_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                            f"OD_PERF_API_KEY={PERF_API}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                            f"OD_PERF_LOCAL_KEY={PERF_LOCAL}\nOD_ACCEPTANCE_SUITE=playback\n"
+                            "OD_PERF_WAV=playback.wav\nOD_ACCEPTANCE_VOICE_EXPECTED_ASR=fixture text\n")
+            prepared = config.load_config("acceptance", root=root, environ={})
+            self.assertEqual(prepared.keys, {"OD_PERF_LOCAL_KEY": PERF_LOCAL})
+            self.assertIn("--voice-wav="+str(root/"playback.wav"), prepared.argv)
+            with self.assertRaisesRegex(config.TestConfigError, "override_requires_env_key"):
+                config.load_config("acceptance", root=root, environ={
+                    "OD_TEST_ENDPOINT":"wss://alternate.example.invalid/v1/realtime",
+                    "OD_TEST_RUN":"1", "OD_TEST_CONFIRM_TARGET":"1", "OD_PERF_API_KEY":PERF_API})
 
     def test_interrupt_selected_api_only_and_new_fixture_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -383,6 +399,31 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fixture.connections,0)
                 self.assertNotIn(KEY,out+err)
                 self.assertNotIn(PERF_API,out+err)
+
+    async def test_playback_no_args_missing_fixture_zero_network(self):
+        fixture=Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                common=(f"OD_TEST_ENDPOINT={url}\nOD_PERF_LOCAL_KEY={PERF_LOCAL}\n"
+                        "OD_ACCEPTANCE_SUITE=playback\nOD_ACCEPTANCE_MAX_TURNS=2\n"
+                        "OD_ACCEPTANCE_MAX_CONNECTIONS=1\n")
+                write_env(root,common)
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,0,err)
+                planned=json.loads(out)
+                self.assertEqual((planned["planned_turns"],planned["planned_connections"]),(2,1))
+                self.assertEqual(planned["planned_audio_input_seconds_upper_bound"],27)
+                write_env(root,common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
+                code,out,err=await self.child(root,"realtime-acceptance.py")
+                self.assertEqual(code,2,(out,err))
+                report=json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+                self.assertEqual(report["reason"],"voice_fixture_required")
+                self.assertEqual(report["actual_connection_attempts"],0)
+                self.assertEqual(fixture.connections,0)
+                self.assertNotIn(PERF_LOCAL,json.dumps(report)+out+err)
 
     async def test_interrupt_no_args_missing_fixture_zero_network(self):
         fixture=Fixture()
