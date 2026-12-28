@@ -396,7 +396,7 @@ if session.get("omniduplex_speech") in ("buffered", "incremental"):
 
 ### 判定期间如何播放
 
-听到用户发声时可降低当前回复的音量，继续按[实际播放进度回执](#ack)。收到同一输入和回复的 `overlap.decision`，且 reason 为 `semantic_interrupt_restore` 时恢复音量。收到 `output_audio_buffer.cleared` 或取消终态时停播，丢弃迟到的音频分片。
+同一重叠上下文连续的无归属静音/噪声 drop 判定只报告首条，不能用该事件计数推断音频帧数或持续时长。听到用户发声时可降低当前回复的音量，继续按[实际播放进度回执](#ack)。收到同一输入和回复的 `overlap.decision`，且 reason 为 `semantic_interrupt_restore` 时恢复音量。收到 `output_audio_buffer.cleared` 或取消终态时停播，丢弃迟到的音频分片。
 
 ### 主动停止当前回复
 

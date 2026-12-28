@@ -12,7 +12,7 @@ from types import ModuleType, SimpleNamespace as Box
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from omniduplex_native.patch_realtime_wire import EVENT_EDITS, RUNNER_EDITS
+from omniduplex_native.patch_realtime_wire import EVENT_EDITS, RUNNER_EDITS, EMITTER_EDITS
 from omniduplex_native.patch_managed_streaming_asr import RUNNER_EDITS as MANAGED_RUNNER_EDITS
 
 
@@ -48,6 +48,96 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         if not root:
             self.skipTest("set OMNI_WIRE_PINNED_SOURCE to exact upstream vllm_omni source")
         self.root = Path(root)
+
+    async def test_pinned_emitter_suppresses_only_identical_overlap_silence(self):
+        wire = runpy.run_path(str(self.root/"protocol/realtime/events.py"))
+        duplex = exec_module("od_overlap_typed",without_engine_imports(
+            (self.root/"protocol/duplex/events.py").read_text()),
+            **{k:v for k,v in wire.items() if not k.startswith("__")},
+            realtime_events=Box(**wire),REALTIME_ERROR_TYPES_BY_CODE={})
+        src = patched((self.root/"engine/duplex/session/emitter.py").read_text(),EMITTER_EDITS)
+        self.assertEqual(src,patched(src,EMITTER_EDITS))
+        tree=ast.parse(src)
+        method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="emit_events")
+        emitter=exec_module("od_overlap_emitter",ast.Module(body=[method],type_ignores=[]),
+                            DuplexEvent=object)
+        helper_tree=ast.parse((self.root/"engine/duplex/session/helpers.py").read_text())
+        producer_fn=next(n for n in helper_tree.body if isinstance(n,ast.FunctionDef)
+                         and n.name=="overlap_decision_event")
+        producer=exec_module("od_overlap_producer",ast.Module(body=[producer_fn],type_ignores=[]),
+                             DuplexEngineSession=object,OverlapDecision=duplex.OverlapDecision)
+        def owner(sid):
+            session=Box(session_id=sid,epoch=1,config_generation=1,turn_id=1,
+                        active_request_id="req",active_response_id="resp",last_response_id="prior",
+                        config=Box(overlap_policy="listen_only",playback_commit_policy="ack_only"),
+                        playback=Box(sent_ms=100,committed_ms=0))
+            emitted=[]
+            ctx=Box(session=session,manager=Box(emit=lambda _,ev:emitted.extend(ev)))
+            out=Box(_ctx=ctx,projector=Box(active_input_item_id=None,input_speech_started=False))
+            return out,emitted
+        def event(out,action="drop",reason="silence_or_noise",**extras):
+            sess=out._ctx.session
+            return producer.overlap_decision_event(sess,
+                {"action":action,"reason":reason,"duration_ms":20,
+                 "overlap_speech_ms":0,"buffer_audio":False,**extras})
+        send=emitter.emit_events
+        a,ea=owner("a"); b,eb=owner("b")
+        for _ in range(50):
+            send(a,[event(a)])
+            send(b,[event(b)])
+        self.assertEqual(len(ea),1)
+        self.assertEqual(len(eb),1)
+        self.assertEqual(ea[0].to_realtime()["type"],"overlap.decision")
+        self.assertEqual(ea[0].to_realtime()["reason"],"silence_or_noise")
+        # Preserve ordinary flow-control/ACKs without making each packet a
+        # boundary that would reintroduce the original per-frame notice.
+        ack=duplex.PlaybackAcknowledged(details={"played_ms":20})
+        send(a,[ack,event(a)])
+        self.assertIs(ea[-1],ack)
+        # A gate may drain and become active again between silent notices.
+        a._ctx.session.playback.committed_ms=100
+        send(a,[ack])
+        a._ctx.session.playback.sent_ms=120
+        before=len(ea)
+        send(a,[event(a),event(a)])
+        self.assertEqual(len(ea),before+1)
+        # Real restore, positive barge and listening decisions must NEVER
+        # be coalesced, including repeated identical ones.
+        for action,reason in (("listen","semantic_interrupt_restore"),
+                              ("barge_in","qualified_overlap_speech"),
+                              ("listen","policy_listen_only")):
+            special=event(a,action,reason,response_id="resp",input_item_id="input")
+            before=len(ea)
+            send(a,[special,special,event(a),event(a)])
+            self.assertEqual(ea[before:before+2],[special,special])
+            self.assertEqual(len(ea),before+3)
+        # An associated drop or unknown extra field is outside the narrow
+        # suppression; all such evidence is preserved even if identical.
+        associated=event(a,response_id="resp",input_item_id="input")
+        before=len(ea);send(a,[associated,associated]);self.assertEqual(len(ea),before+2)
+        send(a,[event(a)])
+        for obj,field,value in (
+            (a._ctx.session,"active_response_id","new"),
+            (a._ctx.session,"active_request_id","new-request"),
+            (a._ctx.session,"epoch",2),
+            (a._ctx.session,"turn_id",2),
+            (a._ctx.session,"config_generation",2),
+            (a.projector,"active_input_item_id","input-new"),
+            (a.projector,"input_speech_started",True),
+            (a._ctx.session.playback,"committed_ms",120)):
+            setattr(obj,field,value)
+            before=len(ea)
+            send(a,[event(a),event(a)])
+            self.assertEqual(len(ea),before+1)
+        # Actual wire lifecycle boundaries reset the observation, but not
+        # the internal decisions, which reached the emitter on all 50 calls.
+        for boundary in (wire["InputCleared"](),wire["SpeechStarted"](item_id="input"),
+                         duplex.ResponseDone(response={"id":"new","status":"cancelled"})):
+            before=len(ea)
+            send(a,[boundary,event(a),event(a)])
+            self.assertEqual(ea[before],boundary)
+            self.assertEqual(len(ea),before+2)
+        self.assertEqual(len(eb),1)
 
     async def test_pinned_projection_uses_text_events_and_keeps_voice_lifecycle(self):
         wire = runpy.run_path(str(self.root/"protocol/realtime/events.py"))

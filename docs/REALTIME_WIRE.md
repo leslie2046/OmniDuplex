@@ -92,12 +92,16 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | response.output_audio_transcript.delta / done | 音频对应文本 | 无内容且无 metadata 的空 delta 不发送；done 保留 |
 | response.function_call_arguments.delta / done | 客户端 FC，call_id 关联 | 保留，MCP 执行器独立守护 |
 | response.listen | 双工扩展，Judge 结果或显式空提交 | 逐静音 append 的无归属通知从 Native 源头消除；有归属的拒答、显式空提交保留 |
-| response.speak / overlap.decision / output_audio_buffer.cleared / playback.acknowledged | 双工播放与打断、回执 | 保留 |
+| response.speak / output_audio_buffer.cleared / playback.acknowledged | 双工播放与打断、回执 | 保留 |
+| overlap.decision | 双工重叠判定，含同输入同响应的语义恢复 | Native SessionEmitter 仅保留同一上下文中首条完全相同无关联静音 drop/silence_or_noise；其他判定及状态变化完整保留，不改变内部检测/计时、ACK、音频、诊断订阅 |
 | rate_limits.updated | GA 配额 | Native 不再产生空额度通知，非空仍发送 |
 | error | GA 形状或 Gateway 稳定原因，按实际连接与轮次区分 | 保留 |
 | console.performance.first_packet / ignored / response | 首包、Judge 统计、响应 trace | 可订阅，采集与落库不变 |
 | console.mcp.started / completed | 服务端已授权工具的运行状态 | 可订阅，不影响执行或续轮 |
 | Native 私有 Stage I/O、签名路由、ASR/preflight 观测 | 服务器内部 | 不转发、不允许客户端注入 |
+
+静音重叠治理验收：在已更新 Native Head 的专用测试 App 中选择播放期间聆听，等待一段语音回复期间保持静音，然后新开口并完成会话，导出 Playground Realtime 事件。相同响应/输入上下文内连续 `drop / silence_or_noise` 不应随20ms音频帧逐条重报；状态/归属变化后首条与 `semantic_interrupt_restore`、取消、SpeechStarted/Stopped、播放 ACK 继续保留。既有离线 P04 验证空闲静音不产生 response；`test_realtime_wire_projection.py` 的固定上游 Native emitter 回归另覆盖真实 overlap producer 的50个连续判定、两个独立会话与恢复/切换。导出媒体占位不等于原始字节，旧版无字节基线时不宣称字节节省率。
+
 
 其他 Native 双工事件（如会话恢复、内部处理、session.stats、turn.event）不是全部的
 公开保证。Gateway 仍依现有 Native 能力和授权过滤，不能将上游的完整事件字典当作
