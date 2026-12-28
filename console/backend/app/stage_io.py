@@ -13,7 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from .models import RealtimeSession, RealtimeStageIO, User
-from .provider_credentials import CredentialError, decrypt, encrypt
+from .provider_credentials import CredentialError, decrypt, encrypt_stage_io
 
 from .stage_io_wire import PROOF_FIELD, CONTENT_FIELD, PROOF_DOMAIN, extract_private, has_private, strip_private
 
@@ -180,7 +180,7 @@ def persist(engine, cfg, session_id, batch):
             delta = size - (old.size_bytes if old else 0)
             if total + delta > SESSION_LIMIT or (not old and count >= MAX_RECORDS):
                 continue
-            ciphertext = encrypt(key_dir(cfg), issuer, identity(session_id, ref, stage), raw,
+            ciphertext = encrypt_stage_io(key_dir(cfg), issuer, identity(session_id, ref, stage), raw,
                                  create=existing is None)
             stmt = insert(RealtimeStageIO).values(session_id=session_id, request_ref=ref, stage_id=stage,
                         status=payload["status"], ciphertext=ciphertext, size_bytes=size)
