@@ -75,7 +75,10 @@ class McpRelay:
         return any(c["name"] in self.routes for c in self.calls.values())
 
     async def send(self, event):
-        await self.upstream.send(json.dumps(event, allow_nan=False, separators=(",", ":")))
+        hot=getattr(self,"hotpath",None)
+        raw=(hot.call("mcp_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
+             if hot is not None else json.dumps(event, allow_nan=False, separators=(",", ":")))
+        await self.upstream.send(raw)
 
     async def input(self, event):
         """Return False only for redundant client continuation on a managed turn."""
@@ -248,7 +251,8 @@ class McpRelay:
 
     async def observe(self, raw):
         """Return the public event payload; annotate intermediate managed responses."""
-        event = parse_event(raw)
+        hot=getattr(self,"hotpath",None)
+        event = hot.call("mcp_json_parse",parse_event,raw) if hot is not None else parse_event(raw)
         if not self.routes:
             return event
         kind = event["type"]
@@ -267,7 +271,9 @@ class McpRelay:
             data = event.get("delta")
             rate = event.get("sample_rate_hz", 24000)
             if isinstance(data, str) and type(rate) is int and 8000 <= rate <= 96000:
-                self.audio_ms += len(base64.b64decode(data, validate=True)) * 500 / rate
+                decoded=(hot.call("mcp_audio_decode",base64.b64decode,data,validate=True)
+                         if hot is not None else base64.b64decode(data,validate=True))
+                self.audio_ms += len(decoded) * 500 / rate
         elif kind in {"response.output_item.added", "response.output_item.done",
                       "response.function_call_arguments.done", "response.function_call_arguments.delta"} and rid == self.response and rid:
             self.observe_call(event, item)

@@ -209,6 +209,7 @@ class ResponseObservation:
 class Collector:
     def __init__(self, session_id, emit, *, clock=monotonic, history=False, browser=False, provider_usage=False, provider_asr=False, latency=None):
         self.session_id, self.emit, self.clock = session_id, emit, clock
+        self.hotpath = None
         self.history = history
         self.inputs = OrderedDict()
         self.preflight_pending = OrderedDict()
@@ -428,11 +429,13 @@ class Collector:
         if t in AUDIO_EVENTS and (row.first_audio is None or row.speech):
             data = event.get("delta")
             if (isinstance(data, str) and data and len(data) % 4 == 0
-                    and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
+                    and (self.hotpath.call('trace_audio_validate',re.fullmatch,r'[A-Za-z0-9+/]+={0,2}',data)
+                         if self.hotpath is not None else re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data))):
                 size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
                 if size > 0 and size % 2 == 0:
                     try:
-                        decoded = base64.b64decode(data, validate=True)
+                        decoded = (self.hotpath.call("trace_audio_decode",base64.b64decode,data,validate=True)
+                                   if self.hotpath is not None else base64.b64decode(data, validate=True))
                     except (ValueError, binascii.Error):
                         decoded = b""
                     if len(decoded) == size:
@@ -672,6 +675,7 @@ class TraceWriter:
     """Bounded queue, one worker per connection. No database calls in audio relay."""
     def __init__(self, engine, session_id, *, browser=False, provider_usage=False, provider_asr=False):
         self.engine, self.session_id = engine, session_id
+        self.hotpath = None
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
@@ -744,7 +748,12 @@ class TraceWriter:
                     break
                 batch.append(item)
             try:
-                await asyncio.to_thread(persist, self.engine, self.session_id, batch)
+                if self.hotpath is not None:
+                    self.hotpath.count("trace_persist_batches")
+                    self.hotpath.count("trace_persist_rows",len(batch))
+                    await self.hotpath.persist(persist,self.engine,self.session_id,batch)
+                else:
+                    await asyncio.to_thread(persist, self.engine, self.session_id, batch)
             except Exception:
                 self.dropped += len(batch)
             if stop:
