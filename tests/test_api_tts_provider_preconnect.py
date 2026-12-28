@@ -195,10 +195,10 @@ class ProviderPreconnectTest(IsolatedAsyncioTestCase):
                                 speculative_scope=connection_scope(route,profile,actual_voice,language,instruct,actual_env,speculative=True))
                         self.assertFalse(lease.pool)
                         await con.finish(lease,False)
-                    self.assertEqual(frames,[[],[],[]])
                     self.assertIsNone(preconnect_mode(replace(profile,transport="http")))
                 finally:
                     await con.shutdown()
+                self.assertEqual(frames,[[],[],[]])
 
     async def test_worker_five_transport_preconnects_and_fresh_authority(self):
         import httpx

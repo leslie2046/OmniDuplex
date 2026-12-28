@@ -51,7 +51,7 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
   - Stage5 完成消息随同一私有 Stage 请求携带真实的 `omni_api_tts_config_cache_hit`、`omni_api_tts_ws_reused`（bool，未验证不填）以及同一 Worker monotonic 起点的 `omni_api_tts_provider_first_text_ms`、`omni_api_tts_provider_first_audio_ms`、其差值 `omni_api_tts_provider_text_to_audio_ms`。实际成功的 API ASR Stage0 可标 `omni_asr_streaming`，没有该标志不推断 batch。现有 TTFT/TTFA、协议及权限不变；这些字段经已有 request trace allowlist 按请求关联，不记录正文、ID、凭据或音频。
   - HTTP RPC 细分用同一 Worker offset：`resolver_http_start_ms`、`resolver_tcp_start_ms/end_ms` 和 `resolver_tls_start_ms/end_ms`（确实观察到 httpcore 新连接或 TLS 时，连接复用缺失不为 0）、`resolver_request_sent_ms`（本地 HTTP request body 发送完成）、`resolver_headers_ms`（收到响应头）、`resolver_body_ms`（收到并解码完整响应体）、`resolver_json_ms`（JSON 解析完成）、`resolver_validated_ms`（绑定/配置校验完成）；`resolver_body_bytes` 仅记录解码后字节总数，无凭据、音色目录或正文。Console 服务器额外持续时间：`resolver_server_input_ms`（进入 handler 至提交线程池）、`resolver_server_return_ms`（线程返回到 event loop）、`resolver_server_encode_ms`（只构造一次 JSONResponse）、`resolver_server_handler_ms`（handler 入口至 JSONResponse 构造完成，经私有响应头传回）。这些持续时间不可与 Worker 时间点直接混算；HTTP、调度、中间件及发送开销仍可能重叠。旧 Console/旧 transport 无新增记录仍兼容。
   - Gateway 每次会话首次授权仍完整检查模型可用性及音色目录；其后保持原 1 秒周期和超时/撤销机制，每次检查实时查询应用/用户/API Key（或浏览器登录会话）以及绑定的 Provider、模型版本/发行域/启用状态与签名路由。音色管理操作（刷新、增删、隐藏）必须在同一事务递增模型版本。已验证的相同版本不重建音色目录；流式 ASR/Seed3 仅保留首次成功解密时的私钥文件指纹及绑定元数据指纹（不保留凭据明文），每次新读核对，无法验证则退回完整解析。私有 Worker Resolver 每次仍独立鉴权；配置按上文的 Worker 缓存规则复用。版本改变或权限撤销仍由下一次权威检查关闭相应会话，不保证瞬时撤销；数据库不可用仍 fail closed。
-  - Gateway 对 API TTS 会话仍按原 cadence 鉴权，每会话结束只发一条 `API TTS gateway authorization timing` 的 Docker 聚合日志，含检查启动/完成次数、线程排队 queue、实际检查 run、线程返回 return、定时唤醒 wake_lag 的 total/max 毫秒，仅用于定位进程/线程压力，不代表 DB 查询的独立耗时；不记录会话/应用/凭据，不影响授权失败处理。
+  - Gateway 对 API TTS 会话仍按原 cadence 鉴权，未订阅共享性能诊断时每会话结束发一条 `API TTS gateway authorization timing` 的 Docker 聚合日志；已订阅时合并进共享热路径摘要的 authorization 字段，含检查启动/完成次数、线程排队 queue、实际检查 run、线程返回 return、定时唤醒 wake_lag 的 total/max 毫秒，仅用于定位进程/线程压力，不代表 DB 查询的独立耗时；不记录会话/应用/凭据，不影响授权失败处理。
   - 如果 Collector 使用本仓库的严格 allowlist，新增诊断需要同步更新两份 Collector 配置模板中的固定事件、固定 body 和数值字段（不放宽其他日志允许范围），并更新 Grafana dashboard 的 event 选项。现有自行维护的 Collector 若无相同过滤则不必须修改。ASR/LLM 诊断可通过 `{service_name=~"omniduplex-(asr|llm)-api"} | omniduplex_event="provider.resolver.timing.finished"` 查询。
   - Loki 查询：`{service_name="omniduplex-tts-api"} | omniduplex_event="provider.request.timing.finished"`；新字段为 `omniduplex_tts_<字段>`。用同一 request_ref 与 Seed3 的原有结束时序、错误和连接事件关联；原有 stage 指标口径及公共协议不变。开启现有 Logs 即可，无新环境变量。若 Collector 使用仓库中的严格事件／属性过滤器，须同步更新 `deploy/otel/native-logs*.yaml`；已有接收端没有该过滤器则无需调整。Grafana 旧 Dashboard 可继续使用 Explore 查询，重新导入新版仅更新现有事件筛选项。
 - Head 和 GPU 的运行错误从 Python 日志记录额外提取 `omniduplex_source`（仅 vllm 或 vllm_omni）和 `omniduplex_source_line`（行号），不含文件路径。行号仅辅助对照部署版本，不能唯一确定源文件。
@@ -256,7 +256,7 @@ API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase
 
 ### Console Gateway 热路径诊断（API TTS 性能专项）
 
-现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才启用。每个事件循环共享一份聚合器和50ms lag采样器，最多32个诊断会话。每个约10秒的窗口或最后一条诊断会话退出时输出一条精简 Docker stdout `Gateway hotpath timing {…}`（version=2），不再重复每会话相同的全局 lag 和细粒度同步步骤。持续会话跨窗口时相同随机 `diagnostic_ref` 配合递增 `window`；既有每会话 `API TTS gateway authorization timing` 中该 ref 现在关联观察群组而非一条会话，不是用户/会话ID、API Key 或授权证明。TTS Worker 没有共同请求标识，只能按时间窗做群体对照。无新环境变量、协议、数据库或 Provider 请求；不改变周期鉴权/版本核对、撤销、转发及持久化行为。
+现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才启用。每个事件循环共享一份聚合器和50ms lag采样器，最多32个诊断会话。每个约10秒的窗口或最后一条诊断会话退出时输出一条精简 Docker stdout `Gateway hotpath timing {…}`（version=3），不再重复每会话相同的全局 lag 和细粒度同步步骤。持续会话跨窗口时相同随机 `diagnostic_ref` 配合递增 `window`；在观测群组中，将每次实际周期鉴权的数值汇总至同窗口 `authorization`（启动/完成次数，wake/queue/run/return total/max），不再为每条会话重复输出独立性能摘要；实际授权、撤权及既有业务/安全事件不变。ref仅标识观察群组，不是用户/会话ID、API Key 或授权证明。TTS Worker 没有共同请求标识，只能按时间窗做群体对照。无新环境变量、协议、数据库或 Provider 请求；不改变周期鉴权/版本核对、撤销、转发及持久化行为。
 
 - `counts` 是所有参与诊断会话的固定帧/持久化batch/行计数；`sessions` 是当期加入/退出及峰值并发。同步细项精简为 Native上行校验/编码、下行投影、Trace观察和Stage IO观察，保留真实 count、wall总量/峰值、同次wall峰值的thread CPU、CPU总量和峰值本地相对位置；不会把不同调用的峰值配对。超过20/100ms次数仅非零时输出。
 - `await` 保留发送及Trace/Stage/Tool IO持久化等待。原 `asyncio.to_thread` 的派发排队、执行、完成至调用方恢复独立计量；现在额外记录执行阶段真实工作线程CPU，**不是DB纯耗时**。单次调用可能跨窗口，在完成窗口归集。同步CPU、I/O等待、嵌套阶段及并行累计不相加。
@@ -264,11 +264,11 @@ API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase
 - `resolver` 汇总该loop观察群组存续期间完成的成功、已鉴权TTS Resolver原有输入/排队/lookup/返回和完整handler计时，包括同loop其他已授权请求，并不逐请求关联会话。原 Resolver HTTP响应和 Worker 日志不变。没有授权或成功样本不添加指标。
 - 日志不含消息、音频、Prompt、工具参数、用户/应用/会话ID、密钥或URL；无需修改 Collector 过滤规则。循环lag和其他相邻指标不能据相关性断定因果，也不做跨组件的绝对时钟相减。
 
-合入后仅升级 Console API。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
+热路径日志变更仅需升级 Console API；连接池退役逻辑同时更新时须升级 TTS API Worker。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
 
 ```bash
 docker logs --timestamps --since 5m omniduplex-console-api-1 2>&1 |
-grep -E 'Gateway hotpath timing |API TTS gateway authorization timing '
+grep 'Gateway hotpath timing '
 docker logs --timestamps --since 5m omniduplex-stages-tts-api-1 2>&1 |
 grep 'API TTS timing '
 ```

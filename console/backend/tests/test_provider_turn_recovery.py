@@ -9,6 +9,7 @@ from app import gateway
 from app.mcp_relay import McpRelay
 from app.playground_modes import NATIVE_ID, NATIVE_CAPABLE, OPEN_ACK
 from app.protocol import LLM_ACK_FIELD
+from app.wire_profile import WireProfile
 from tests.test_playground_modes import browser_open, rid
 from tests.test_shared_cascade import settings
 
@@ -21,6 +22,11 @@ class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(self.exercise(code), 3)
 
     async def test_tts_authorization_summary_keeps_revocation(self):
+        for diagnostics in (False,True):
+            with self.subTest(diagnostics=diagnostics):
+                await self.check_revocation(diagnostics)
+
+    async def check_revocation(self,diagnostics):
         cfg = settings()
         grant = gateway.Grant("private-session", 1, "private-app", 1, "cascade",
                               cfg.cascade_managed_upstream, None, "private-browser",
@@ -39,13 +45,21 @@ class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
               patch.object(gateway, "CHECK_INTERVAL", 0.005),
               patch.object(gateway, "RENEW_SECONDS", 60),
               self.assertLogs("uvicorn.error", "INFO") as capture):
-            result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant), 2)
+            result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant,
+                WireProfile(frozenset({"performance"}) if diagnostics else frozenset())), 2)
         self.assertEqual(result, ("revoked", 1008))
         self.assertEqual(check.call_count, 2)
         rows = [v.split("API TTS gateway authorization timing ", 1)[1] for v in capture.output
                 if "API TTS gateway authorization timing " in v]
-        self.assertEqual(len(rows), 1)
-        row = json.loads(rows[0])
+        if diagnostics:
+            self.assertEqual(len(rows),0)
+            summaries=[json.loads(v.split("Gateway hotpath timing ",1)[1]) for v in capture.output
+                       if "Gateway hotpath timing " in v]
+            self.assertEqual(len(summaries),1)
+            row=summaries[0]["authorization"]
+        else:
+            self.assertEqual(len(rows),1)
+            row=json.loads(rows[0])
         self.assertEqual(row["checks_started"], 2)
         self.assertEqual(row["checks_completed"], 2)
         for phase in ("wake_lag", "run", "queue", "return"):

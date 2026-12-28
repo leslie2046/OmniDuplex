@@ -169,7 +169,9 @@ def create_app(resolver, *, max_concurrent=4):
                 return
             primary = ADAPTERS[request_profile.name](request_profile, request_voice, request_language, request_instruct,
                                                      lease.pool, env=active_env, http=http, managed=True,
-                                                     reuse_meta=lease.meta)
+                                                     reuse_meta=lease.meta,
+                                                     retire_idle=lambda sock, reason, meta: connections.retire_socket(
+                                                         session, provider, sock, reason, meta))
             response = ResponseTTS(primary, timing=diagnostic)
 
             async def metric(name, **fields):

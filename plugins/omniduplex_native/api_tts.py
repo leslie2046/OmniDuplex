@@ -251,7 +251,8 @@ class TTSTiming:
 
 
 class WebSocketTTS:
-    def __init__(self, profile, voice, language, instruct, connection, *, env, managed=False, reuse_meta=None, **_):
+    def __init__(self, profile, voice, language, instruct, connection, *, env, managed=False, reuse_meta=None,
+                 retire_idle=None, **_):
         self.profile = profile
         self.voice, self.language, self.instruct = voice, language, instruct
         self.connection = connection
@@ -263,6 +264,7 @@ class WebSocketTTS:
         self.preconnected_mode = None
         self.managed = managed
         self.reuse_meta = {} if reuse_meta is None else reuse_meta
+        self.retire_idle = retire_idle
         self.reuse_enabled = profile.session_reuse
         if profile.name in {"vllm", "volcengine_seed3"} and not managed:
             self.reuse_enabled = False
@@ -281,6 +283,19 @@ class WebSocketTTS:
         await send(*args, **kwargs)
         self.mark("provider_init_sent_ms")
 
+    async def discard_idle(self, ws, reason):
+        # No synthesis has been sent on this rejected checkout. Detach
+        # before any await; the worker's bounded retirement owns it.
+        if self.retire_idle is not None:
+            if self.ws is ws:
+                self.ws = None
+            self.retire_idle(ws, reason, self.reuse_meta)
+        else:
+            # Preserve cancellation ownership outside the managed Worker.
+            self.ws = ws
+            await ws.close()
+            self.ws = None
+
     async def open(self, endpoint=None, headers=None):
         self.preconnected_mode = None
         if self.reuse_enabled or self.reuse_meta.get("preconnected") is True:
@@ -296,11 +311,11 @@ class WebSocketTTS:
                 except TimeoutError:
                     pass
                 except (WebSocketException, OSError):
-                    await ws.close()
-                    self.ws = ws = None
+                    await self.discard_idle(ws, "stale_preconnect")
+                    ws = None
                 else:
-                    await ws.close()
-                    self.ws = ws = None
+                    await self.discard_idle(ws, "stale_preconnect")
+                    ws = None
                 if ws is None:
                     logging.getLogger("uvicorn.error").info(
                         "API TTS preconnect provider=%s outcome=stale_frame", self.profile.name)
@@ -319,10 +334,11 @@ class WebSocketTTS:
                     self._otel.emit("provider.connection.reused", reused=True)
                 return True
             if ws is not None:
-                await ws.close()
-                previous = self.reuse_meta.get("observation")
-                if previous is not None:
-                    previous.emit("provider.connection.closed", phase="retired")
+                await self.discard_idle(ws, "remote_closed")
+                if self.retire_idle is None:
+                    previous = self.reuse_meta.get("observation")
+                    if previous is not None:
+                        previous.emit("provider.connection.closed", phase="retired")
         self.reuse_meta.clear()
         self.reused = False
         # Seed3 keeps the actual upgrade request ID. Other adapters use a
