@@ -177,7 +177,7 @@ def binary(values, name, default="0"):
 
 def load_config(kind, *, root=ROOT, environ=None):
     """Map allowlisted config into the existing CLI; process env wins."""
-    require(kind in ("acceptance", "performance", "tts_performance", "asr_performance"), "env_test_invalid_runner")
+    require(kind in ("acceptance", "performance", "tts_performance", "asr_performance", "llm_performance"), "env_test_invalid_runner")
     root = Path(root)
     file_values = read_literal_file(root / ".env.test")
     source = os.environ if environ is None else environ
@@ -196,7 +196,7 @@ def load_config(kind, *, root=ROOT, environ=None):
         profile = values.get("OD_PERF_PROFILE") or "both"
         require(profile in ("both", "local", "api"), "env_test_invalid_runner_option")
         perf_keys = KEYS[1:] if profile == "both" else (KEYS[1] if profile == "local" else KEYS[2],)
-    if kind == "asr_performance":
+    if kind in ("asr_performance", "llm_performance"):
         perf_keys = (KEYS[2],)
     if kind == "acceptance":
         suite = values.get("OD_ACCEPTANCE_SUITE") or "smoke"
@@ -252,7 +252,7 @@ def load_config(kind, *, root=ROOT, environ=None):
             require(wav and speech_end, "env_test_missing_OD_PERF_WAV_or_SPEECH_END_SAMPLE")
             args += ["--wav=" + str(root / wav), "--speech-end-sample=" + speech_end]
         directory = {"performance": "performance", "tts_performance": "tts-performance",
-                     "asr_performance": "asr-performance"}[kind]
+                     "asr_performance": "asr-performance", "llm_performance": "llm-performance"}[kind]
         args += ["--report-dir=" + str(report_base / directory / ("run-" + uuid.uuid4().hex))]
         if run:
             args += ["--run", "--confirm-test-target"]
@@ -262,6 +262,8 @@ def load_config(kind, *, root=ROOT, environ=None):
         }
         if kind == "asr_performance":
             mapping = {k:v for k,v in PERFORMANCE.items() if k != "OD_PERF_PROFILE"}
+        if kind == "llm_performance":
+            mapping = {k:v for k,v in PERFORMANCE.items() if k not in ("OD_PERF_PROFILE", "OD_PERF_TAIL_MS", "OD_PERF_MAX_OUTPUT_SECONDS")}
         keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":

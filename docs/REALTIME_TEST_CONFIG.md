@@ -153,3 +153,15 @@ C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：�
 核心指标为语音结束送流→final、端点→final、commit→final，首 partial 辅助。只有真实匹配 final 的同一输入与正常送流节奏才进入统计；Stage0 独立时间来自已匹配 trace 单一请求，缺失 NOT_OBSERVED，不以客户端时间冒充。未观测实际流式证据标 unknown（不以缺少 partial 推断 batch）。下游失败但此前已观察 final 的样本保留，整体不能判通过。报告位于 `test-results/asr-performance/run-*/report.json`、`turns.csv`。
 
 无需新增真实测试，使用 `python scripts/realtime-asr-performance.py --from-report test-results/performance/run-<id>/report.json` 从历史全链路报告提取 final 延迟。该模式不读取 API Key、不联网、不写报告，按真实流式证据及并发分组。
+
+
+### API LLM 文本性能专项
+
+`python scripts/realtime-llm-performance.py` 复用现有 `.env.test`（API App Key、并发、重复、warmup、预算、`OD_PERF_MAX_OUTPUT_TOKENS`，默认128）。无需 WAV、新 Key 或新增环境变量，忽略通用 OD_PERF_PROFILE，只用 API App。前提：专用实际绑定 API LLM 的测试应用、无工具/MCP/外部知识库、允许客户端纯文本输出、手动 response.create 和输出 token 上限；提示词仅为中性测试，不应引入外部副作用。公开 SDK 不暴露上游 route/model proof，应用身份由操作者确认，报告标明 operator_configured_not_verified；Gateway 内部仍确认本应用实际授权路由。实际 text-only session.updated 或无工具、输出 cap 回读不满足即在生成前停止，不自动换 App/模型。
+
+每轮固定长度独立校验文本（并发/轮次编号不同），传入 conversation.item.create，确认其 added 后显式发 response.create。只接受有相同响应与输出 item 的纯文本增量和完整终态；拒绝工具、音频、串轮、错误或不同文本，不自动重试。普通 typed text Cascade 直达 Stage2；不经过 ASR、VAD、Judge、TTS。反复测试复用同一 Realtime session，历史会增长，不将不同轮视为空白会话。用户必须确认已独占试验环境、无副作用工具及检索，明确真实 LLM 供应商可能计费；请求 token cap 不是供应商账单上限。
+
+客户端 response.create 本地发送→首个非空白文本增量为 TTFT；同时报告首次用户文本发送→首文本、response.create→完成、首文本→完成。Gateway TTFT 是 Gateway 自己输入观测→首文本，response.created→done 另列，Stage2 使用匹配 response/input trace 的原生请求首/总，不混时钟。缺失 trace 时保留客户端成功样本但 status=partial，意外 Stage 或错误关联失败。报告 token_source=response_usage/native_stage 的明确计数，分别统计，不将字符或含推理/缓存未知的计数冒充实际可见生成 TPS；无观察值为 null。报告 `test-results/llm-performance/run-*/report.json`、`turns.csv`，均脱敏。默认 dry-run；确认后：
+```sh
+OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=1 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=5 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-llm-performance.py
+```
