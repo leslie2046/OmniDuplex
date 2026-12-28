@@ -10,7 +10,7 @@ import httpx
 
 from omniduplex_native.llm_model_profiles import filter_sampling, required_max_tokens
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines, provider_error
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines, provider_error, drain_terminal
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -73,7 +73,7 @@ def messages_payload(config, messages, tools, sampling):
     return payload
 
 
-async def stream_minimax(config, messages, *, tools=(), sampling=None, client=None):
+async def stream_minimax(config, messages, *, tools=(), sampling=None, client=None, timing=None):
     owned = client is None
     client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False, trust_env=False)
     headers = {"Accept": "text/event-stream", "x-api-key": config.api_key,
@@ -88,17 +88,22 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
         payload = messages_payload(config, messages, tools, sampling)
         diag.phase = "connect"
         async with asyncio.timeout(config.timeout):
+            if timing is not None:timing.mark("http_start_ms")
+            options={"extensions":{"trace":timing.trace}} if timing is not None else {}
             async with client.stream("POST", config.endpoint, headers=headers, json=payload,
-                                     timeout=config.timeout) as response:
+                                     timeout=config.timeout,**options) as response:
+                if timing is not None:timing.mark("http_headers_ms")
                 diag.phase, diag.http_status = "http_status", response.status_code
                 if response.status_code != 200:
                     raise await http_error(response)
                 diag.phase = "sse_read"
-                async for data in sse_data(bounded_sse_lines(response)):
+                events=sse_data(bounded_sse_lines(response))
+                async for data in events:
                     diag.phase = "sse_decode"
                     event = json.loads(data)
                     if isinstance(event, dict):
                         diag.first_sse = True
+                        if timing is not None:timing.mark("first_sse_ms")
                     diag.phase = "sse_schema"
                     kind = event["type"]
                     if kind == "ping":
@@ -132,6 +137,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                             if value:
                                 text += value
                                 diag.first_text = True
+                                if timing is not None and value.strip():timing.mark("first_text_ms")
                                 yield ApiLLMOutput(text=text)
                         elif block["type"] == "tool_use":
                             fragments[index] = ""
@@ -156,6 +162,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                             if field == "text" and delta[field]:
                                 text += delta[field]
                                 diag.first_text = True
+                                if timing is not None and delta[field].strip():timing.mark("first_text_ms")
                                 yield ApiLLMOutput(text=text)
                     elif kind == "content_block_stop":
                         index = event["index"]
@@ -177,6 +184,8 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                         if opened or stop_reason is None:
                             raise ValueError
                         stopped = True
+                        if timing is not None:timing.mark("provider_terminal_ms")
+                        if not owned:await drain_terminal(events,timing)
                         break
                     else:
                         raise ValueError

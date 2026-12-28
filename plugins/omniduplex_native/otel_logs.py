@@ -42,6 +42,7 @@ DETAIL_EVENTS = {
     "provider.request.finished": "Provider request finished",
     "provider.request.timing.finished": "API TTS worker phase timing finished",
     "provider.resolver.timing.finished": "API worker resolver phase timing finished",
+    "llm.request.timing.finished": "API LLM request phase timing finished",
     "provider.connection.opened": "Provider connection opened",
     "provider.connection.reused": "Provider connection reused",
     "provider.connection.closed": "Provider connection closed",
@@ -505,7 +506,8 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
             return
         if (event.startswith("provider.") and component not in WORKERS or
                 event == "stage.error" and component not in STAGE_COMPONENTS or
-                event == "runtime.error" and component not in NATIVE_STAGES):
+                event == "runtime.error" and component not in NATIVE_STAGES or
+                event == "llm.request.timing.finished" and component not in ("cascade","llm")):
             return
         ref = request_ref if type(request_ref) is str and _SAFE_REF.fullmatch(request_ref) else None
         kind = result_kind if type(result_kind) is str and result_kind in RESULT_KINDS else None
@@ -563,6 +565,12 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
                 value = timing.get(key)
                 if type(value) is int and 0 <= value <= (2**20 if key == "resolver_body_bytes" else 86_400_000):
                     attrs["omniduplex.tts_" + key] = value
+        if event == "llm.request.timing.finished" and type(timing) is dict:
+            from omniduplex_native.api_llm_timing import FIELDS
+            for key in FIELDS:
+                value=timing.get(key)
+                if type(value) is int and 0 <= value <= 86_400_000:
+                    attrs["omniduplex.llm_"+key]=value
         if event == "provider.resolver.timing.finished" and component in ("asr", "llm") and type(timing) is dict:
             for key in RESOLVER_TIMING_FIELDS:
                 value = timing.get(key)

@@ -607,6 +607,11 @@
             },
             {
               "selected": false,
+              "text": "llm.request.timing.finished",
+              "value": "llm.request.timing.finished"
+            },
+            {
+              "selected": false,
               "text": "provider.connection.opened",
               "value": "provider.connection.opened"
             },
@@ -646,7 +651,7 @@
               "value": "runtime.error"
             }
           ],
-          "query": "runtime.started,runtime.stopping,request.finished,worker.capacity_rejected,stage.starting,stage.restarted,stage.exited,stage.failed,stage.routable,provider.request.started,provider.request.finished,provider.request.timing.finished,provider.resolver.timing.finished,provider.connection.opened,provider.connection.reused,provider.connection.closed,provider.connection.failed,provider.result,provider.error,stage.error,runtime.error",
+          "query": "runtime.started,runtime.stopping,request.finished,worker.capacity_rejected,stage.starting,stage.restarted,stage.exited,stage.failed,stage.routable,provider.request.started,provider.request.finished,provider.request.timing.finished,provider.resolver.timing.finished,llm.request.timing.finished,provider.connection.opened,provider.connection.reused,provider.connection.closed,provider.connection.failed,provider.result,provider.error,stage.error,runtime.error",
           "skipUrlSync": false,
           "valuesFormat": "csv"
         }

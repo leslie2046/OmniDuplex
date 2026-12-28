@@ -194,7 +194,21 @@ async def http_error(response):
     return attach_error_detail(failure, detail)
 
 
-async def stream_chat(config, messages, *, tools=(), sampling=None, client=None):
+async def drain_terminal(events, timing=None):
+    # A legal terminal marker may precede the HTTP body EOF. Reuse only if
+    # HTTPX consumes that EOF; do not wait indefinitely or process another
+    # generation. On timeout/malformed tail the context closes the socket.
+    try:
+        async with asyncio.timeout(.025):
+            async for _ in events:
+                break
+    except (TimeoutError, ApiLLMError, httpx.HTTPError, UnicodeError):
+        pass
+    finally:
+        if timing is not None:timing.mark("drain_end_ms")
+
+
+async def stream_chat(config, messages, *, tools=(), sampling=None, client=None, timing=None):
     """Yield cumulative visible text, then exactly one validated terminal output.
 
     Cancellation closes the HTTP response; no implicit retries or local fallback.
@@ -204,7 +218,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
         from contextlib import aclosing
         from omniduplex_native.api_minimax import stream_minimax
         async with aclosing(stream_minimax(config, messages, tools=tools, sampling=sampling,
-                                          client=client)) as stream:
+                                          client=client,timing=timing)) as stream:
             async for output in stream:
                 yield output
         return
@@ -222,19 +236,26 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
     diag = StreamDiagnostics()
     try:
         async with asyncio.timeout(config.timeout):
+            if timing is not None:timing.mark("http_start_ms")
+            options={"extensions":{"trace":timing.trace}} if timing is not None else {}
             async with client.stream("POST", config.endpoint, json=payload, headers=headers,
-                                     timeout=config.timeout) as response:
+                                     timeout=config.timeout,**options) as response:
+                if timing is not None:timing.mark("http_headers_ms")
                 diag.phase, diag.http_status = "http_status", response.status_code
                 if response.status_code != 200:
                     raise await http_error(response)
                 diag.phase = "sse_read"
-                async for data in sse_data(bounded_sse_lines(response)):
+                events=sse_data(bounded_sse_lines(response))
+                async for data in events:
                     if data == "[DONE]":
+                        if timing is not None:timing.mark("provider_terminal_ms")
+                        if not owned:await drain_terminal(events,timing)
                         break
                     diag.phase = "sse_decode"
                     event = json.loads(data)
                     if isinstance(event, dict):
                         diag.first_sse = True
+                        if timing is not None:timing.mark("first_sse_ms")
                     diag.phase = "sse_schema"
                     if event.get("error"):
                         raise provider_error(event["error"])
@@ -260,6 +281,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                                 raise ApiLLMProtocolError("Unsupported remote LLM content")
                             text += content
                             diag.first_text = True
+                            if timing is not None and content.strip():timing.mark("first_text_ms")
                             yield ApiLLMOutput(text=text)
                         for part in delta.get("tool_calls") or []:
                             index = part["index"]
@@ -279,6 +301,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         if finish is not None:
                             diag.terminal = finish if finish in ("stop", "length", "tool_calls") else "unsupported"
                     diag.phase = "sse_read"
+        if timing is not None and finish is not None:timing.mark("provider_terminal_ms")
         diag.phase = "terminal_validation"
         if finish not in ("stop", "length", "tool_calls"):
             raise ApiLLMProtocolError("Remote LLM stream ended without a supported terminal reason")
