@@ -89,6 +89,38 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(eb),1)
         self.assertEqual(ea[0].to_realtime()["type"],"overlap.decision")
         self.assertEqual(ea[0].to_realtime()["reason"],"silence_or_noise")
+        # Field shape/values from the post-upgrade Playground trace: once
+        # speaking has stopped Native retains a cumulative 640 ms counter.
+        # No new speech or buffer effect is implied by its nonzero value.
+        c,ec=owner("post-speech")
+        for _ in range(61):
+            send(c,[event(c,overlap_speech_ms=640)])
+        self.assertEqual(len(ec),1)
+        self.assertEqual(ec[0].to_realtime()["metadata"]["overlap_speech_ms"],640)
+        # The actual trace had 14 identical drops, a genuine restore, then
+        # another 47. Each uninterrupted span retains its own first notice.
+        d,ed=owner("trace-shape")
+        for _ in range(14):
+            send(d,[event(d,overlap_speech_ms=640)])
+        restore=event(d,"listen","semantic_interrupt_restore",
+                      response_id="resp",input_item_id="input")
+        send(d,[restore])
+        for _ in range(47):
+            send(d,[event(d,overlap_speech_ms=640)])
+        self.assertEqual(len(ed),3)
+        self.assertIs(ed[1],restore)
+        # Changes in either duration must still appear and unknown numeric
+        # values cannot be suppressed.
+        for extras in ({"overlap_speech_ms":660},
+                       {"overlap_speech_ms":660,"duration_ms":40},
+                       {"overlap_speech_ms":0,"duration_ms":40}):
+            before=len(ed)
+            send(d,[event(d,**extras),event(d,**extras)])
+            self.assertEqual(len(ed),before+1)
+        for invalid in (-1,False,"640",None,float("inf"),float("nan")):
+            before=len(ed)
+            send(d,[event(d,overlap_speech_ms=invalid),event(d,overlap_speech_ms=invalid)])
+            self.assertEqual(len(ed),before+2)
         # Preserve ordinary flow-control/ACKs without making each packet a
         # boundary that would reintroduce the original per-frame notice.
         ack=duplex.PlaybackAcknowledged(details={"played_ms":20})

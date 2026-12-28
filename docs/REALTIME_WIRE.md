@@ -93,7 +93,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | response.function_call_arguments.delta / done | 客户端 FC，call_id 关联 | 保留，MCP 执行器独立守护 |
 | response.listen | 双工扩展，Judge 结果或显式空提交 | 逐静音 append 的无归属通知从 Native 源头消除；有归属的拒答、显式空提交保留 |
 | response.speak / output_audio_buffer.cleared / playback.acknowledged | 双工播放与打断、回执 | 保留 |
-| overlap.decision | 双工重叠判定，含同输入同响应的语义恢复 | Native SessionEmitter 仅保留同一上下文中首条完全相同无关联静音 drop/silence_or_noise；其他判定及状态变化完整保留，不改变内部检测/计时、ACK、音频、诊断订阅 |
+| overlap.decision | 双工重叠判定，含同输入同响应的语义恢复 | Native SessionEmitter 仅保留同一上下文中首条完全相同无关联静音 drop/silence_or_noise（包括说话结束后保留的非零累计时长，累计时长变化仍发送）；其他判定及状态变化完整保留，不改变内部检测/计时、ACK、音频、诊断订阅 |
 | rate_limits.updated | GA 配额 | Native 不再产生空额度通知，非空仍发送 |
 | error | GA 形状或 Gateway 稳定原因，按实际连接与轮次区分 | 保留 |
 | console.performance.first_packet / ignored / response | 首包、Judge 统计、响应 trace | 可订阅，采集与落库不变 |

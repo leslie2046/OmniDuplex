@@ -23,7 +23,10 @@ def _silence_key(emitter, event):
             or details.get("action") != "drop" or details.get("reason") != "silence_or_noise"
             or details.get("type") != "overlap.decision"
             or details.get("buffer_audio") is not False
-            or details.get("overlap_speech_ms") != 0
+            # Native retains cumulative overlap speech duration after an
+            # utterance; identical post-speech silence is also a passive drop.
+            or type(details.get("overlap_speech_ms")) not in (int, float)
+            or not 0 <= details["overlap_speech_ms"] < float("inf")
             or type(details.get("duration_ms")) not in (int, float)
             or not 0 < details["duration_ms"] < float("inf")):
         return None
@@ -34,7 +37,7 @@ def _silence_key(emitter, event):
                 or details["policy"] != config.overlap_policy or event.policy != config.overlap_policy):
             return None
         context = _context_key(emitter)
-        return (*context, details["duration_ms"]) if context is not None else None
+        return (context, details["duration_ms"], details["overlap_speech_ms"]) if context is not None else None
     except (AttributeError, TypeError, KeyError):
         return None
 
@@ -60,7 +63,7 @@ def filter_overlap_silence(emitter, events):
     last = getattr(emitter, "_od_overlap_silence_key", None)
     # A gate/owner may change on an ACK or other output between two silent
     # notices. Observe the context even for empty/non-overlap event batches.
-    if last is not None and _context_key(emitter) != last[:-1]:
+    if last is not None and _context_key(emitter) != last[0]:
         last = None
     result = []
     for event in events:
