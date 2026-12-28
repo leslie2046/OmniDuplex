@@ -3326,6 +3326,7 @@ export interface components {
             label?: components["schemas"]["Localized"] | null;
             /** Llm Thinking Parameters */
             llm_thinking_parameters?: components["schemas"]["Parameter"][];
+            llm_thinking_sampling?: components["schemas"]["ThinkingSampling"] | null;
             model_properties?: components["schemas"]["Properties"] | null;
             /** Models */
             models?: string[];
@@ -4279,6 +4280,15 @@ export interface components {
              */
             shared_cascade: boolean;
         };
+        /** SamplingProfile */
+        SamplingProfile: {
+            /** Overrides */
+            overrides: {
+                [key: string]: components["schemas"]["Rule"];
+            };
+            /** Parameters */
+            parameters: string[];
+        };
         /** Selection */
         Selection: {
             /** Tool Ids */
@@ -4729,6 +4739,11 @@ export interface components {
              * @enum {string}
              */
             mode: "toggle" | "fixed";
+        };
+        /** ThinkingSampling */
+        ThinkingSampling: {
+            disabled: components["schemas"]["SamplingProfile"];
+            enabled: components["schemas"]["SamplingProfile"];
         };
         /** TicketRequest */
         TicketRequest: {

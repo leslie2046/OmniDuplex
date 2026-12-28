@@ -195,8 +195,14 @@ def authorize(engine, cfg, socket):
                 db.rollback()
                 return None
             llm_profile = model_profile(p.preset_id, m.model_id, thinking=m.enable_thinking)
-        defaults = configured_defaults(cfg, db, app.model, binding,
-                                       thinking_override=(app.session_defaults.get("llm_thinking_parameters") or {}).get("enable_thinking"))
+        app_thinking = app.session_defaults.get("llm_thinking_parameters")
+        thinking_override = app_thinking.get("enable_thinking") if isinstance(app_thinking, dict) else None
+        # Preserve the legacy default resolution path for applications with
+        # no explicit toggle. False is a real override, not absence.
+        if type(thinking_override) is bool:
+            defaults = configured_defaults(cfg, db, app.model, binding, thinking_override=thinking_override)
+        else:
+            defaults = configured_defaults(cfg, db, app.model, binding)
         defaults.update(app.session_defaults)
         # Reject stale/unsupported parameter snapshots before opening the route.
         asr_values = defaults.get("asr_parameters") or {}

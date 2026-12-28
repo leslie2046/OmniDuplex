@@ -47,6 +47,18 @@ class Properties(BaseModel):
     app_thinking: ThinkingCapability | None = None
 
 
+class SamplingProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    parameters: list[str]
+    overrides: dict[str, Rule]
+
+
+class ThinkingSampling(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    disabled: SamplingProfile
+    enabled: SamplingProfile
+
+
 class ModelProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: list[str]
@@ -57,6 +69,7 @@ class ModelProfile(BaseModel):
     model_properties: Properties | None = None
     asr_parameters: list["Parameter"] = Field(default_factory=list)
     llm_thinking_parameters: list["Parameter"] = Field(default_factory=list)
+    llm_thinking_sampling: ThinkingSampling | None = None
 
 
 class Parameter(BaseModel):
@@ -217,16 +230,33 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
     profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["hosted_llm"])
     if profile.llm_thinking_parameters:
         enable_reference = False if preset == "deepseek" and thinking is None else thinking
-        profile = profile.model_copy(update={"llm_thinking_parameters": [
-            param.model_copy(update={"default": enable_reference}) if param.name == "enable_thinking" else param
-            for param in profile.llm_thinking_parameters
-        ]})
+        enabled_parameters = [
+            key for key in profile.parameters
+            if preset != "deepseek" or key in spec.profiles["deepseek-thinking"].parameters
+        ]
+        # Both views derive from the same effective model rules used for
+        # server validation; the editor can change app thinking without a
+        # stale provider-default-only sampling profile.
+        conditional = ThinkingSampling(
+            disabled=SamplingProfile(parameters=profile.parameters, overrides=profile.overrides),
+            enabled=SamplingProfile(parameters=enabled_parameters,
+                                    overrides={k: r for k, r in profile.overrides.items()
+                                               if k in enabled_parameters}),
+        )
+        profile = profile.model_copy(update={
+            "llm_thinking_sampling": conditional,
+            "llm_thinking_parameters": [
+                param.model_copy(update={"default": enable_reference}) if param.name == "enable_thinking" else param
+                for param in profile.llm_thinking_parameters
+            ],
+        })
     if preset == "deepseek" and thinking:
         allowed = spec.profiles["deepseek-thinking"]
+        active = profile.llm_thinking_sampling.enabled if profile.llm_thinking_sampling else None
         return profile.model_copy(update={
             "features": allowed.features,
-            "parameters": [k for k in profile.parameters if k in allowed.parameters],
-            "overrides": {k: r for k, r in profile.overrides.items() if k in allowed.parameters},
+            "parameters": active.parameters if active else [k for k in profile.parameters if k in allowed.parameters],
+            "overrides": active.overrides if active else {k: r for k, r in profile.overrides.items() if k in allowed.parameters},
         })
     return profile
 

@@ -6,7 +6,7 @@ import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
 import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './tts-settings'
-import { modelRule, invalidParameter, editParameters, type ThinkingProfile, type ThinkingDefaults, type ParameterValues } from './inference-parameters'
+import { modelRule, invalidParameter, editParameters, effectiveThinkingEnabled, effectiveSampling, incompatibleSampling, type ThinkingProfile, type ThinkingDefaults, type ParameterValues } from './inference-parameters'
 import { LocalTtsFields } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
@@ -46,9 +46,11 @@ function ModelName({item,empty,label,identity}:{item?:Choice;empty:string;label?
 
 function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity}:{identity?:string;remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
   const [values,set]=useState(defaults)
-  const fields=profile.parameters.map(name=>{
+  const sampling=effectiveSampling(profile,values)
+  const incompatible=incompatibleSampling(profile,values)
+  const fields=sampling.parameters.map(name=>{
     const key=name as keyof Defaults
-    const base=profile.overrides?.[name]??spec.rules[name]
+    const base=sampling.overrides?.[name]??spec.rules[name]
     const configured=view.service_defaults?.[key]
     const value=configured??base.default
     const resolved=typeof value==='number'?Math.min(base.max??value,Math.max(base.min??value,value)):value
@@ -56,17 +58,15 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
   })
   const thinking=(profile as ThinkingProfile).llm_thinking_parameters??[]
   const thinkingValues=(values as ThinkingDefaults).llm_thinking_parameters??{}
-  const thinkingToggle=thinking.find(p=>p.name==='enable_thinking')
-  const effectiveThinking=!thinkingToggle||(thinkingValues.enable_thinking??thinkingToggle.default)===true
+  const effectiveThinking=effectiveThinkingEnabled(profile,values)
   function changeThinking(name:string,value:ParameterValues[string]|undefined){
     set(prev=>{
       const next=editParameters((prev as ThinkingDefaults).llm_thinking_parameters??{},name,value)
-      if(name==='enable_thinking'&&(value??thinkingToggle?.default)!==true){delete next.reasoning_effort;delete next.thinking_budget}
       return {...prev,llm_thinking_parameters:next}
     })
   }
   const readOnly=view.stage_defaults?.[remoteAsr?'remote_asr':stage]
-  const invalid=thinking.some(p=>invalidParameter(p,thinkingValues[p.name]))||(!effectiveThinking&&(thinkingValues.reasoning_effort!==undefined||thinkingValues.thinking_budget!==undefined))||fields.some(({key,rule})=>{
+  const invalid=incompatible.length>0||thinking.some(p=>invalidParameter(p,thinkingValues[p.name]))||(!effectiveThinking&&(thinkingValues.reasoning_effort!==undefined||thinkingValues.thinking_budget!==undefined))||fields.some(({key,rule})=>{
     const v=values[key]
     return typeof v==='number'&&(!Number.isFinite(v)||v<Number(rule.min)||v>Number(rule.max)||rule.exclude?.includes(v)||(rule.step===1&&!Number.isInteger(v)))
   })
@@ -86,10 +86,26 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
             rule={{kind:r.length?'text':'number',default:typeof r.default==='string'||typeof r.default==='number'?r.default:undefined,min:r.min,max:r.max,step:r.step,length:r.length}} onChange={update}/>
         </Row>
       })}
-      {thinking.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??'沿用模型默认'}>
-        <OverrideControl label={p.label?.zh_Hans??p.name} value={thinkingValues[p.name]} locked={p.name!=='enable_thinking'&&!effectiveThinking} rule={modelRule(p)} onChange={v=>changeThinking(p.name,v)}/>
-      </Row>)}
-      {invalid&&<Alert type="error" message="请检查参数取值范围"/>}
+      {incompatible.map(name=>{
+        const key=name as keyof Defaults
+        const label=spec.rules[name]?.label??profile.overrides?.[name]?.label??name
+        return <Row key={name} title={label} hint="与当前思考模式不兼容，请关闭此自定义参数或恢复原思考模式后再确定。">
+          <div className="cfgControl"><Switch aria-label={'自定义'+label} checked
+            onChange={on=>{if(!on)set(previous=>{const next={...previous};delete next[key];return next})}}/>
+            <Tag>{String(values[key])} · 不支持</Tag></div>
+        </Row>
+      })}
+      {thinking.map(p=>{
+        const label=p.label?.zh_Hans??p.name
+        const unavailable=p.name!=='enable_thinking'&&!effectiveThinking
+        const conflict=unavailable&&thinkingValues[p.name]!==undefined
+        return <Row key={p.name} title={label} hint={conflict?'与当前思考模式不兼容，请关闭此自定义参数或恢复原思考模式后再确定。':p.help?.zh_Hans??'沿用模型默认'}>
+          {conflict?<div className="cfgControl"><Switch aria-label={'自定义'+label} checked onChange={on=>{if(!on)changeThinking(p.name,undefined)}}/>
+            <Tag>{String(thinkingValues[p.name])} · 不支持</Tag></div>:
+            <OverrideControl label={label} value={thinkingValues[p.name]} locked={unavailable} rule={modelRule(p)} onChange={v=>changeThinking(p.name,v)}/>}
+        </Row>
+      })}
+      {invalid&&<Alert type="error" message={incompatible.length?'请关闭当前思考模式不支持的自定义采样参数。':'请检查参数取值范围'}/>}
       </div><div className="appFormActions">
       <Button type="primary" disabled={invalid} onClick={()=>onApply(values)}>确定</Button></div>
     </>}
@@ -198,7 +214,8 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
       const choice=llmOptions.find(m=>m.id===value)
       if(!choice)return
       const next={...draft.defaults}
-      for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
+      const branches=(llmChoice?.profile as ThinkingProfile|undefined)?.llm_thinking_sampling
+      for(const k of [...spec.profiles['cascade'].parameters,...(branches?.enabled.parameters??[]),...(branches?.disabled.parameters??[])])delete next[k as keyof Defaults]
       delete (next as ThinkingDefaults).llm_thinking_parameters
       change({provider_model_id:choice.binding_id,defaults:next})
     }

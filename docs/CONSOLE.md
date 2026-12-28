@@ -444,7 +444,7 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
 
-例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数。
+例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数；后端同时提供有效开启和关闭时的采样规则，应用编辑器按应用的有效思考设置即时切换，而非只用 Provider 默认值。旧覆盖若变得不适用，编辑器保留该行并阻止确定，需用户关闭该覆盖或恢复原思考设置，不静默删除。
 
 模型文件参考 [Dify 官方模型插件](https://github.com/langgenius/dify-official-plugins/tree/8b9ca9462ca4654c2f807a1c1a99ee761d53d32b/models) 的结构及部分参数数据，按 OmniDuplex 的协议和网关限制改写。文件中的 `reference` 为该版本下的相对路径，只用于溯源。千问对应 tongyi，vLLM 参考 openai_api_compatible，Xinference 参考动态规则。无对应条目的模型使用项目定义。运行时不访问插件仓库。
 

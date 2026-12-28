@@ -9,6 +9,7 @@ import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
 import {TTSParameters,useTtsCatalog,type TTSChoice,type TTSValues} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
 import {LocalTtsFields} from './local-tts-fields'
+import {effectiveSampling} from './inference-parameters'
 import {modelName,localModel,useLocalModels} from './model-display'
 
 type App=Schema['AppView']
@@ -167,7 +168,8 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   const inventory=useLocalModels(userId,open).data
   const catalog=schema.data
   const selected=findLlmChoice(choices.choices,app.provider_model_id??null,!!(app.asr_model_id||app.tts_model_id))
-  const profile=cascade?selected?.profile:catalog?.profiles[app.model]
+  const configuredProfile=cascade?selected?.profile:catalog?.profiles[app.model]
+  const profile=configuredProfile?effectiveSampling(configuredProfile,baseline):undefined
   const rules:Partial<Record<Keys,Rule>>={}
   for(const key of keys){
     const source=profile
