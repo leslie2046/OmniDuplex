@@ -121,6 +121,7 @@ def read(cfg, issuer, row):
 class ToolIOWriter(Writer):
     def __init__(self, engine, cfg, session_id):
         super().__init__(engine, cfg, session_id, None)
+        self.hotpath_kind = "tool_io_persist"
 
     def observe(self, ref, arguments, output, status):
         try:

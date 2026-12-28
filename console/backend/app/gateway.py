@@ -46,6 +46,7 @@ from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
 from .wire_profile import WireProfile, RETIRED_EVENTS
+from .gateway_hotpath import GatewayHotPath
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -273,22 +274,26 @@ def finish(engine, grant, reason):
 
 async def relay(socket, upstream, engine, cfg, grant, wire=None):
     wire = wire or WireProfile()
+    hot=GatewayHotPath(wire.wants("performance") and getattr(grant,"tts_binding",None) is not None)
 
     async def send_public(raw, kind):
-        projected = wire.project(raw, kind)
+        projected = hot.call("download_wire_projection",wire.project,raw,kind)
         if projected is not None:
-            await socket.send_text(projected)
+            await hot.wait("client_send",socket.send_text(projected))
 
     async def send_metrics():
-        for metric in trace.drain_latency():
+        for metric in hot.call("trace_drain",trace.drain_latency):
             if wire.wants("performance"):
-                await socket.send_json(metric)
-        for row in trace.drain():
-            event = trace.live_event(row)  # Retire connection-local response refs even when not subscribed.
+                await hot.wait("diagnostic_send",socket.send_json(metric))
+        for row in hot.call("trace_drain",trace.drain):
+            event = hot.call("trace_live_event",trace.live_event,row)  # Retire connection-local response refs even when not subscribed.
             if wire.wants("performance"):
-                await socket.send_json(event)
+                await hot.wait("diagnostic_send",socket.send_json(event))
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
+    if hot.enabled:
+        trace.hotpath=hot
+        if getattr(trace,"collector",None) is not None:trace.collector.hotpath=hot
     stage_secret = cfg.cascade_route_secret.get_secret_value()
     stage_io = None
     stage_io_requested = False
@@ -316,9 +321,11 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
         elif overrides is not None:
             raise ValueError("api_tts_binding_required")
     tool_io = ToolIOWriter(engine, cfg, grant.id) if cfg.mcp_executor_enabled else None
+    if tool_io is not None and hot.enabled:tool_io.hotpath=hot
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue, tool_io.observe) if tool_io else None
     if mcp is not None:
         mcp.diagnostics = wire.wants("mcp")
+        if hot.enabled:mcp.hotpath=hot
     # A managed API Head defaults to local until the signed update is applied.
     managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
     shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model == "cascade"
@@ -360,15 +367,16 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                event = parse_event(raw)
-                wire.normalize_upload(event)
+                event = hot.call("upload_json_parse",parse_event,raw)
+                hot.frame("upload",event["type"])
+                hot.call("upload_wire_normalize",wire.normalize_upload,event)
                 if event["type"].startswith(SPEECH_PREFIX):
-                    await speech.upload(event)
+                    await hot.wait("upload_speech",speech.upload(event))
                     continue
                 if event['type'] == PLAYBACK_EVENT:
                     if grant.key_id is not None:
                         return 'invalid_frame', 1008
-                    trace.report_playback(event)
+                    hot.call("playback_observe",trace.report_playback,event)
                     continue  # Console-local telemetry never reaches the inference service.
                 if policy.input_modalities is not None and not input_ready.is_set():
                     try:
@@ -391,11 +399,11 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     # Old or incorrectly configured Heads must never silently
                     # recognize remote-bound application audio locally.
                     try:
-                        await asyncio.wait_for(route_ready.wait(), AUTH_TIMEOUT)
+                        await hot.wait("upload_route_ready",asyncio.wait_for(route_ready.wait(), AUTH_TIMEOUT))
                     except TimeoutError:
                         return ("llm_route_unconfirmed" if shared else
                                 "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
-                if guard and not mcp and not guard.upload(event):
+                if guard and not mcp and not hot.call("upload_guard",guard.upload,event):
                     continue
                 output_change = event["type"] == PLAYGROUND_OUTPUT_UPDATE
                 if output_change:
@@ -405,8 +413,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                         continue
                     request_id = event["event_id"]
                 else:
-                    request_id = playground.initial(event, already_open=route_update_sent)
-                    playground.validate_input(event)
+                    request_id = hot.call("upload_playground",playground.initial,event,already_open=route_update_sent)
+                    hot.call("upload_playground",playground.validate_input,event)
                 # Remote recognition is available only on the authenticated
                 # managed Cascade route, from the correlated voice Playground
                 # handshake. Audio stays gated on both route ACK and Judge ACK.
@@ -436,7 +444,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 # admission snapshot by next_output. The proven Native narrow
                 # path must not rebuild turn settings, route or provider bindings.
                 update_policy = None if output_change and playground.output_only else policy
-                payload = native_event(event, grant.model, update_policy, internal_route=prepare_native,
+                payload = hot.call("upload_native_validate_encode",native_event,event,grant.model,update_policy,internal_route=prepare_native, hotpath=hot,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
                                        llm_profile=grant.llm_profile,
                                        semantic_allowed=semantic_allowed, semantic_route=app_semantic_route,
@@ -459,19 +467,19 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 speech.client_event(event)
             if not mcp:
                 if event["type"] == "conversation.item.create":
-                    trace.upload(event, received_tick)
-                await upstream.send(payload)
+                    hot.call("trace_upload",trace.upload,event,received_tick)
+                await hot.wait("upstream_send",upstream.send(payload))
                 continue
             try:
-                async with mcp.lock:
-                    event = json.loads(payload)
-                    if guard and not guard.upload(event):
+                async with hot.locked("mcp_upload_lock",mcp.lock):
+                    event = hot.call("upload_mcp_json_parse",json.loads,payload)
+                    if guard and not hot.call("upload_guard",guard.upload,event):
                         continue
-                    if await mcp.input(event):
+                    if await hot.wait("mcp_input",mcp.input(event)):
                         if event["type"] == "conversation.item.create":
-                            trace.upload(event, received_tick)
-                        await mcp.send(event)
-                    await mcp.maybe_follow()
+                            hot.call("trace_upload",trace.upload,event,received_tick)
+                        await hot.wait("mcp_send",mcp.send(event))
+                    await hot.wait("mcp_follow",mcp.maybe_follow())
             except (ValueError, RecursionError, TimeoutError):
                 return "invalid_frame", 1008
 
@@ -481,16 +489,18 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             received_tick = monotonic()
             if not isinstance(raw, str):
                 return "upstream_error", 1011
-            event = parse_event(raw)
+            event = hot.call("download_json_parse",parse_event,raw)
+            hot.frame("download",event["type"])
             # Remove private content before guard, MCP, public projections, and
             # the ordinary performance observer. Never trust a client copy.
-            if has_private(event):
-                snapshots = extract_private(event)
+            if hot.call("download_private_check",has_private,event):
+                snapshots = hot.call("download_private_extract",extract_private,event)
                 if snapshots and stage_io_requested and route_update_sent and route_ready.is_set():
                     if stage_io is None:
                         stage_io = StageIOWriter(engine, cfg, grant.id, trace.collector.ref)
-                    stage_io.observe(snapshots)
-                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                        if hot.enabled:stage_io.hotpath=hot
+                    hot.call("stage_io_observe",stage_io.observe,snapshots)
+                raw = hot.call("download_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
             if event["type"] == "omniduplex.stage_io":
                 continue  # Reject the unnegotiated standalone event form.
             # Only this authenticated Gateway can publish its measurement events.
@@ -498,23 +508,23 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 continue  # No protocol alias can drive public state or tools.
             if event["type"].startswith("console.performance."):
                 continue
-            if guard and not mcp and not guard.download(event):
+            if guard and not mcp and not hot.call("download_guard",guard.download,event):
                 continue
             if event["type"] == "conversation.item.input_audio_transcription.partial":
                 # Partial snapshots are transient client display state only.
                 if grant.asr_binding and is_stream_model(grant.asr_binding.model_id) and route_ready.is_set():
-                    await send_public(to_public(raw, grant.model), event["type"])
+                    await send_public(hot.call("download_public_projection",to_public,raw,grant.model),event["type"])
                 continue
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
-                    trace.observe(event, received_tick)
+                    hot.call("trace_observe",trace.observe,event,received_tick)
                 continue
             if event["type"] == SEMANTIC_PREFLIGHT_EVENT:
                 # Never expose private timing to SDK, browser or MCP. Accept
                 # only on the acknowledged semantic-interrupt route.
                 if semantic_requested and semantic_ready.is_set() and route_ready.is_set():
-                    trace.observe(event, received_tick)
+                    hot.call("trace_observe",trace.observe,event,received_tick)
                 continue
             if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding or local_asr_values):
                 session = event.get("session")
@@ -545,7 +555,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     session["input_modalities"] = policy.input_modalities
                 if policy.sdk_semantic:
                     session["overlap_policy"] = SEMANTIC_APP_POLICY
-                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                raw = hot.call("download_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
                 input_ready.set()
             if initial_parameters is not None and event["type"] == "session.updated":
                 session = event.get("session")
@@ -560,27 +570,27 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     return "playground_turn_unconfirmed", 1011
                 if playground.turn_confirmed:
                     turn_ready.set()
-                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                raw = hot.call("download_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
             if (event["type"] in ("session.created", "session.updated") or speech.mode != "disabled"
                     or speech.active or speech.retired):
                 ready = route_ready.is_set() and route_update_sent and (
                     grant.key_id is not None or playground.negotiated and playground.pending is None)
-                if not await speech.observe(event, ready):
+                if not await hot.wait("download_speech",speech.observe(event,ready)):
                     continue
                 if event["type"] in ("session.created", "session.updated", "response.done"):
-                    raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                    raw = hot.call("download_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
             if not mcp:
-                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick),
+                await send_public(hot.call("download_public_projection",to_public,raw,grant.model,lambda item: hot.call("trace_observe",trace.observe,item,received_tick),
                                             parsed_audio=event if event["type"] == "response.output_audio.delta" else None),
                                   event["type"])
                 await send_metrics()
                 continue
-            async with mcp.lock:
-                if guard and not guard.download(event):
+            async with hot.locked("mcp_download_lock",mcp.lock):
+                if guard and not hot.call("download_guard",guard.download,event):
                     continue
-                event = await mcp.observe(raw)
-                trace.observe(event, received_tick)
-                await send_public(to_public(json.dumps(event, allow_nan=False), grant.model), event["type"])
+                event = await hot.wait("mcp_observe",mcp.observe(raw))
+                hot.call("trace_observe",trace.observe,event,received_tick)
+                await send_public(hot.call("download_public_projection",to_public,hot.call("download_mcp_json_encode",json.dumps,event,allow_nan=False),grant.model),event["type"])
                 await send_metrics()
         return "upstream_closed", 1000
 
@@ -637,6 +647,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     return "authorization_error", 1011
         finally:
             if observe and stats["checks_started"]:
+                if hot.enabled:
+                    stats["diagnostic_ref"]=hot.diagnostic_ref
                 logger.info("API TTS gateway authorization timing %s",
                             json.dumps(stats, separators=(",", ":")))
 
@@ -644,6 +656,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
         await mcp.failed.wait()
         return "upstream_error", 1011
 
+    hot.start()
     tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor, speech.run)]
     if mcp:
         tasks.append(asyncio.create_task(tool_failure()))
@@ -651,19 +664,23 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         return next(iter(done)).result()
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        if speech.active or speech.playback:
-            with suppress(Exception):
-                await asyncio.wait_for(upstream.send('{"type":"session.close"}'), .5)
-        if mcp:
-            await mcp.close()
-        if stage_io:
-            await stage_io.close()
-        if tool_io:
-            await tool_io.close()
-        await trace.close()
+        try:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if speech.active or speech.playback:
+                with suppress(Exception):
+                    await asyncio.wait_for(upstream.send('{"type":"session.close"}'), .5)
+            if mcp:
+                await mcp.close()
+            if stage_io:
+                await stage_io.close()
+            if tool_io:
+                await tool_io.close()
+            await trace.close()
+
+        finally:
+            await hot.finish(logger)
 
 
 def gateway_router(cfg: Settings, engine: Engine):

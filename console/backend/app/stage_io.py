@@ -207,6 +207,8 @@ class Writer:
     def __init__(self, engine, cfg, session_id, salt):
         self.engine, self.cfg, self.session_id, self.salt = engine, cfg, session_id, salt
         self.queue = asyncio.Queue(maxsize=8)
+        self.hotpath = None
+        self.hotpath_kind = "stage_io_persist"
         self.bytes = 0
         self.seen = {}
         self.task = asyncio.create_task(self.run())
@@ -262,7 +264,12 @@ class Writer:
                     break
                 batch.append(item)
             try:
-                await asyncio.to_thread(self.persist_batch, batch)
+                if self.hotpath is not None:
+                    self.hotpath.count(self.hotpath_kind+"_batches")
+                    self.hotpath.count(self.hotpath_kind+"_rows",len(batch))
+                    await self.hotpath.persist(self.persist_batch,batch,kind=self.hotpath_kind)
+                else:
+                    await asyncio.to_thread(self.persist_batch, batch)
             except Exception:
                 # Isolate disk/DB/key failures; raw text never enters logs.
                 pass

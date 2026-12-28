@@ -253,3 +253,23 @@ PYTHONPATH=plugins python -m unittest discover -s tests -p test_stage_timing.py 
 
 
 API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase timing finished`，仅 Head/cascade 与 LLM Worker；按 `omniduplex.request_ref` 关联两边和 LLM task Resolver。数值属性为 `omniduplex.llm_<字段>`，未观测不发送，`omniduplex.reused` 仅 Worker 真实 HTTP transport trace 证据。详见 [API LLM](API_LLM.md#外部-llm-http-连接复用和分段耗时)。Docker `API LLM timing` 一轮一条/每进程，Head 固定 schema stdout 独立于 VLLM logger INFO 级别；新增 Head task_start、RPC end、Native API Stage 首输出/终态 enqueue/dequeue（并非 Gateway 发包）。Collector 使用仓库 allowlist 时需同步更新两份模板，Grafana 重新导入仅新增 event 筛选。Loki Explore：`{service_name=~"omniduplex-(head|llm-api)"} | omniduplex_event="llm.request.timing.finished"`，可选 request_ref 筛选。不会上传请求正文、URL、凭据、隐藏思考、音频、trace payload 或 HTTP headers。现有有界异步日志采样可能丢行，不以缺行推断没有执行。
+
+### Console Gateway 热路径诊断（API TTS 性能专项）
+
+现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才采样；无新环境变量、协议事件、数据库或额外 Provider 请求。每个事件循环共享一只50ms lag采样器，最多32个诊断会话；每会话结束仅一条固定字段 Docker stdout 日志 `Gateway hotpath timing {…}`。未订阅不产生该记录，原周期鉴权/版本核对/撤销、转发和 Trace 持久化不变。新的随机 `diagnostic_ref` 只关联本次采样与该会话的既有 `API TTS gateway authorization timing`，不是 session ID、API Key 或授权证明。TTS Worker Resolver 没有共同请求标识，使用日志窗口及现场报告做群体对照，不强行关联单条记录。
+
+- `counts` 为固定上行/下行音频、控制消息、Trace persist batch/行计数。仅在实际操作时记录相应阶段；未知字段不会成为指标名。
+- `sync` 为明确同步操作：JSON解析、Native校验与编码（内嵌专门 JSON encode）、Wire/路由防护、私有字段剥离、MCP 编解码、Trace collector 观察及音频 Base64 格式校验/解码等。每阶段记录 count、wall total/max、thread CPU total/max及 wall 峰值同次调用的 CPU、超过1/5/20/50/100ms的次数及最大 wall 发生时的本地相对窗口位置。同步 wall 与 thread CPU 不相等（可能线程被抢占/GIL/系统调度）；嵌套阶段不可相加。
+- `await` 是真实异步等待（路由确认、WS发送、MCP lock/调用、诊断发送），**不代表CPU计算耗时**。Trace、Stage IO 和 Tool IO 持久化继续走原 `asyncio.to_thread`；实际线程派发到开始、执行、完成至调用方恢复分别用 `trace_persist_…`、`stage_io_persist_…`、`tool_io_persist_…` 的 `queue/run/return` 记录，未观察到执行完成不制造0。失败/取消保持原语义。
+- `loop_lag` 是定期唤醒的延迟，包括整个进程调度压力；不能直接归因于数据库或某个函数。每个会话的UTC窗口与同容器的授权 log、TTS Worker 的 Resolver logs 可用于时间窗对照，不能把跨组件的绝对时钟相减。总量/峰值是有限样本，不是完整CPU profiler。数据不包含消息、音频、Prompt、工具参数、用户/应用/会话ID、密钥或URL；无需修改 Collector 过滤规则，因为本记录是 Console Docker 聚合日志而非新增 Native OTLP 事件。
+
+合入后仅升级 Console API。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
+
+```bash
+docker logs --timestamps --since 5m omniduplex-console-api-1 2>&1 |
+grep -E 'Gateway hotpath timing |API TTS gateway authorization timing '
+docker logs --timestamps --since 5m omniduplex-stages-tts-api-1 2>&1 |
+grep 'API TTS timing '
+```
+
+先比较同步阶段 wall/CPU 峰值和频次、lag的最大相对位置、等待/持久化与原Resolver校验; 不根据未关联的聚合P95相减归因，不降低授权频率或变更缓存有效期。本诊断不直接承诺性能提升。

@@ -58,7 +58,7 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
     return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route, hosted_llm=hosted_llm)
 
 
-def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False, llm_profile=None) -> str:
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False, llm_profile=None, hotpath=None) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS or has_private(event):
         raise ValueError("unsupported_event")
@@ -120,7 +120,8 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
     if observer is not None and kind == "conversation.item.create":
         observer(event)
     # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.
-    return json.dumps(event, allow_nan=False, separators=(",", ":"))
+    return (hotpath.call("upload_native_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
+            if hotpath is not None else json.dumps(event, allow_nan=False, separators=(",", ":")))
 
 
 def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None, *, parsed_audio=None) -> str:
