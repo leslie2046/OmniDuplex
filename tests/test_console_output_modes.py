@@ -158,12 +158,23 @@ class PinnedPlaygroundOpen(unittest.IsolatedAsyncioTestCase):
                 c._config, c._detector = None, None
                 runner = runner_cls()
                 runner.session, runner.control = session,c
+                # Exercise the installed start() hook, before any append or
+                # later session.update. The real managed buffer lifecycle is
+                # independently tested in test_managed_streaming_asr_head.
+                prepare = Mock()
+                audio_buffer = Box(schedule_preconnect=prepare) if route == "managed-api" else Box()
+                runner.model_state = c._ctx.model_state = Box(audio_buffer=audio_buffer)
                 runner.tool_calls, runner.out = Box(set_scheduler=Mock()),Box(projector=None)
                 runner._run = worker
                 events=[]
-                runner.emit = lambda internal: events.extend(
-                    e.to_realtime() for e in projector["project_internal_event"](runner.out.projector, internal)
-                )
+                def emit(internal):
+                    # Verify it is scheduled before readiness is returned.
+                    if route == "managed-api" and not failure:
+                        prepare.assert_called_once_with(runner)
+                    else:
+                        prepare.assert_not_called()
+                    events.extend(e.to_realtime() for e in projector["project_internal_event"](runner.out.projector, internal))
+                runner.emit = emit
                 runner.start()
                 await runner._worker
                 self.assertEqual([e["type"] for e in events], ["session.created","session.updated"])
