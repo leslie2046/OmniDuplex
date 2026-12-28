@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 SUPPORTED_MODELS = {"cascade", "aura"}
 SEMANTIC_APP_POLICY = "semantic_interrupt"
+TEXT_POLICY = "omniduplex_text_overlap"
 SEMANTIC_WIRE_FIELD = "omniduplex_semantic_interrupt"
 
 
@@ -192,6 +193,7 @@ class SessionPolicy:
         self.app_semantic = self.defaults.overlap_policy == SEMANTIC_APP_POLICY
         self.semantic_turn = None
         self.semantic_sdk_text = False
+        self.text_policy = None
         if self.app_semantic:
             # The app enum is not a Native overlap-policy value.
             self.values.pop("overlap_policy")
@@ -208,7 +210,9 @@ class SessionPolicy:
                 raise ValueError("invalid_input_modalities")
             self.input_modalities = ["text"] if modes == ["text"] else ["text", "audio"]
         if self.input_modalities == ["text"]:
-            if session.get("turn_detection") is not None or "overlap_policy" in session:
+            if session.get("turn_detection") is not None or (
+                    "overlap_policy" in session and (self.initialized or session["overlap_policy"] not in
+                                                     ("barge_in_on_speech", "listen_only", SEMANTIC_APP_POLICY))):
                 raise ValueError("text_input_only")
             if not self.initialized:
                 session["turn_detection"] = None
@@ -217,7 +221,7 @@ class SessionPolicy:
             self.app_semantic = True
             self.values.pop("overlap_policy", None)
             session.pop("overlap_policy")
-        if self.sdk_semantic:
+        if self.sdk_semantic and self.input_modalities != ["text"]:
             outputs = session.get("modalities", ["text", "audio"])
             if not isinstance(outputs, list) or "audio" not in outputs:
                 raise ValueError("invalid_semantic_interrupt")
@@ -326,20 +330,33 @@ class SessionPolicy:
                 if not playground_text_input and session.get("modalities") != ["text"]:
                     raise ValueError("turn_detection_locked")
 
-        # Text-only input has nothing to interrupt. Realtime SDK clients using
-        # pure text retain the established explicit-null/text-only convention.
-        if app_semantic:
-            text_session = (first and self.input_modalities is None and session.get("turn_detection", {}) is None
-                            and (playground_text_input or session.get("modalities") == ["text"]))
-            if text_session:
-                self.semantic_sdk_text = not playground_text_input
-                app_semantic = False
-            else:
-                if (not semantic_route or session.get("turn_detection", {}) is None
-                        or (not first and "modalities" in session and "audio" not in session["modalities"])):
+        # A null detector disables the microphone path, not text interruption.
+        # Keep Native VAD off. Carry the authenticated strategy separately,
+        # since Native always normalizes a null detector to listen_only.
+        if first and self.model == "cascade" and (playground_text_input or self.input_modalities == ["text"]
+                or (session.get("turn_detection", {}) is None and self.input_modalities is None)):
+            self.text_policy = session.get("overlap_policy", self.defaults.overlap_policy)
+            if self.sdk_semantic:
+                self.text_policy = SEMANTIC_APP_POLICY
+            if self.text_policy == SEMANTIC_APP_POLICY:
+                if not semantic_route:
                     raise ValueError("semantic_interrupt_route_unavailable")
-                if self.semantic_turn is not None and "turn_detection" not in session:
-                    session["turn_detection"] = dict(self.semantic_turn)
+                self.semantic_sdk_text = not playground_text_input and self.input_modalities is None
+        if self.text_policy is not None:
+            if (self.text_policy not in ("listen_only", "barge_in_on_speech", SEMANTIC_APP_POLICY)
+                    or session.get("turn_detection") is not None
+                    or session.get("playback_commit_policy", "ack_only") != "ack_only"
+                    or (not first and requested_overlap not in (None, self.text_policy))):
+                raise ValueError("invalid_text_overlap")
+            session.update(turn_detection=None, overlap_policy="listen_only", playback_commit_policy="ack_only")
+            session.setdefault("extra_body", {})[TEXT_POLICY] = self.text_policy
+            app_semantic = False
+        if app_semantic:
+            if (not semantic_route or session.get("turn_detection", {}) is None
+                    or (not first and "modalities" in session and "audio" not in session["modalities"])):
+                raise ValueError("semantic_interrupt_route_unavailable")
+            if self.semantic_turn is not None and "turn_detection" not in session:
+                session["turn_detection"] = dict(self.semantic_turn)
 
         # Preserve explicit text sessions; never enable the camera implicitly.
         if session.get("turn_detection", {}) is not None or self.input_modalities == ["text"]:

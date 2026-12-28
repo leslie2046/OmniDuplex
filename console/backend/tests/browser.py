@@ -20,6 +20,7 @@ from websockets.sync.server import serve
 from app.access import now
 from app.models import ApiKey, Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from app.playground_modes import NATIVE_CAPABLE, NATIVE_ID
+from app.session_defaults import TEXT_POLICY
 
 root = Path(__file__).resolve().parents[2]
 history_only = sys.argv[1:] == ["--platform-history"]
@@ -106,6 +107,8 @@ def realtime_fixture(ws):
             session = event['session']
             if NATIVE_ID in session.get('metadata', {}):
                 session[NATIVE_CAPABLE] = True
+            if policy := session.get('extra_body', {}).get(TEXT_POLICY):
+                session['text_overlap_policy'] = policy
             ws.send(json.dumps({'type': 'session.updated', 'session': session}))
         elif event['type'] == 'conversation.item.create':
             input_id = event['item']['id']

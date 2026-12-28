@@ -107,6 +107,28 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 公开保证。Gateway 仍依现有 Native 能力和授权过滤，不能将上游的完整事件字典当作
 公开 SDK 合约。新事件应增加权限、生产者、消费者、关联 ID、终止语义和测试后再列入此文档。
 
+## 文字打断
+
+全级联（Cascade）的普通文字消息和语音输入遵循同一应用打断策略。发送带唯一 `item.id` 的用户 `conversation.item.create`（内容为 `input_text`），再发送一次 `response.create`。没有正在生成或尚未播完的回复时，直接走原文字请求路径。播放期间无需先清空音频、取消回复或伪造播放回执。直接播报仍使用下节的独立协议。
+
+仅文字输入可在允许覆盖的应用首次更新时指定 `input_modalities: ["text"]`，保留 `turn_detection: null`。可沿用应用策略，或在允许覆盖时同次指定 `overlap_policy`。使用语音输出时按实际播放进度发送 `playback.ack`，包括尾包。等待 `session.updated` 确认再发送。仅文字输入配置了明确策略时，网关校验新版 Head 的 `session.text_overlap_policy` 并回显生效的 `session.overlap_policy`。未确认时拒绝建连。语音＋文字输入沿用原有语音策略协商。
+
+- 立即打断（`barge_in_on_speech`）收到已提交的文字后立即中断旧回复并回答。
+- 播放期间聆听（`listen_only`）等待旧回复生成结束、任务退出和实际播放完成，再自动回答。单独收到 `response.done` 不代表客户端已播完。
+- 语义打断（`semantic_interrupt`）将完整文字交给打断判断器和回复判断器并行判断。文字不经 ASR、VAD 或麦克风降音。仅要求停止时可以停止但不回答，附和时可继续播放且不回答，明确要求稍后回答时可排队。判断超过 1 秒、不可用或结果不确定时保留输入，按聆听策略等待。
+
+通过 `overlap.decision.metadata.input_item_id` 关联本次输入，`metadata.response_id` 标记之前的回复。只对关联的消息更新状态。使用以下 `reason` 区分处理结果。
+
+| reason | 客户端处理 |
+| --- | --- |
+| `text_judging` | 等待判定，保留新草稿 |
+| `text_queued`、`text_fallback` | 继续播放并正常确认，等待服务端放行 |
+| `text_interrupt`、`text_released` | 按原协议处理旧回复的取消或清空，等待新 `response.created` |
+| `text_stop`、`text_listen` | 分别为停止或继续，本次无需等待新回复，用户消息保留 |
+| `text_cancelled` | 排队期间输入被删除或待答集合改变，原请求不再自动生成 |
+
+判断和排队期间每次只保留一组待答输入。重复的 `response.create` 不会重复提交。客户端应等到新回复开始或本次无需回复再发送下一条，避免在等待中改变待答消息集合。收到旧版本的 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
+
 ## 文字播报
 
 全级联客户端先用应用密钥或 Playground 票据建立连接，配置语音输出、24 kHz PCM16 和

@@ -44,6 +44,7 @@ from omniduplex_native.api_tts_routes import (
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
 from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
+from omniduplex_native.semantic_interrupt_text import TEXT_POLICY
 from omniduplex_native.semantic_interrupt_runner import FIELD as SEMANTIC_FIELD, RUNTIME as SEMANTIC_RUNTIME
 from omniduplex_native.patch_console_output_modes import METADATA_ID, RUNTIME as CONSOLE_OUTPUT_RUNTIME
 
@@ -408,14 +409,23 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         playground_output = isinstance(metadata, dict) and isinstance(metadata.get(METADATA_ID), str)
         if SEMANTIC_FIELD in extra and type(extra[SEMANTIC_FIELD]) is not bool:
             raise DuplexRuntimeConfigError("Invalid semantic interrupt preference")
-        if extra.get(SEMANTIC_FIELD) is True:
+        typed = extra.get(TEXT_POLICY)
+        if typed is not None:
+            if (typed not in ("semantic_interrupt", "barge_in_on_speech", "listen_only")
+                    or extra.get("realtime_turn_detection") is not None or extra.get(SEMANTIC_FIELD)
+                    or config.overlap_policy != "listen_only" or config.playback_commit_policy != "ack_only"):
+                raise DuplexRuntimeConfigError("Invalid text overlap policy")
+            updated[TEXT_POLICY] = typed
+        else:
+            updated.pop(TEXT_POLICY, None)
+        if extra.get(SEMANTIC_FIELD) is True or typed == "semantic_interrupt":
             turn = extra.get("realtime_turn_detection")
             text_playground_output = playground_output and tuple(config.resolved_modalities) == ("text",)
             if (self.streaming_asr or self.semantic_judge_stage is None
                     or config.overlap_policy != "listen_only" or config.playback_commit_policy != "ack_only"
-                    or ("audio" not in config.resolved_modalities and not text_playground_output)
+                    or (not typed and "audio" not in config.resolved_modalities and not text_playground_output)
                     or extra.get("clock") == "input"
-                    or not isinstance(turn, dict) or turn.get("create_response") is not True):
+                    or (not typed and (not isinstance(turn, dict) or turn.get("create_response") is not True))):
                 raise DuplexRuntimeConfigError("Semantic interrupt is unavailable for this Cascade session")
             if self.semantic_judge_spec is None:
                 self.semantic_judge_config = resolve_judge_config(self.semantic_judge_stage)
@@ -423,6 +433,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 if spec.format != "chat_yes_no":
                     raise DuplexRuntimeConfigError("Semantic interrupt requires a chat_yes_no Judge")
                 self.semantic_judge_spec = spec
+        if extra.get(SEMANTIC_FIELD) is True:
             updated[SEMANTIC_RUNTIME] = True
         else:
             updated.pop(SEMANTIC_RUNTIME, None)
@@ -503,11 +514,23 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         options = self.semantic_judge_spec.options
         return str(options.get("accept_label", "YES")), str(options.get("reject_label", "NO"))
 
-    def semantic_judge_prompt(self, transcript, history, *, capture=False):
+    def semantic_judge_prompt(self, transcript, history, *, capture=False, typed=False):
         history = [{"role": role, "content": text} for role, text in duplex_text_history(history)
                    if role in ("user", "assistant") and text.strip()]
         captured = [] if capture else None
-        prompt = _chat_prompt(self.semantic_judge_spec, contextual_transcript(transcript, history),
+        spec = self.semantic_judge_spec
+        if typed:
+            # The deployed voice Judge normally treats every command as YES.
+            # A playback-only request needs no additional assistant utterance.
+            from vllm_omni.engine.duplex.response_judge import DEFAULT_CHAT_SYSTEM_PROMPT
+            options = dict(spec.options)
+            _, no = self.semantic_judge_labels()
+            options["system_prompt"] = str(options.get("system_prompt", DEFAULT_CHAT_SYSTEM_PROMPT)) + (
+                f"\n当前输入为已发送的完整文字。仅要求暂停或停止当前播报（例如‘等一下’）且没有其他请求时输出 {no}。"
+                "要求稍后回答的问题仍需回应。"
+            )
+            spec = JudgeSpec(spec.format, options)
+        prompt = _chat_prompt(spec, contextual_transcript(transcript, history),
                               self.semantic_judge_config,
                               **({"stage_io_capture": captured} if capture else {}))
         if captured:

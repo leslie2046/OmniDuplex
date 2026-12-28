@@ -25,7 +25,7 @@ test.beforeEach(async({page})=>{
   })
 })
 
-function transport() {
+function transport(autoReply=true) {
   const received:any[]=[]
   let emit=(_e:object)=>{}
   let end=(_code:number,_reason:string)=>{}
@@ -46,7 +46,7 @@ function transport() {
           if(autoStart)emit(playgroundOpened(e))
         }
         if(e.type==='conversation.item.create')currentInput=e.item.id
-        if(e.type==='response.create'){
+        if(autoReply&&e.type==='response.create'){
           const id='reply-'+(++turns)
           emit({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:currentInput}}}})
           emit({type:audio?'response.output_audio_transcript.delta':'response.output_text.delta',response_id:id,delta:'回答 '+turns})
@@ -131,6 +131,7 @@ for (const startsWithAudio of [true,false])
       defaults:{allow_override:true,tts_speaker:'Vivian',tts_instruct:'自然朗读'}}}))
     await page.goto('/playground')
     await selectPlaygroundText(page)
+    await page.getByRole('tab',{name:'会话参数'}).click()
     await page.getByRole('button',{name:'调整',exact:true}).click()
     const dialog=page.getByRole('dialog',{name:'调整会话参数'})
     await dialog.locator('summary').filter({hasText:'语音合成'}).click()
@@ -631,4 +632,68 @@ test('未协商文字播报能力时保持输入草稿且不能发送播报',asy
   await expect(page.getByRole('button',{name:'发送文字'})).toBeEnabled()
   await expect(draft).toHaveValue('普通消息')
   expect(upstream.frames('speech_text_buffer.append')).toHaveLength(0)
+})
+
+for(const mode of ['voice','text']){
+  test(mode+' 生成或播放期间发文字，排队不重复发送，保留下一条草稿',async({page})=>{
+    const upstream=transport(false)
+    await upstream.install(page)
+    await page.goto('/playground')
+    if(mode==='text')await selectPlaygroundText(page)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    const input=page.getByRole('textbox',{name:'输入消息'})
+    const send=page.getByRole('button',{name:'发送文字'})
+    await input.fill('第一问')
+    await send.click()
+    await expect.poll(()=>upstream.frames('response.create').length).toBe(1)
+    upstream.emit({type:'response.created',response:{id:'old'}})
+    upstream.emit({type:'response.output_audio.delta',response_id:'old',sample_rate_hz:24000,delta:longPcm})
+    const done={type:'response.done',response:{id:'old',status:'completed'}}
+    if(mode==='text')upstream.emit(done)
+    await input.fill('请说完后介绍交通。😊')
+    await send.click()
+    await expect.poll(()=>upstream.frames('response.create').length).toBe(2)
+    const item=upstream.frames('conversation.item.create')[1].item
+    expect(item.content[0].text).toBe('请说完后介绍交通。😊')
+    const decision=(reason:string,id=item.id)=>upstream.emit({type:'overlap.decision',reason,metadata:{input_item_id:id}})
+    decision('text_judging')
+    await expect(page.getByText('已收到，正在判断是否打断…')).toBeVisible()
+    await input.fill('保留的草稿')
+    decision('text_queued')
+    if(mode==='voice')upstream.emit(done)
+    decision('text_stop','other')
+    await expect(page.getByText('已收到，当前回复播完后继续。')).toBeVisible()
+    await expect(send).toBeDisabled()
+    await input.press('Enter')
+    await expect(input).toHaveValue('保留的草稿')
+    decision('text_released')
+    upstream.emit({type:'response.created',response:{id:'answer'}})
+    await expect(send).toBeEnabled()
+    await expect(input).toHaveValue('保留的草稿')
+    expect(upstream.frames('conversation.item.create')).toHaveLength(2)
+    expect(upstream.frames('response.create')).toHaveLength(2)
+  })
+}
+
+test('无需回答或旧服务拒绝时释放输入，不重发，不断开',async({page})=>{
+  const upstream=transport(false)
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const input=page.getByRole('textbox',{name:'输入消息'})
+  const send=page.getByRole('button',{name:'发送文字'})
+  let count=0
+  for(const reason of ['text_listen','text_stop','response_already_active']){
+    await input.fill('测试')
+    await send.click()
+    count++
+    await expect.poll(()=>upstream.frames('response.create').length).toBe(count)
+    const id=upstream.frames('conversation.item.create').at(-1).item.id
+    upstream.emit(reason==='response_already_active'?{type:'error',error:{code:reason}}:
+      {type:'overlap.decision',reason,metadata:{input_item_id:id}})
+    await input.fill('还可继续')
+    await expect(send).toBeEnabled()
+  }
+  expect(upstream.frames('response.create')).toHaveLength(3)
 })

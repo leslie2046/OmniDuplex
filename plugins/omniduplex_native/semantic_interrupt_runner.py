@@ -8,6 +8,7 @@ from .api_asr_routes import ASR_INFO
 from .asr_stream_binding import committed_recognition, forget_item
 from .stage_io import ENABLED, WIRE
 from .semantic_interrupt import Owner
+from .semantic_interrupt_text import TextOverlap, is_text_request
 from .semantic_interrupt_mailbox import SemanticInterruptMailbox
 from .semantic_interrupt_native_port import NativeSemanticProbeStages
 
@@ -60,9 +61,16 @@ class RunnerSemanticInterrupt:
         self.speech = None
         self.stages = None
         self.coord = SemanticInterruptMailbox(self)
+        self.text = TextOverlap(self)
         self.early = None
         self.early_port = None
         self.early_owner = None
+
+    def semantic_enabled(self):
+        return self.r.session.runtime_config.get(RUNTIME) is True
+
+    def post_text(self, turn, interrupt, reply):
+        self._post("semantic_text_verdict", {"turn": turn, "interrupt": interrupt, "reply": reply})
 
     def owner(self):
         return Owner(self.r.session.epoch, self.r.session.config_revision)
@@ -87,6 +95,10 @@ class RunnerSemanticInterrupt:
         self._post("semantic_interrupt_verdict", {"result": result})
 
     def offer_output(self, request_id, *, stage_id, fence, finished, output):
+        if (self.text.ports or is_text_request(request_id)) and self.text.offer(
+            request_id, stage_id=stage_id, fence=fence, finished=finished, output=output,
+        ):
+            return True
         if self.early_port is not None and self.early_port.offer_output(
             request_id, stage_id=stage_id, fence=fence, finished=finished, output=output,
         ):
@@ -96,6 +108,8 @@ class RunnerSemanticInterrupt:
         )
 
     def offer_error(self, request_id):
+        if (self.text.ports or is_text_request(request_id)) and self.text.offer(request_id):
+            return True
         if self.early_port is not None and self.early_port.offer_error(request_id):
             return True
         return self.stages is not None and self.stages.offer_error(request_id)
@@ -135,6 +149,9 @@ class RunnerSemanticInterrupt:
     def _early_history(self, evidence):
         if not self._early_current(evidence.owner):
             return []
+        return self.prompt_history()
+
+    def prompt_history(self):
         session = self.r.session
         history, item_ids = session.history_for_prompt()
         user_ids = tuple(id_ for msg, id_ in zip(history, item_ids, strict=True)

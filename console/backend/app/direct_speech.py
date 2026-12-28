@@ -68,8 +68,9 @@ class SpeechLane:
         self.seen = set()
         self.pending = self.active = None
         self.changed = asyncio.Event()
-        self.generating = self.speaking = self.tools = False
+        self.pending_create = self.speaking = self.tools = False
         self.response = self.item = None
+        self.streaming = False
         self.samples = self.played = 0
         self.ack_time = None
         self.playback = None
@@ -78,7 +79,7 @@ class SpeechLane:
 
     @property
     def busy(self):
-        return (self.active is not None or self.generating or self.speaking or self.tools
+        return (self.active is not None or self.pending_create or self.streaming or self.speaking or self.tools
                 or self.samples > 24 * self.played + 23)
 
     async def error(self, code, key=None, event_id=None):
@@ -171,7 +172,7 @@ class SpeechLane:
                 if self.active.rid:
                     self.active.cancel_sent = self.clock()
         if kind == "response.create":
-            self.generating = True
+            self.pending_create = True
         self.changed.set()
 
     async def observe(self, event, ready):
@@ -215,17 +216,20 @@ class SpeechLane:
                 code = details.get("code")
                 await self.error(code if code in ("speech_busy", "speech_invalid") else "speech_unavailable", job.key)
                 return False
-            if not self.response:
-                self.generating = False
+            if not self.response or details.get("code") == "response_already_active":
+                self.pending_create = False
+        elif kind == "overlap.decision" and event.get("reason") in ("text_stop", "text_listen", "text_cancelled"):
+            self.pending_create = False
         elif kind == "response.listen":
             if not job:
-                self.generating = False
+                self.pending_create = False
         elif kind == "input_audio_buffer.speech_started":
             self.speaking = True
         elif kind in ("input_audio_buffer.speech_stopped", "input_audio_buffer.cleared", "input_audio_buffer.committed"):
             self.speaking = False
         elif kind == "response.created":
-            self.generating = True
+            self.pending_create = False
+            self.streaming = True
             self.response, self.item = rid, None
             self.playback = None
             self.samples = self.played = 0
@@ -242,7 +246,8 @@ class SpeechLane:
                 self.samples += (len(data.rstrip("=")) * 3 // 4) // 2
             self.item = event.get("item_id") or self.item
         elif kind == "response.done" and rid and rid == self.response:
-            self.generating = False
+            # The previous generation may end while another create is queued.
+            self.streaming = False
             self.tools = any(isinstance(i, dict) and i.get("type") == "function_call"
                              for i in response.get("output") or [])
             if response.get("status") != "completed":

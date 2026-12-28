@@ -37,9 +37,14 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                 route = extras.get(ASR_ROUTE_FIELD)
                 if route:
                     session[ASR_ACK_FIELD] = descriptor(route)["route"]
+                if extras.get("omniduplex_text_overlap") and supported[0]:
+                    session["text_overlap_policy"] = extras["omniduplex_text_overlap"]
                 if extras.get(SEMANTIC_INTERRUPT) and supported[0]:
                     session[SEMANTIC_INTERRUPT] = True
                 ws.send(json.dumps({"type": "session.updated", "session": session}))
+            elif event["type"] == "response.create":
+                ws.send(json.dumps({"type":"overlap.decision", "policy":"listen_only", "reason":"text_listen",
+                                    "metadata":{"input_item_id":"typed", "policy":"listen_only"}}))
             else:
                 ws.send(json.dumps(event))
 
@@ -106,7 +111,17 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             ws.send_json({"type":"session.update","session":{"input_modalities":["text"],"modalities":["text","audio"]}})
             ack = ws.receive_json()["session"]
             assert ack["input_modalities"] == ["text"] and "audio" in ack["modalities"]
+            assert ack["text_overlap_policy"] == ack["overlap_policy"] == APP_POLICY
             assert ack.get(SEMANTIC_INTERRUPT) is not True
+            assert "omniduplex_text_overlap" not in json.dumps(ack)
+            ws.send_json({"type":"conversation.item.create", "item":{"type":"message", "role":"user",
+                          "id":"typed", "content":[{"type":"input_text", "text":"嗯嗯"}]}})
+            assert ws.receive_json()["item"]["id"] == "typed"
+            ws.send_json({"type":"response.create"})
+            decision = ws.receive_json()
+            assert decision["reason"] == "text_listen"
+            assert decision["metadata"]["input_item_id"] == "typed"
+            assert decision["policy"] == decision["metadata"]["policy"] == APP_POLICY
             ws.send_json({"type":"input_audio_buffer.append","audio":"AAAA"})
             with pytest.raises(WebSocketDisconnect) as close:
                 ws.receive_json()
@@ -163,6 +178,9 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                 ack = ws.receive_json()
                 assert ack[OPEN_ACK] == {"request_id":PG_ID,"audio":True,"can_update":False}
                 assert (ack["session"].get(SEMANTIC_INTERRUPT) is True) == (mode=="voice")
+                if mode == "text":
+                    assert ack["session"]["text_overlap_policy"] == APP_POLICY
+                    assert received[-1]["session"]["turn_detection"] is None
 
         with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
             ws.send_json({**OPEN,"session":{"modalities":["text"],"turn_detection":None}})
@@ -173,6 +191,11 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             assert close.value.code == 1008
 
         supported[0] = False
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({**OPEN, "session":{"modalities":["text"], "turn_detection":None}})
+            with pytest.raises(WebSocketDisconnect) as close:
+                ws.receive_json()
+            assert close.value.code == 1011
         with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
             count = len(received)
             ws.send_json(OPEN)

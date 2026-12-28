@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Playground · 模型配置标签移至首项</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Playground · 默认显示模型配置</title>
 <!-- 自包含审核稿。以下三个块内联自 OmniDuplex 共享 UI 样式，便于离线查看。 -->
 <style>/* Apply data-theme to the console document root, including portal content. */
 :root {
@@ -228,8 +228,8 @@ details{min-width:0;border-top:1px solid var(--od-line)} summary{min-height:var(
 </section>
 <aside id="settings" class="stack" aria-label="Playground 配置">
 <section class="panel stack">
-<div class="tabs" role="tablist" aria-label="Playground 配置"><button type="button" role="tab" id="tab-model" aria-controls="model" aria-selected="false" tabindex="-1">模型配置</button><button type="button" role="tab" id="tab-session" aria-controls="session" aria-selected="true" tabindex="0">会话参数</button><button type="button" role="tab" id="tab-client" aria-controls="client" aria-selected="false" tabindex="-1">客户端设置</button><button type="button" role="tab" id="tab-tools" aria-controls="tools" aria-selected="false" tabindex="-1">会话工具</button></div>
-<div id="session" class="stack" role="tabpanel" aria-labelledby="tab-session" tabindex="0">
+<div class="tabs" role="tablist" aria-label="Playground 配置"><button type="button" role="tab" id="tab-model" aria-controls="model" aria-selected="true" tabindex="0">模型配置</button><button type="button" role="tab" id="tab-session" aria-controls="session" aria-selected="false" tabindex="-1">会话参数</button><button type="button" role="tab" id="tab-client" aria-controls="client" aria-selected="false" tabindex="-1">客户端设置</button><button type="button" role="tab" id="tab-tools" aria-controls="tools" aria-selected="false" tabindex="-1">会话工具</button></div>
+<div id="session" class="stack" role="tabpanel" aria-labelledby="tab-session" tabindex="0" hidden>
 <div class="between"><h2>会话参数</h2><button type="button" class="linkbtn" id="adjust"><i data-icon="SlidersHorizontal"></i>调整</button></div>
 <div class="notice" id="scope">调整只用于下次调试连接，不改应用默认值。</div>
 
@@ -253,12 +253,12 @@ details{min-width:0;border-top:1px solid var(--od-line)} summary{min-height:var(
 <tr><th scope="row">P3 等待上限</th><td data-preset="none">不适用</td><td data-preset="balanced">400 ms</td><td data-preset="stable">600 ms</td></tr>
 <tr><th scope="row">P4 自适应</th><td data-preset="none">关</td><td data-preset="balanced">开</td><td data-preset="stable">开</td></tr></tbody></table><small>P1、P2 是攒够的音频时长，不是固定等待；P3 是单次攒包等待上限。不改变首包到达时间。</small></div></details>
 </div>
-<div id="model" class="stack" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden><h2>模型配置</h2><dl class="values routeValues"><dt>推理模式</dt><dd id="modelRoute">全级联</dd><dt>语音识别</dt><dd id="asrModel">本地ASR/Qwen3-ASR-1.7B</dd><dt>语言模型</dt><dd id="llmModel">本地LLM/Qwen3.5-9B</dd><dt>语音合成</dt><dd id="ttsModel">本地TTS/Qwen3-TTS-12Hz-1.7B-CustomVoice</dd><dt id="judgeModelLabel">响应判定</dt><dd id="judgeModel">本地Judge/Qwen3.5-4B</dd></dl></div>
+<div id="model" class="stack" role="tabpanel" aria-labelledby="tab-model" tabindex="0"><h2>模型配置</h2><dl class="values routeValues"><dt>推理模式</dt><dd id="modelRoute">全级联</dd><dt>语音识别</dt><dd id="asrModel">本地ASR/Qwen3-ASR-1.7B</dd><dt>语言模型</dt><dd id="llmModel">本地LLM/Qwen3.5-9B</dd><dt>语音合成</dt><dd id="ttsModel">本地TTS/Qwen3-TTS-12Hz-1.7B-CustomVoice</dd><dt id="judgeModelLabel">响应判定</dt><dd id="judgeModel">本地Judge/Qwen3.5-4B</dd></dl></div>
 <div id="tools" class="stack" role="tabpanel" aria-labelledby="tab-tools" tabindex="0" hidden><div class="between"><h2>会话工具</h2><span class="muted">应用内授权</span></div><details id="authorized-tools"><summary>已授权工具<small>1 项</small></summary><div class="stack" role="list" aria-label="已授权工具"><div class="toolrow" role="listitem"><strong>知识库检索</strong><small>MCP 示例 · 已授权</small></div></div></details><details><summary>调用限制</summary><div class="stack"><dl class="values"><dt>最大调用轮数</dt><dd>5</dd><dt>结果等待</dt><dd>30 秒</dd></dl><small>显示应用配置，不修改授权或网关独立限制。</small></div></details></div></section>
 </aside></div>
 <section class="review" aria-label="原型说明"><div class="between"><h3>原型体验</h3><small>离线演示，不请求麦克风或推理服务</small></div>
 <div class="tools"><label class="check"><input type="checkbox" id="lock">模拟应用禁止覆盖</label><label class="check"><input type="checkbox" id="api">模拟 API TTS</label><label class="check"><input type="checkbox" id="apiAsr">模拟标准 API ASR</label><label class="check"><input type="checkbox" id="aura">模拟 AURA 2 / 不支持路由</label><label class="check"><input type="checkbox" id="future" checked>模拟路由支持覆盖</label></div>
-<p class="muted">本次只调整「会话参数 → 调整」内的轮次设置。语音输入、允许客户端覆盖且路由支持时，可选择 VAD / 语义VAD，三档或自定义；只影响下次连接。未确认路由保留应用设置，拒绝或无法确认时不能继续发送音频，不降级、不伪造已生效。勾选模拟项可查看权限、路由和连接锁定；不连麦克风、不执行工具、不写应用。</p><p><a href="#matrixHeading">查看逐项取舍与现有支持 →</a></p></section>
+<p class="muted">首次打开和刷新时选中「模型配置」。切换标签后，收起再展开保留当前选择。</p></section>
 <section class="panel policyPanel" id="matrixPanel" aria-labelledby="matrixHeading">
   <div class="policyIntro"><h2 id="matrixHeading">应用参数逐项决策</h2><p class="muted">直接显示 ≠ 可编辑。仅展示展示当前应用的实际值或明确的未确认状态；不显示只指 Playground 不新增入口，不删除应用设置。</p></div>
   <div class="policyFilters" role="group" aria-label="筛选参数展示策略"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="show" aria-pressed="false">直接显示</button><button type="button" data-filter="fold" aria-pressed="false">折叠</button><button type="button" data-filter="hide" aria-pressed="false">不显示</button></div><small id="matrixCount" role="status">29 组参数</small>
