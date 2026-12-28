@@ -20,7 +20,28 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install pinned Android SDK
-        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+        shell: bash
+        run: |
+          # Runner images are not guaranteed to include sdkmanager or an SDK.
+          # Use Google's command-line tools 12.0 (11076708), not a moving latest.
+          sdk="$RUNNER_TEMP/omniduplex-android-sdk"
+          tools="$RUNNER_TEMP/omniduplex-android-tools.zip"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --location --retry 3 --retry-all-errors \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            --output "$tools"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $tools" | sha256sum --check
+          unzip -q "$tools" -d "$RUNNER_TEMP/omniduplex-android-extract"
+          mv "$RUNNER_TEMP/omniduplex-android-extract/cmdline-tools" "$sdk/cmdline-tools/12.0"
+          manager="$sdk/cmdline-tools/12.0/bin/sdkmanager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          # sdkmanager exits after reading all accepted licenses; yes may see SIGPIPE.
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+          "$manager" --sdk_root="$sdk" --install "platforms;android-35" "build-tools;35.0.0"
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
       - name: Run SDK unit tests and build release AAR
