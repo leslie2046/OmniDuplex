@@ -165,3 +165,7 @@ C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：�
 ```sh
 OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=1 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=5 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-llm-performance.py
 ```
+
+### VAD 判停性能专项
+
+独立的 Native CPU 离线回放复用同一 `.env.test` 的 WAV、语音结束标注和有限预算；在推理主机直接运行 `scripts/realtime-vad-performance.py`，不使用应用 Key 或 Gateway、不请求任何 Provider。也支持从既有在线报告无费抽取端点统计。命令、期望、三档参数、执行资源和测量边界见 [独立 VAD 判停性能专项](REALTIME_PERFORMANCE.md#独立-vad-判停性能专项)。
