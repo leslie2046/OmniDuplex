@@ -1,6 +1,7 @@
 name: Monitor Docker health compatibility
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'scripts/inference-monitor.py'
       - 'scripts/node_agent.py'

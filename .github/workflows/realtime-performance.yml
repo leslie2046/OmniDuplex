@@ -1,6 +1,7 @@
 name: Realtime performance runner
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'scripts/realtime-performance.py'
       - 'scripts/realtime-tts-performance.py'

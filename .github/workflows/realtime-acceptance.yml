@@ -1,6 +1,7 @@
 name: Realtime acceptance runner
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'scripts/realtime-acceptance.py'
       - 'scripts/realtime_acceptance_*.py'
@@ -26,6 +27,7 @@ on:
       - 'plugins/omniduplex_native/patch_provider_turn_failure.py'
       - 'plugins/omniduplex_native/patch_realtime_wire.py'
       - 'Dockerfile.unified'
+      - '.github/ci/**'
       - '.github/workflows/realtime-acceptance.yml'
   pull_request:
     paths: *paths
@@ -56,6 +58,16 @@ jobs:
       # Isolated job: use Console-pinned dependencies, not the Native
       # transport workflow's different Starlette/Uvicorn versions.
       - run: python -m pip install -r console/backend/requirements.txt 'numpy==2.3.5' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
+      - name: Resolve exact upstream source pin
+        id: native_pin
+        run: |
+          pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
+          printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/od-native-pin-packs
+          key: od-native-git-pack-v1-${{ runner.os }}-${{ steps.native_pin.outputs.sha }}
       - name: Verify R01 actual SDK/Gateway/Native/HTTP fixture against exact pin
         env:
           PYTHONPATH: plugins:.
@@ -65,9 +77,6 @@ jobs:
           pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           root=$(mktemp -d)
-          for path in protocol/realtime/events.py protocol/duplex/events.py engine/duplex/realtime_events.py engine/duplex/session/runner.py; do
-            mkdir -p "$root/vllm_omni/$(dirname "$path")"
-            curl --retry 2 --max-time 30 -fsSL "https://raw.githubusercontent.com/vllm-project/vllm-omni/$pin/vllm_omni/$path" > "$root/vllm_omni/$path"
-          done
+          python .github/ci/materialize-native-pin.py "$pin" "$root" "$RUNNER_TEMP/od-native-pin-packs" protocol/realtime/events.py protocol/duplex/events.py engine/duplex/realtime_events.py engine/duplex/session/runner.py
           OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
           python -B -m unittest discover -s tests -p test_realtime_r01_provider_fixture.py -v

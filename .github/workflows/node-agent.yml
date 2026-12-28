@@ -1,6 +1,7 @@
 name: Node Agent
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'scripts/**'
       - 'Dockerfile.node-agent*'
@@ -17,6 +18,7 @@ on:
       - 'tests/test-stages.sh'
       - 'tests/test_build_all.py'
       - 'tests/test_host_lifecycle.py'
+      - '.github/ci/**'
       - '.github/workflows/node-agent.yml'
   pull_request:
     paths: *paths
@@ -28,10 +30,18 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
+      - name: Classify isolated Realtime runner changes (fail full)
+        id: scope
+        env:
+          COMPARE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python .github/ci/node-agent-scope.py
+      - if: steps.scope.outputs.run_agent != 'false'
+        run: |
           python -m unittest discover -s tests -p test_node_agent.py -v
           python -m unittest discover -s tests -p test_host_network.py -v
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
@@ -41,7 +51,8 @@ jobs:
           python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh
           for s in scripts/*.sh; do sh -n "$s"; done
-      - run: |
+      - if: steps.scope.outputs.run_agent != 'false'
+        run: |
           sh scripts/pipeline.sh init
           touch .omniduplex-stage.lock
           CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.pipeline -f docker-compose.node-agent.yml config --quiet
@@ -49,11 +60,13 @@ jobs:
           docker build -f Dockerfile.node-agent -t node-agent-ci .
           docker run --rm --entrypoint docker node-agent-ci compose version
       - name: CPU-only container smoke test
+        if: steps.scope.outputs.run_agent != 'false'
         run: |
           docker run -d --name node-agent-ci --read-only --cap-drop ALL --security-opt no-new-privileges -v node-agent-ci:/state -v "$PWD/deploy/native/node-agent.yaml:/etc/omniduplex/node-agent.yaml:ro" node-agent-ci
           docker exec node-agent-ci python -c 'import time; time.sleep(2)'
           docker exec node-agent-ci python -c 'import urllib.request; from pathlib import Path; token=Path("/state/omniduplex-stages/control/token").read_text().strip(); req=urllib.request.Request("http://127.0.0.1:8187/projects/omniduplex-stages/v1/control/health",headers={"Authorization":"Bearer "+token}); assert urllib.request.urlopen(req,timeout=5).status==200'
       - name: Verify host network namespace and read-only binds
+        if: steps.scope.outputs.run_agent != 'false'
         run: |
           docker run --rm --pid host --read-only --cap-drop ALL --security-opt no-new-privileges \
             --mount type=bind,source=/proc/1/net/dev,target=/run/host-resources/net-dev,readonly \

@@ -1,6 +1,7 @@
 name: Console database backup
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'scripts/console.py'
       - 'scripts/console.sh'
