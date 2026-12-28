@@ -27,7 +27,7 @@ import './playground.css'
 type App = Schema['AppView']
 type RealtimeApp = App & { model: RealtimeModel }
 type Detail = { turn?: Turn; line: Line }
-const settingsTabs=['session','client','model','tools'] as const
+const settingsTabs=['model','session','client','tools'] as const
 type SettingsTab=typeof settingsTabs[number]
 const settingsLabels={session:'会话参数',client:'客户端设置',model:'模型配置',tools:'会话工具'}
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
@@ -239,7 +239,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function navigateSettingsTab(event:KeyboardEvent,active:SettingsTab){
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
     event.preventDefault()
-    const target=event.key==='Home'?'session':event.key==='End'?'tools':settingsTabs[(settingsTabs.indexOf(active)+(event.key==='ArrowRight'?1:settingsTabs.length-1))%settingsTabs.length]
+    const target=event.key==='Home'?settingsTabs[0]:event.key==='End'?'tools':settingsTabs[(settingsTabs.indexOf(active)+(event.key==='ArrowRight'?1:settingsTabs.length-1))%settingsTabs.length]
     setSettingsTab(target)
     event.currentTarget.parentElement?.querySelector<HTMLElement>('#pg-settings-tab-'+target)?.focus()
   }
