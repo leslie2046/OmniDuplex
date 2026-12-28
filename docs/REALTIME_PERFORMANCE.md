@@ -273,3 +273,25 @@ OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_PROFILE=api OD_PERF_CONCURRENCY=5
 ```
 
 对照报告 `connection_state_summary` 中真实 preconnected/fresh/reused 三类以及 warm/cold；不能从轮次顺序推断，报告中无 preconnected 样本也不能声称收益。额外检查后台预连失败率、闲置超时、供应商额度/实际账单；不自动重跑。
+
+## 独立 VAD 判停性能专项
+
+只测试 Native Silero + Smart Turn 及实际批处理状态机，不启动 Realtime 会话、ASR、Judge、LLM/TTS，不向任何供应商发送数据。使用推理服务器当前已启动的 Head 容器内独立 CPU Python 进程（默认 `omniduplex-stages-head-1`，可用 `--container` 指定），严格复用其已安装 Native 代码和本地校验过的固定 ONNX 模型；缺少模型立即停止，不自动下载、不退回其他模型。默认 GPU 不可见。应在无业务的测试窗口运行，独立进程仍会占用该主机 CPU/内存；不会重启服务或修改应用参数。
+
+沿用根目录 `.env.test` 已标注的 16kHz mono PCM16 WAV 与 `OD_PERF_SPEECH_END_SAMPLE`（独占终点样点），以及并发、重复、热身、总轮数和时限。该程序不使用或传输 SDK Key 或 endpoint，不执行真实模型生成。默认预览；显式确认后以下一条命令比较更快/均衡/更耐心三个配置，每档包含自然结束、纯静音和明确为低幅合成噪声的安全用例，共9次回放：
+
+```bash
+OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_CONCURRENCY=1 OD_PERF_REPEATS=1 OD_PERF_WARMUP=0 OD_PERF_MAX_TURNS=9 OD_PERF_MAX_RUN_SECONDS=180 python scripts/realtime-vad-performance.py
+```
+
+三个离线配置分别 300/900、500/1500、1000/3000ms，completion threshold=0.5。检查 actual detector 回读不一致则中止。它们是受控比较，不改变在线应用配置。可用 `--preset balanced` 仅测一档，或添加 `--pause-sample <人类标注的句中未结束样点>`（默认插入600ms静音，`--pause-ms`可指定）验证不误截断；全档加此用例需将预算改为12。插入式停顿不是语义正确率语料库，未触发 Smart Turn 候选不算验证了分类器判定；以真实录音扩充后另行验收。并发上限10；并发、预热、重测均计入 `OD_PERF_MAX_TURNS`，实际运行时限硬截止。若模型文件使用自定义本地目录，可传容器内的 `--silero-path`、`--smart-path`；仍核验固定 SHA256。
+
+报告保存到 `test-results/vad-performance/run-*/report.json`、`turns.csv`、`candidates.csv`，记录输入 SHA256、原/派生夹具标注、Native 代码和模型摘要、三档实际配置、逐案结果、有效并发、馈入落后、每个候选的 Silero 静音起点及触发点（音频样点轴）、Smart Turn executor 排队、真实特征提取和 ONNX inference、回 batcher 的等待（独立单调时钟）、判停位置、完成原因和 append 处理耗时。无候选、无判停或负例不虚构0；P50/P95 仅纳入合格样本，失败和超时不掩盖。自然用例要求一个且仅一个最终判停并在标注语音结束后；静音/合成低幅噪声不应起音或提交。馈入严重落后报告 partial。此报告的 `speech_end_to_endpoint_audio_ms` / `speech_end_to_endpoint_wall_ms` 分别是音频时钟/本地回放时钟，不是在线客户端 TTFA。服务端真正 commit 和事件发送不在独立 Native 检测器中发生，明确 NOT_OBSERVED。
+
+可独立、无新请求地投影用户之前真实 OD-v2 全链路报告中的客户端 speech_end→speech_stopped、speech_stopped→commit 和实际 VAD 回读：
+
+```bash
+python scripts/realtime-vad-performance.py --from-report test-results/performance/run-<实际运行编号>/report.json
+```
+
+只投影既有观测；真实线上候选/Smart Turn 线程池细节和内部事件发出时间在旧报告不可观测，不把离线样本拼给线上请求。比较时还须固定音频和标注、并发、实际应用配置和机器负载；本专项不修改生产 VAD、协议或默认值。
