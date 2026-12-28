@@ -68,6 +68,8 @@ class NativeApiStageClient:
         self.outputs_queue = self._transport.outputs_queue
 
     async def add_request_async(self, request):
+        from omniduplex_native.api_llm_timing import Timing
+        timing=Timing("head")
         info = getattr(request, "additional_information", None)
         entry = getattr(info, "entries", {}).get(REQUEST_KEY)
         raw = getattr(entry, "scalar_data", None)
@@ -80,7 +82,7 @@ class NativeApiStageClient:
         sampling = {k: getattr(params, k, None) for k in (
             "temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty")}
         await self._transport.add_request_async(request.request_id, data["messages"],
-                                                tools=data["tools"], sampling=sampling, route=data.get("route"))
+                                                tools=data["tools"], sampling=sampling, route=data.get("route"),timing=timing)
 
     async def get_output_async(self):
         event = await self._transport.get_output_async()

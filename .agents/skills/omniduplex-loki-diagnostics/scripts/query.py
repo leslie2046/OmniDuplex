@@ -28,6 +28,7 @@ EVENTS = {
     "provider.request.finished": "Provider request finished",
     "provider.request.timing.finished": "API TTS worker phase timing finished",
     "provider.resolver.timing.finished": "API worker resolver phase timing finished",
+    "llm.request.timing.finished": "API LLM request phase timing finished",
     "provider.connection.opened": "Provider connection opened",
     "provider.connection.reused": "Provider connection reused",
     "provider.connection.closed": "Provider connection closed",
@@ -44,7 +45,7 @@ COMPONENTS = ("cascade", "aura", "asr", "llm", "tts") + tuple("stage_" + s for s
 LEVELS = ("INFO", "WARN", "ERROR")
 ERRORS = ("stage_nonzero_exit", "stage_uncaught_error")
 MAX_BYTES = 1024 * 1024
-DETAIL_EVENTS = frozenset(e for e in EVENTS if e.startswith("provider.")) | {"stage.error", "runtime.error"}
+DETAIL_EVENTS = frozenset(e for e in EVENTS if e.startswith("provider.")) | {"stage.error", "runtime.error", "llm.request.timing.finished"}
 ERROR_EVENTS = frozenset({"provider.error", "provider.connection.failed", "stage.error", "runtime.error"})
 RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
 REQUEST_REF = re.compile(r"(?:provider|native)_[0-9a-f]{16}\Z")
@@ -331,6 +332,11 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
                 n = bounded_number(fields.get(key), 0, 2**20 if field == "resolver_body_bytes" else 86_400_000)
                 if n is not None:
                     safe[key] = n
+        if event == "llm.request.timing.finished" and safe.get("service_name") in ("omniduplex-head","omniduplex-llm-api"):
+            for field in ('head_dispatch_ms', 'head_rpc_start_ms', 'head_request_sent_ms', 'head_headers_ms', 'head_first_text_ms', 'head_terminal_ms', 'request_parse_end_ms', 'resolver_start_ms', 'resolver_end_ms', 'pool_start_ms', 'pool_end_ms', 'http_start_ms', 'tcp_start_ms', 'tcp_end_ms', 'tls_start_ms', 'tls_end_ms', 'http_headers_send_start_ms', 'http_request_sent_ms', 'http_headers_ms', 'first_sse_ms', 'first_text_ms', 'provider_terminal_ms', 'drain_end_ms', 'total_ms'):
+                key="omniduplex_llm_"+field
+                n=bounded_number(fields.get(key),0,86_400_000)
+                if n is not None:safe[key]=n
         if event == "provider.resolver.timing.finished" and safe.get("service_name") in ("omniduplex-asr-api", "omniduplex-llm-api"):
             for field in ("cache_wait_start_ms", "cache_wait_end_ms", "http_dispatch_ms",
                           "tcp_start_ms", "tcp_end_ms", "tls_start_ms", "tls_end_ms",

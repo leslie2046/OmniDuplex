@@ -51,6 +51,10 @@ class LokiDeploymentAssetsTest(unittest.TestCase):
                 self.assertIn('"omniduplex.tts_' + field + '"', statements[0])
             for field in otel_logs.RESOLVER_TIMING_FIELDS:
                 self.assertIn('"omniduplex.resolver_' + field + '"', statements[0])
+            from omniduplex_native.api_llm_timing import FIELDS
+            for field in FIELDS:
+                self.assertIn('"omniduplex.llm_' + field + '"', statements[0])
+            self.assertIn('attributes["omniduplex.event"] != "llm.request.timing.finished"',filters[2])
         self.assertEqual(loki["service"]["telemetry"], original["service"]["telemetry"])
         self.assertEqual(set(loki["service"]["pipelines"]), {"logs/native"})
         pipeline = loki["service"]["pipelines"]["logs/native"]

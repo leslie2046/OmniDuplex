@@ -68,7 +68,12 @@ class ResolverTiming:
         from omniduplex_native import otel_logs
         purpose = "prewarm" if PREWARM_LOOKUP.get() else "task"
         self.mark("total_ms")
+        ref={}
+        if self.kind=="llm":
+            from omniduplex_native.api_llm_timing import CURRENT
+            current=CURRENT.get()
+            if current is not None:ref={"request_ref":current.ref}
         logging.getLogger("uvicorn.error").info("API resolver timing %s",
-            json.dumps({"kind": self.kind, "purpose": purpose, "outcome": self.outcome, **self.points}, separators=(",", ":")))
+            json.dumps({"kind": self.kind, "purpose": purpose, "outcome": self.outcome, **ref, **self.points}, separators=(",", ":")))
         otel_logs.emit_detail(self.kind, "provider.resolver.timing.finished", phase=purpose + "_" + self.outcome,
-                              timing=self.points)
+                              timing=self.points,**ref)

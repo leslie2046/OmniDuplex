@@ -19,6 +19,8 @@ from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
 from omniduplex_native.api_managed_routes import ManagedResolver, managed_route, resolver_from_env
+from omniduplex_native.api_llm_http_pool import LLMHTTPPool
+from omniduplex_native.api_llm_timing import Timing, HEADER, CURRENT
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
@@ -44,7 +46,9 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
         async with otel_logs.worker_lifespan("llm")(app):
             async with (resolver.lifespan() if isinstance(resolver, ManagedResolver) else nullcontext(resolver)) as active:
                 app.state.resolver = active
-                yield
+                async with LLMHTTPPool(capacity.limit).lifespan() as pool:
+                    app.state.provider_pool=pool
+                    yield
 
     async def health(request):
         return Response(status_code=204)
@@ -57,6 +61,11 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
             otel_logs.emit("llm", "worker.capacity_rejected")
             return Response(status_code=503)
         observation = metrics.begin()
+        timing=Timing("worker",request.headers.get(HEADER))
+        pool=getattr(request.app.state,"provider_pool",None)
+        def finish_metrics(outcome):
+            observation.finish(outcome)
+            timing.finish(outcome)
         outcome = "cancelled"
         try:
             with observation.phase("request_parse"):
@@ -76,35 +85,54 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                             or (data.get("sampling") is not None and not isinstance(data["sampling"], dict))):
                         raise ValueError
                     messages, tools, sampling = data["messages"], data["tools"], data.get("sampling")
+            timing.mark("request_parse_end_ms")
         except OverflowError:
             capacity.release()
-            observation.finish("too_large")
+            finish_metrics("too_large")
             return Response(status_code=413)
         except (ClientDisconnect, TimeoutError, ValueError, TypeError, KeyError, RecursionError) as exc:
             capacity.release()
-            observation.finish("cancelled" if isinstance(exc, ClientDisconnect) else
+            finish_metrics("cancelled" if isinstance(exc, ClientDisconnect) else
                                "timeout" if isinstance(exc, TimeoutError) else "invalid")
             return Response(status_code=400)
         except BaseException as exc:
             capacity.release()
-            observation.finish("cancelled" if isinstance(exc, asyncio.CancelledError) else "failed")
+            finish_metrics("cancelled" if isinstance(exc, asyncio.CancelledError) else "failed")
             raise
 
         async def events():
             nonlocal outcome
             previous_text = ""
             telemetry = None
+            ticket=None
             try:
                 with observation.phase("route_resolve"):
                     route = data.get("route")
                     if not managed_route(route):
                         raise ApiLLMError("Managed API route required")
-                    selected = await getattr(request.app.state, "resolver", resolver).select(route)
+                    timing.mark("resolver_start_ms")
+                    if pool is not None:ticket=pool.begin(route)
+                    token=CURRENT.set(timing)
+                    try:
+                        selected = await getattr(request.app.state, "resolver", resolver).select(route)
+                    except Exception:
+                        if pool is not None:await pool.invalidate(route)
+                        raise
+                    finally:
+                        CURRENT.reset(token)
+                        timing.mark("resolver_end_ms")
                 telemetry = ProviderObservation("llm", selected, "http",
                                                 private_inputs=(m.get("content") for m in messages if m.get("role") in ("system", "user", "tool")))
+                telemetry.ref=timing.ref
                 telemetry.start()
                 with observation.phase("provider_total"):
-                    async with aclosing(provider_stream(selected, messages, tools=tools, sampling=sampling)) as stream:
+                    # The injected test/alternate provider stream keeps its
+                    # original interface; real adapters share the managed pool.
+                    async with provider_lease(pool if provider_stream is stream_chat else None,
+                                               route,selected,timing,ticket) as client, aclosing(
+                        provider_stream(selected,messages,tools=tools,sampling=sampling,
+                                        **({"client":client,"timing":timing} if provider_stream is stream_chat else {}))
+                    ) as stream:
                         async for output in stream:
                             event = asdict(output)
                             event["text"] = output.text[len(previous_text):]
@@ -142,6 +170,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                     telemetry.exception(exc, phase="provider_stream")
                 yield json.dumps({"error": "Remote LLM request failed"}) + "\n"
             finally:
+                if pool is not None:pool.release_ticket(ticket)
                 if telemetry is not None:
                     telemetry.finish(outcome)
 
@@ -154,7 +183,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                         await self.body_iterator.aclose()
                     finally:
                         capacity.release()
-                        observation.finish(outcome)
+                        finish_metrics(outcome)
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
@@ -168,18 +197,33 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                      lifespan=lifespan)
 
 
-async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
+@asynccontextmanager
+async def provider_lease(pool,route,selected,timing,ticket=None):
+    if pool is None:
+        yield None
+        return
+    timing.mark("pool_start_ms")
+    async with pool.lease(route,selected,ticket) as client:
+        timing.mark("pool_end_ms")
+        yield client
+
+
+async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None, timing=None):
     payload = {"messages": messages, "tools": list(tools), "sampling": sampling}
     if route is not None:
         payload["route"] = route
     text = ""
     # Allow the worker to report its own provider timeout before the socket read expires.
     timeout = httpx.Timeout(endpoint.timeout + 5, connect=3)
+    outcome="failed"
     try:
+        if timing is not None:timing.mark("head_rpc_start_ms")
         async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=endpoint.socket_path),
                                      base_url=INTERNAL_URL, timeout=timeout,
                                      trust_env=False, follow_redirects=False) as client:
-            async with client.stream("POST", "/generate", json=payload) as response:
+            options={"headers":{HEADER:timing.ref},"extensions":{"trace":timing.head_trace}} if timing is not None else {}
+            async with client.stream("POST", "/generate", json=payload,**options) as response:
+                if timing is not None:timing.mark("head_headers_ms")
                 if response.status_code == 503:
                     raise ApiLLMError("API LLM worker capacity exhausted")
                 if response.status_code == 413:
@@ -195,13 +239,23 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
                     event["text"] = text
                     event["tool_calls"] = tuple(event["tool_calls"])
                     output = ApiLLMOutput(**event)
+                    if timing is not None and output.text.strip():timing.mark("head_first_text_ms")
+                    if output.finish_reason is not None:
+                        outcome="success"
+                        if timing is not None:timing.mark("head_terminal_ms")
                     yield output
                     if output.finish_reason is not None:
                         return
+    except (asyncio.CancelledError,GeneratorExit):
+        if outcome!="success":outcome="cancelled"
+        raise
     except httpx.TimeoutException:
+        outcome="timeout"
         raise ApiLLMTimeout("API LLM worker timeout") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
         raise ApiLLMError("API LLM worker unavailable or stream interrupted") from None
+    finally:
+        if timing is not None:timing.finish(outcome)
     raise ApiLLMError("API LLM worker stream ended without completion")
 
 

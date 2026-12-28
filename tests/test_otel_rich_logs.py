@@ -83,7 +83,7 @@ class RichWireTest(unittest.TestCase):
                        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_HEADERS": "",
                        "OTEL_EXPORTER_OTLP_LOGS_HEADERS": ""}
                 with patch.dict(os.environ, env), patch.object(otel_logs, "_sinks", {}):
-                    for component in ("asr", "llm", "tts"):
+                    for component in ("asr", "llm", "tts", "cascade"):
                         self.assertTrue(otel_logs.configure(component))
                     ref = "provider_" + "a"*16
                     otel_logs.emit_detail("asr", "provider.request.started", provider="volcengine", request_ref=ref, transport="websocket")
@@ -96,6 +96,12 @@ class RichWireTest(unittest.TestCase):
                                           phase="task_hit", timing={"cache_wait_end_ms": 0,
                                           "http_dispatch_ms": 1, "body_bytes": 0, "server_lookup_ms": 8,
                                           "server_handler_ms": -1, "private_text": "PRIVATE"})
+                    for component,side in (("llm","worker"),("cascade","head")):
+                        otel_logs.emit_detail(component,"llm.request.timing.finished", phase=side,
+                            request_ref="native_"+"c"*16, outcome="success",reused=True if side=="worker" else None,
+                            timing={"tcp_start_ms":None,"head_dispatch_ms":0,"first_sse_ms":25,
+                                    "first_text_ms":32,"http_headers_ms":-1,"private_text":"PRIVATE"})
+                    otel_logs.emit_detail("tts","llm.request.timing.finished",timing={"first_text_ms":1})
                     otel_logs.emit_detail("tts", "provider.result", result_kind="audio_first", audio_bytes=640,
                                           text="RAW_TTS_AUDIO")
                     otel_logs.emit_detail("tts", "provider.request.finished", provider="volcengine_seed3",
@@ -127,7 +133,7 @@ class RichWireTest(unittest.TestCase):
                                     logging.getLogger("vllm_omni.engine.fixture").exception("Engine core failed\nTraceback: PRIVATE_STACK")
                             finally:
                                 scope.finish()
-                    for component in ("asr", "llm", "tts"):
+                    for component in ("asr", "llm", "tts", "cascade"):
                         otel_logs.shutdown(component)
                     with patch.dict(os.environ, {"OMNI_OTEL_CONTENT_LOGS_ENABLED": "0"}):
                         self.assertTrue(otel_logs.configure("asr"))
@@ -189,6 +195,16 @@ class RichWireTest(unittest.TestCase):
         self.assertEqual(resolver["omniduplex.resolver_server_lookup_ms"], 8)
         self.assertNotIn("omniduplex.resolver_server_handler_ms", resolver)
         self.assertNotIn("PRIVATE", str(resolver))
+        timings=[a for a in records if a.get("omniduplex.event")=="llm.request.timing.finished"]
+        self.assertEqual({a["omniduplex.component"] for a in timings},{"llm","cascade"})
+        self.assertEqual(len(timings),2)
+        for a in timings:
+            self.assertEqual(a["omniduplex.request_ref"],"native_"+"c"*16)
+            self.assertEqual(a["omniduplex.llm_first_text_ms"],32)
+            self.assertEqual(a["omniduplex.llm_head_dispatch_ms"],0)
+            self.assertNotIn("omniduplex.llm_tcp_start_ms",a)
+            self.assertNotIn("omniduplex.llm_http_headers_ms",a)
+            self.assertNotIn("PRIVATE",str(a))
         stage_errors = [a for a in records if a.get("omniduplex.event") == "stage.error"]
         self.assertTrue(all(a["omniduplex.source"] == "vllm_omni" and a["omniduplex.source_line"] > 0
                             for a in stage_errors))

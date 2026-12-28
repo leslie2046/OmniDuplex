@@ -27,10 +27,13 @@ class ApiStageClient:
         self.outputs_queue = asyncio.Queue(maxsize=128)
         self._closed = False
 
-    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None):
+    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None, timing=None):
         options = {"tools": tools, "sampling": sampling}
         if route is not None:
             options["route"] = route
+        if timing is not None:
+            timing.mark("head_dispatch_ms")
+            options["timing"]=timing
         self.start_stream(request_id, messages, **options)
 
     def start_stream(self, request_id, *args, **options):

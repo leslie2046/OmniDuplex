@@ -98,7 +98,7 @@ OMNI_TTS_API_RESOLVE_TOKEN=<tts-resolver-token>
 
 托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。
 
-版本身份使用服务端 HMAC 绑定身份域、供应商/模型版本及实际配置。签名描述不含供应商密钥。Worker 每次重新解析，不缓存凭据；停用、删除、变更或解析失败时拒绝，不回退到其他模型。已发生的上游副作用无法撤销；Gateway 原有持续鉴权会关闭失效会话。解析增加一次私网 HTTP 往返（3 秒上限），真实云 API / GPU 联调、连接池及延迟优化待验证。数据库迁移 0030 保留已有主键并增加固定预置身份和密文字段，公开管理接口仅返回 has_api_key 而非凭据。
+版本身份使用服务端 HMAC 绑定身份域、供应商/模型版本及实际配置。签名描述不含供应商密钥。Worker 每轮仍向 Console 权威校验版本/权限；配置/凭据缓存为进程内有界短租约（默认600秒，见 OMNI_API_RESOLVER_CACHE_TTL_S），命中不重复解密或传回完整凭据。停用、删除、变更或解析失败时拒绝，不回退到其他模型。已发生的上游副作用无法撤销；Gateway 原有持续鉴权会关闭失效会话。解析增加一次私网 HTTP 往返（3 秒上限），真实云 API / GPU 延迟及并发优化效果按实际部署测试。数据库迁移 0030 保留已有主键并增加固定预置身份和密文字段，公开管理接口仅返回 has_api_key 而非凭据。
 
 ## API Worker 运行约束
 
@@ -139,3 +139,10 @@ Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker
 ### 模型参数声明与实际发送
 
 Console 选定模型的 YAML 参数规则（含版本别名、供应商已声明回退及思考模式）用于保存应用配置和 Gateway 显式请求校验。不支持或越界的明确用户参数被拒绝，不静默删除。Native Worker 使用同一打包目录构建模型规则并与实际 API 适配器 wire key 交集验证；无法区分来源的未声明或越界 Stage 隐式默认值不发送，合法值原样保留。供应商必需的协议字段仍按已验证规则补齐。此机制不改变现有上下文预算、路由签名结构、协议端点或凭据。新增规则须验证同时得到 Console 和真实 Worker 支持，而非仅添加名称。
+
+
+### 外部 LLM HTTP 连接复用和分段耗时
+
+LLM Worker 在实际授权任务中复用 HTTP/1.1 Client（OpenAI-compatible、MiniMax Anthropic SSE）。不是凭据缓存，不改变每个实际任务的 Resolver 权威校验，也没有主动预连、空请求或自动重试。签名 route 包含 issuer/provider/model 及版本，更精确地按该 route 和实际 endpoint/provider/model/凭据摘要隔离连接池，单次请求仍新建 auth headers；禁止 cookies、环境代理、重定向，不启用额外 HTTP2。每 Worker 最多8个保留作用域，每作用域空闲连接最多 min(16, Worker capacity)，connect 上限为 Worker capacity，实际请求仍受全 Worker Admission 约束；所有作用域忙时回退原按请求建立连接，不增加队列。HTTPX keepalive 30秒、整个闲置作用域定期回收，作用域最长300秒（正在生成的退役作用域保留至其有限在途任务完成，数量受 Worker 准入上限约束），Worker 停止释放。新版本/同模型新配置或旧 route 真实校验失败后淘汰相应旧作用域；未完成的旧 Resolver 结果不能重填；不改变已授权正在生成的任务及其原取消机制。没有后台主动查权或远程立即撤销 TCP 的承诺，未再次使用的闲置连接由定期回收限制。完整成功的 HTTP body 才可安全复用 socket；明确终态后最多25ms 尝试消费 EOF，失败/被取消/过长尾包关闭响应、不重播；不等待无限尾包。实际服务是否支持 keepalive 取决于供应商。
+
+每个真实请求一条 `API LLM timing` JSON，Head、Worker 用私有 UDS 请求头携带的随机 request_ref 关联（不传上游，非客户端/会话 ID，无授权意义）。Head offsets 从 Native adapter add_request_async 开始：head_dispatch/rpc_start/request_sent/headers/first_text/terminal/total；Worker offsets 从准入开始：request_parse_end、resolver_start/end、pool_start/end（作用域 checkout）、http_start、TCP/TLS start/end、http_headers_send_start/request_sent/http_headers、first_sse/first_text、provider_terminal/drain_end/total。每个进程各自单调时钟；不能跨时钟直接相减。未观察字段 null、HTTP body send 有真实 trace 且未发生 TCP connect 才标 reused=true，未观察则 null；不能把 pool checkout 当 httpcore 内部等待或把 HTTP headers 到首文本全算纯推理。现有 `API resolver timing` 同 request_ref 可关联权威验证、缓存命中等。无新增环境变量、数据库或 UI 变化。

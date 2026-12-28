@@ -44,6 +44,19 @@ class QueryTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", str(safe))
         self.assertNotIn("omniduplex_tts_first_pcm_ms", query.selected_fields(fields, None))
 
+    def test_llm_timing_allowlisted_only(self):
+        fields=dict(service_name="omniduplex-llm-api",omniduplex_event="llm.request.timing.finished",
+                    omniduplex_llm_first_text_ms="25",omniduplex_llm_tcp_start_ms="-1",
+                    omniduplex_llm_private="PRIVATE",omniduplex_request_ref="native_"+"a"*16)
+        safe=query.selected_fields(fields,None,trusted_event=True)
+        self.assertEqual(safe["omniduplex_llm_first_text_ms"],25)
+        self.assertEqual(safe["omniduplex_request_ref"],"native_"+"a"*16)
+        self.assertNotIn("omniduplex_llm_tcp_start_ms",safe)
+        self.assertNotIn("PRIVATE",str(safe))
+        self.assertNotIn("omniduplex_llm_first_text_ms",query.selected_fields(fields,None))
+        fields["service_name"]="omniduplex-tts-api"
+        self.assertNotIn("omniduplex_llm_first_text_ms",query.selected_fields(fields,None,trusted_event=True))
+
     def test_resolver_timing_allowlisted_only(self):
         fields = dict(service_name="omniduplex-asr-api",
                       omniduplex_event="provider.resolver.timing.finished",
