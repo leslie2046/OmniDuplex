@@ -11,6 +11,9 @@ android {
         minSdk = 21
     }
 
+    // Compile the real non-UI Java integration example without putting it in the release AAR.
+    sourceSets.getByName("test").java.srcDir("../examples")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8

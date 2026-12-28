@@ -50,46 +50,41 @@ Android 5.0/5.1 为安装时授权。文本模式无需录音权限。
 当前公共接口使用应用 Key，不提供 SDK 自行签发/刷新应用凭据的能力；不受信任的移动端
 应使用业务方控制的凭据供应/隔离方案，不能把客户端中可提取的长期应用 Key 当作保密边界。
 
-下面是非 UI 的可嵌入 Java 示例。先由宿主获得音频焦点与录音权限；收到 READY
-后在宿主适当线程开始录音。回调不是 UI 线程，界面变更请切至主线程。
+下面是非 UI 的可嵌入 Java 示例：[VoiceExample.java](examples/cc/omniduplex/example/VoiceExample.java)
+（作为 JVM 测试源码实际编译，未打包进 SDK AAR）。先由宿主获得音频焦点与录音权限；
+`connect()` 是异步的，仅发起连接，不代表 READY。示例只在真实 `onState(READY)`
+且 `canSendAudio()` 为 true 时开始麦克风。回调不是 UI 线程，界面变更请切至主线程。
 
 ```java
-import cc.omniduplex.realtime.AndroidRealtimeSession;
-import cc.omniduplex.realtime.RealtimeClient;
+// 复制 VoiceExample.java 到宿主工程，或者使用它展示的 SDK 接入方式。
+import cc.omniduplex.example.VoiceExample;
 
-// context 为宿主 Android Context；key 从可信业务逻辑即时提供，不硬编码。
-AndroidRealtimeSession voice = new AndroidRealtimeSession(
-    context, "wss://your-gateway.example.com",
-    new RealtimeClient.Listener() {
-        @Override public void onState(RealtimeClient.State state) {
-            // READY 后由宿主调用 startMicrophone()；CLOSED 时释放音频焦点。
-        }
-        @Override public void onTranscription(String item, String text, long revision,
-                                               boolean last, boolean discarded) {
-            // ASR partial 是可修订累计快照，替换对应 item 草稿，不拼接。
-        }
-        @Override public void onText(String response, String item, String text,
-                                     boolean audioTranscript, boolean last) {
-            // last=false 追加 delta；last=true 替换为终稿。
-        }
-        @Override public void onResponseDone(String response, String status, String reason) {
-            // completed 是生成完成；播放可能仍在进行。
-        }
-    });
+// context 为宿主 Android Context；key 由可信业务逻辑即时提供，不硬编码。
+// 此时宿主已通过用户操作获得录音权限与音频焦点。
+VoiceExample voice = new VoiceExample(context, "wss://your-gateway.example.com");
+boolean accepted = voice.connect(key, "robot_001");
+// accepted 仅表示本地发起连接，VoiceExample 在 READY 回调内启动麦克风。
+```
 
-RealtimeClient.SessionOptions options = new RealtimeClient.SessionOptions.Builder()
-    .input(RealtimeClient.Input.VOICE_AND_TEXT)
-    .output(RealtimeClient.Output.AUDIO)
-    .overlap(RealtimeClient.Overlap.SEMANTIC)
-    .build();
-voice.client().connect(key, "robot_001", options);
-// 只有 READY 且 canSendAudio() 时调用；没有能力确认不能开始录音。
-voice.startMicrophone();
-// 也可以发送文字、播报、取消本次响应。宿主退出通话时：
-voice.disconnect(); // 先停止麦克风，session.close
-// 不再使用整个 SDK 实例：
+连接就绪时，宿主可以调用：
+
+```java
+String itemId = voice.sendText("你好");
+// 另一次用户操作，等待普通回复生成及播放确认完成后再发起播报。
+// String speechId = voice.speak("欢迎使用 OmniDuplex。");
+```
+
+生命周期结束与上面连接代码分开，由宿主事件触发：
+
+```java
+// 用户挂断：
+voice.disconnect();
+// Activity/Service 销毁或不再使用 SDK 实例：
 voice.close();
 ```
+
+在自己实现监听器时，必须将麦克风启动放入 READY 回调，而不是紧跟 connect()
+调用。断开/销毁后释放音频焦点。
 
 显式 input/overlap 需应用允许客户端覆盖。如果应用锁定配置，省略这两项，
 沿用应用设置；SDK 仍核对协商格式/实际能力。语义打断未确认不回退为立即打断。
@@ -118,9 +113,12 @@ RealtimeClient text = new RealtimeClient("wss://your-gateway.example.com",
     }, null);
 text.connect(key, "device_001", new RealtimeClient.SessionOptions.Builder()
     .input(RealtimeClient.Input.TEXT).output(RealtimeClient.Output.TEXT).build());
-// READY 后：
-String itemId = text.sendText("你好");
+// connect() 是异步的，立即返回并不表示 READY。
 ```
+
+仅在收到 `onState(RealtimeClient.State.READY)` 后，才从后续宿主事件或 READY
+回调调用 `text.sendText("你好")`。退出时另行调用 `text.disconnect()`，不再使用
+实例时调用 `text.close()`。
 
 ## 会话及接口
 
@@ -212,5 +210,5 @@ onError 给出稳定错误码，不返回握手响应体、异常原文或认证
 - 尚需真实 Android 5.0/5.1 与较新设备联调：TLS 证书/密码套件、录音/播放硬件、
   AEC/音频焦点/路由、前后台、低速网络、物理听感、并发及本地/API Provider 组合。
   只有实际 service capability 确认的路由可用，不宣称完整 OpenAI Realtime 兼容。
-- 本 SDK 不附带示例 UI；如果需要独立 Demo App 的交互界面，应先按仓库视觉原型审批
+- 本 SDK 包含编译验证的非 UI Java 消费者示例；如果需要独立 Demo App 的交互界面，应先按仓库视觉原型审批
   规则设计审核。上面的非 UI Java 示例可直接用于现有 Android 应用。

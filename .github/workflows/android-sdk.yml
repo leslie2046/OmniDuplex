@@ -1,6 +1,7 @@
 name: Android SDK
 on:
   push:
+    branches: [main]
     paths: &paths
       - 'sdk/android/**'
       - '.github/workflows/android-sdk.yml'
