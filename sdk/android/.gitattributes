@@ -1,0 +1,3 @@
+gradlew.bat text eol=crlf
+gradlew text eol=lf
+gradle/wrapper/gradle-wrapper.jar binary
