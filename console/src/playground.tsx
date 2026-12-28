@@ -276,7 +276,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const voice=connected&&!textOnly
   const canOverride=defaults?.allow_override===true
   const effective=canOverride?overrides:{}
-  const overlap=(!textOnly?effective.overlap_policy:undefined)??defaults?.overlap_policy
+  const overlap=effective.overlap_policy??defaults?.overlap_policy
   const prompt=instructions??defaults?.instructions??''
   const semantic=!textOnly&&overlap==='semantic_interrupt'
   const auraText=textOnly&&app?.model==='aura'
@@ -295,7 +295,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const speechReason=!app?'应用不可用或无权访问，请重新选择。':!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
     outputMode?.pending||outputMode?.unknown?'等待语音输出确认':!speechEnabled?'当前会话未确认播报能力。':
       lines.some(line=>line.speech?.active)?'已有播报任务':!draft.trim()?'请先输入要播报的文字':''
-  const pendingSend=!connected||waiting||outputMode?.pending||outputMode?.unknown
+  const pendingSend=!connected||(waiting&&app?.model!=='cascade')||outputMode?.pending||outputMode?.unknown
   useEffect(()=>{
     const leave=()=>active.current?.stop()
     window.addEventListener('pagehide',leave)
@@ -336,6 +336,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     }
     const call=new Call({
       waiting:setWaiting,
+      textIgnored:ids=>setLines(previous=>previous.map(line=>
+        line.speaker==='我'&&line.channel==='text'&&line.inputId&&ids.has(line.inputId)?{...line,ignored:true}:line)),
       textNotice:setTextNotice,
       activity:setActivity,
       speechCapability:setSpeechEnabled,
@@ -588,8 +590,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             </Fragment>
             return <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
               <UserMessage line={entry.input}>
-                {!entry.messages.length&&entry.input.inputId&&inputs.get(entry.input.inputId)?.ignored&&
-                  performanceButton(entry.input,entry,'已忽略 · 查看判定耗时')}
+                {!entry.messages.length&&(entry.input.inputId&&inputs.get(entry.input.inputId)?.ignored?
+                  performanceButton(entry.input,entry,'已忽略 · 查看判定耗时'):
+                  entry.input.ignored&&<small>已忽略</small>)}
               </UserMessage>
               {noticeRows(entry.input.id)}
               {turnReplies(entry)}

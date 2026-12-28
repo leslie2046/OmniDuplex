@@ -121,13 +121,15 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 | reason | 客户端处理 |
 | --- | --- |
-| `text_judging` | 等待判定，保留新草稿 |
+| `text_judging` | 等待判定，仍可追加文字 |
 | `text_queued`、`text_fallback` | 继续播放并正常确认，等待服务端放行 |
 | `text_interrupt`、`text_released` | 按原协议处理旧回复的取消或清空，等待新 `response.created` |
 | `text_stop`、`text_listen` | 分别为停止或继续，本次无需等待新回复，用户消息保留 |
 | `text_cancelled` | 排队期间输入被删除或待答集合改变，原请求不再自动生成 |
 
-判断和排队期间每次只保留一组待答输入。重复的 `response.create` 不会重复提交。客户端应等到新回复开始或本次无需回复再发送下一条，避免在等待中改变待答消息集合。收到旧版本的 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
+`text_listen` 表示无需回复，可在对应消息下显示「已忽略」。多条文字一起被忽略时，`metadata.ignored_input_item_ids` 按消息顺序列出本组 ID。单条或旧版服务只返回 `metadata.input_item_id`。迟到的判定只标记原消息，不修改新输入的等待状态。`text_stop` 已执行停止操作，不计为忽略。
+
+判断和排队期间可以继续发送普通文字。每条消息使用新的 `item.id`，按顺序发送对应的 `conversation.item.create` 和一次 `response.create`。若上一组还在等待，新消息会使旧判定失效，最新请求按会话策略一起处理仍未回答的消息。客户端保留各条消息，只用匹配当前输入 ID 的事件更新等待提示。旧请求的 `text_cancelled` 不代表已删除消息，不要重发。收到旧版本的 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
 
 ## 文字播报
 

@@ -73,7 +73,11 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         if session.get("overlap_policy") == "semantic_interrupt" and not sdk_options:
-            raise ValueError("unsupported_options")
+            # Only the gateway-authenticated initial text Playground handshake
+            # can request this override without a microphone VAD configuration.
+            if not (playground_text_input and model == PUBLIC_MODEL and semantic_route
+                    and policy is not None and policy.defaults.allow_override):
+                raise ValueError("unsupported_options")
         extra = session.get("extra_body", {})
         if semantic_allowed and model == PUBLIC_MODEL:
             extra_fields = extra_fields | {SEMANTIC_INTERRUPT}

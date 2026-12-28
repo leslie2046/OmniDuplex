@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground · 打断策略 · 连续发送、文字打断策略与忽略标记 · 已批准</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="playground-conversation-review.css">
+<style>
+header select{width:auto;max-width:46vw}
+.row{flex-wrap:wrap}
+#open svg{width:var(--od-gap);height:var(--od-gap)}
+#open:hover{color:var(--od-link);background:var(--od-selected)}
+#open:disabled{opacity:.45}
+.composer-actions{flex-wrap:wrap;gap:var(--od-space-2)}
+.message small{display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-2)}
+#failure{color:var(--od-muted);min-height:1.6em;padding-inline:var(--od-space-2)}
+#failure[data-error]{color:var(--od-danger)}
+#send:disabled{color:var(--od-muted);background:var(--od-line);border-color:var(--od-line);cursor:not-allowed}
+#send:enabled,#sound{color:var(--od-link);background:var(--od-selected)}
+#send:enabled{background:var(--od-action);color:var(--od-on-action)}
+@media(min-width:721px){.chat-panel{block-size:clamp(34rem,calc(100dvh - var(--od-header) - var(--od-header) - var(--od-space-6) - var(--od-space-6)),52rem)}}
+@media(max-width:720px){.crumb{display:none}header>.row:last-child{margin-left:auto}#scene{max-width:65vw}.studio-config,#toggle{display:none}}
+
+
+.tools-right{margin-left:auto}
+#settings dl{display:grid;grid-template-columns:1fr 1fr;gap:var(--od-space-4)}
+#settings dd{margin:0;text-align:right}
+#settings dt{color:var(--od-muted)}
+@media(max-width:720px){
+.chat-composer{margin:var(--od-space-2);padding:var(--od-space-2)}
+.chat-composer button{padding-inline:var(--od-space-2)}
+.chat-composer .between{gap:var(--od-space-1)}
+.chat-header{padding:var(--od-space-3)}
+.chat-header .ident .ic,.crumb span,#settings{display:none}
+.chat-panel{block-size:max(40rem,calc(100dvh - var(--od-header) - var(--od-header)))}
+.composer-controls{gap:var(--od-space-1)}
+.composer-controls select{max-width:8em}
+}
+</style>
+<body>
+<aside><div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+<small>个人</small><span class="navlink" data-icon="ChartNoAxesCombined">仪表盘</span><span class="navlink on" data-icon="Mic">Playground</span><span class="navlink" data-icon="Blocks">应用</span><span class="navlink" data-icon="Mcp">MCP</span>
+<small>推理管理</small><span class="navlink" data-icon="Workflow">推理服务</span><span class="navlink" data-icon="Cloud">模型供应商</span><span class="navlink" data-icon="Bell">告警中心</span>
+<small>系统管理</small><span class="navlink" data-icon="Users">用户管理</span><span class="navlink" data-icon="ScrollText">审计日志</span><span class="navlink" data-icon="Settings2">系统设置</span></aside>
+<header><div class="row crumb"><span data-icon="PanelLeft">个人</span><span data-icon="ChevronRight"></span>Playground</div>
+<div class="row"><select id="scene" aria-label="原型状态"></select><button class="ghost" id="theme" aria-label="切换主题" data-icon="Moon"></button></div></header>
+<main class="playground-content">
+<div class="between playground-heading"><h1>Playground</h1><button data-icon="SlidersHorizontal" id="toggle">收起配置</button></div>
+<div class="studio">
+<section class="chat-panel">
+<div class="chat-header"><div class="between">
+<div class="ident"><span class="ic" data-icon="Headset"></span><div><strong>出行助手</strong><br><small>全级联 · cascade</small></div></div>
+<div class="row"><span class="dot" id="phase">通话中</span><span data-icon="Terminal"></span></div></div></div>
+<div class="conversation" role="log">
+<div id="turn">
+<div class="utterance user"><span class="speaker-icon" data-icon="UserRound"></span><div class="message"><small>我</small><p class="bubble">明天几点出发比较合适？</p></div></div>
+<div class="utterance assistant"><span class="speaker-icon" data-icon="AudioLines"></span><div class="message"><small>助手</small><p class="bubble">建议早上八点出发，记得带伞。☔</p><div class="message-actions"><span data-icon="Copy"></span><small class="reply-performance" data-icon="Activity">TTFT 260 ms　TTFA 725 ms</small></div></div></div>
+</div>
+<div id="typed-turns"></div>
+</div>
+<div class="chat-composer">
+<textarea aria-describedby="failure" id="draft" rows="2" maxlength="500" placeholder="输入消息…" aria-label="输入消息"></textarea>
+<div class="composer-actions"><div class="composer-controls">
+<button class="negative" id="call" data-icon="PhoneOff">结束通话</button><select disabled aria-label="输入模式"><option>仅文本输入</option></select>
+</div><div class="composer-controls tools-right"><button class="ghost review-icon" aria-label="语音输出" id="sound" data-icon="Volume2"></button><button class="ghost review-icon" aria-label="文字播报" title="文字播报" id="open" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12M3 10h7M3 15h5M3 20h5M13 10l8 5-8 5z"/></svg></button><button class="primary review-icon" aria-label="发送文字" title="发送文字" id="send" data-icon="Send"></button></div></div>
+<small id="failure" role="status"></small><button class="ghost" id="enable" hidden>启用声音</button></div>
+</section>
+<div class="studio-config" id="settings"><section><div class="between"><h2>会话参数</h2><button class="ghost" id="adjust">调整</button></div><small id="hint"></small><h3>轮次与打断</h3><dl><dt>输入方式</dt><dd>仅文本输入</dd><dt>打断策略</dt><dd id="selected">语义打断</dd><dt>轮次检测</dt><dd>不适用</dd></dl><h3>模型配置</h3><small>沿用应用的模型、音色与合成参数。</small></section>
+<section><h2>客户端设置</h2><div class="between">语音输出 <span id="audio">已开启</span></div><div class="between">麦克风 <small>未启用</small></div></section></div>
+</div></main><dialog aria-labelledby="dialogTitle"></dialog>
+
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script>
+const $=s=>document.querySelector(s)
+for(const el of document.querySelectorAll('[data-icon]'))el.insertAdjacentHTML('afterbegin',icons[el.dataset.icon]||'')
+
+const states=["播放中","语义判断","排队","打断回复","仅停止","继续播放","判断超时","播放受阻","服务端忙","纯文本输出","等待回复","已结束","无权访问","已播完"]
+const input=$('#draft')
+input.value='路上大概需要多久？'
+let state
+states.forEach(x=>$('#scene').add(new Option('原型 · '+x,x)))
+function refresh(){
+ const locked=['已结束','无权访问'].includes(state)
+ const ready=input.value.trim()&&!locked
+ $('#send').disabled=!ready
+ $('#open').disabled=!ready||!['已播完','服务端忙','仅停止'].includes(state)
+ $('#send').title=locked?$('#failure').textContent:'发送文字'
+}
+function show(value){
+ state=value
+ $('#scene').value=value
+ const sample=({'语义判断':'说完后介绍一下交通。','排队':'说完后介绍一下交通。','打断回复':'改成下午出发。','仅停止':'等一下。','继续播放':'嗯嗯。','判断超时':'还有别的路线吗？'})[value]
+ if(sample&&!$('#typed-turns article')){
+   $('#typed-turns').innerHTML='<div class="utterance user"><div class="message"><small>我</small><p class="bubble"></p></div></div>'
+   $('#typed-turns p').textContent=sample
+   if(value==='继续播放'){
+     $('#typed-turns .message').insertAdjacentHTML('beforeend','<div class="message-actions"><button class="ghost" aria-label="复制消息">'+icons.Copy+'</button><small>已忽略</small></div>')
+   }
+   input.value='也说说地铁怎么坐。'
+ }else if(!sample&&!$('#typed-turns article')){
+   $('#typed-turns').replaceChildren()
+   if(!input.value)input.value='路上大概需要多久？'
+ }
+ const off=['已结束','无权访问'].includes(value)
+ $('#phase').textContent=location.search.includes('voice')&&!off?'通话中':off?'已结束':'文字会话'
+ $('#phase').className=off?'dot off':'dot'
+ $('#call').innerHTML=off?icons.Phone+'开始通话':icons.PhoneOff+'结束通话'
+ $('#adjust').disabled=value!=='已结束'
+ $('#hint').textContent=off?'仅用于下次调试连接，不改变应用默认值。':'会话已连接，结束通话后可调整。'
+ $('#call').disabled=value==='无权访问'
+ $('#turn').hidden=value==='无权访问'
+ $('#typed-turns').hidden=value==='无权访问'
+ $('#sound').innerHTML=icons[value==='纯文本输出'?'VolumeX':'Volume2']
+ $('#audio').textContent=value==='纯文本输出'?'已关闭':'已开启'
+ $('#enable').hidden=value!=='播放受阻'
+ $('#failure').toggleAttribute('data-error',['服务端忙','无权访问'].includes(value))
+ $('#failure').textContent=({'播放中':'正在播放，可发送文字。','语义判断':'正在判断是否打断，可继续发送。','排队':'已收到，播完后一起回复。可继续发送。','判断超时':'判断超时，当前回复播完后继续。','打断回复':'已打断，正在回复…','仅停止':'已停止播放。','继续播放':'继续播放，可继续发送。','播放受阻':'播放已暂停，请启用声音后继续。','服务端忙':'上一轮尚未结束，本次未生成回复。通话仍保持连接。','等待回复':'正在生成回复，可发送文字。','已结束':'通话已结束，草稿已保留。','无权访问':'应用不可用或无权访问，请重新选择。'})[value]||''
+ refresh()
+}
+function submit(speech){
+ if($(speech?'#open':'#send').disabled)return
+ const msg=document.createElement('article')
+ msg.className='utterance '+(speech?'assistant':'user')
+ msg.innerHTML='<div class="message"><small></small><p class="bubble"></p></div>'
+ msg.querySelector('small').textContent=speech?'助手 · 文字播报':'我'
+ msg.querySelector('p').textContent=input.value
+ $('#typed-turns').append(msg)
+ input.value=''
+ show(speech?'播放中':state==='排队'?'排队':['播放中','等待回复','语义判断'].includes(state)?'语义判断':'等待回复')
+ $('.conversation').scrollTop=$('.conversation').scrollHeight
+}
+$('#scene').onchange=e=>show(e.target.value)
+$('#send').onclick=()=>submit(false)
+$('#open').onclick=()=>submit(true)
+input.oninput=refresh
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit(false)}}
+$('#theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('#theme').innerHTML=icons[dark?'Sun':'Moon']}
+$('#enable').onclick=()=>show('播放中')
+$('#call').onclick=()=>show(state==='已结束'?'已播完':'已结束')
+$('#toggle').onclick=()=>{$('#settings').hidden=!$('#settings').hidden;$('#toggle').textContent=$('#settings').hidden?'展开配置':'收起配置'}
+if(location.search.includes('voice')){
+ $('[aria-label="输入模式"] option').textContent='语音＋文本输入'
+}
+show(states[Number(new URLSearchParams(location.search).get('state'))]||states[0])
+const dlg=$('dialog')
+$('#adjust').onclick=()=>{
+ odDialog(dlg,{title:'调整会话参数',submit:'应用',content:'<small>仅用于下次调试连接，不改变应用默认值。</small><label>打断策略<select id="policy"><option>语义打断</option><option>立即打断</option><option>播放期间聆听</option></select></label><small>文字输入按所选策略处理，无需开启麦克风。</small><details><summary>生成与上下文</summary></details><details><summary>语音合成</summary></details>'})
+ $('#policy').value=$('#selected').textContent
+ dlg.querySelectorAll('[data-do=close]').forEach(b=>b.onclick=()=>dlg.close())
+ dlg.querySelector('form').onsubmit=e=>{e.preventDefault();$('#selected').textContent=$('#policy').value;dlg.close()}
+}
+</script></body></html>

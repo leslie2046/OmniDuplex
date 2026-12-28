@@ -41,7 +41,7 @@ export function turnPreview(view?: View,baseline?:Defaults,override?:TurnOverrid
 }
 const advancedKeys=['top_p','top_k','min_p','presence_penalty','repetition_penalty'] as const
 
-function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,appTTS,semantic,textOnly,onApply,onCancel}:{rules:Partial<Record<Keys,Rule>>;baseline:Defaults;preferences?:View;
+function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,localTTS,appTTS,semantic,textOnly,onApply,onCancel}:{cascade:boolean;rules:Partial<Record<Keys,Rule>>;baseline:Defaults;preferences?:View;
   profile?:Schema['ModelProfile']|null;initial:PlaygroundOverrides;locked:boolean;tts?:TTSChoice;localTTS?:string;appTTS?:TTSValues;
   semantic:boolean;textOnly:boolean;
   onApply:(patch:PlaygroundOverrides)=>void;onCancel:()=>void}) {
@@ -82,7 +82,7 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   const [values,set]=useState<Record<Keys,string>>({
     temperature:String(initial.temperature??baseline.temperature??''),max_tokens:String(initial.max_tokens??baseline.max_tokens??''),
   })
-  const savedOverlap=textOnly||initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
+  const savedOverlap=initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
   const [overlap,setOverlap]=useState<PlaygroundOverrides['overlap_policy']>(savedOverlap??baseline.overlap_policy??undefined)
   const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
   const defaultInstruct=localTtsPrompt(baseline.tts_instruct)
@@ -105,8 +105,7 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
 
   function apply(){
     if(!textOnly&&turnAvailable&&(smartIssue||silenceInvalid)){setInvalid(smartIssue??'结束静音时长须为 32–8000 ms 的整数。');return}
-    const selectedOverlap=textOnly?initial.overlap_policy:overlap
-    const output:PlaygroundOverrides=selectedOverlap&&selectedOverlap!==baseline.overlap_policy?{overlap_policy:selectedOverlap}:{}
+    const output:PlaygroundOverrides=overlap&&overlap!==baseline.overlap_policy?{overlap_policy:overlap}:{}
     if(turnOverride&&(textOnly||turnAvailable))output.turn=turnOverride
     for(const key of keys){
       const rule=rules[key], value=values[key].trim()
@@ -128,11 +127,11 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   }
   return <div className="appForm pgOverrideFields">
     <small>只用于下次调试连接，不改应用默认值。</small>
-    <label>打断策略<Select aria-label="调试打断策略" virtual={false} allowClear disabled={textOnly||locked}
+    <label>打断策略<Select aria-label="调试打断策略" virtual={false} allowClear disabled={locked||textOnly&&!cascade}
       value={overlap} placeholder="沿用应用配置" onChange={setOverlap}
       options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
-        {value:'listen_only',label:'播放期间聆听'}]}/><small>{textOnly?'文字输入沿用现有打断策略。':'文字和语音输入共用打断策略。'}</small></label>
+        {value:'listen_only',label:'播放期间聆听'}]}/><small>{textOnly&&!cascade?'不适用':textOnly?'文字输入按所选策略处理，无需开启麦克风。':'文字和语音输入共用打断策略。'}</small></label>
     {!textOnly&&(turnAvailable&&presets?<div className="pgSettingsSection pgAdvancedBody">
       <label>轮次检测<Select aria-label="调试轮次检测" virtual={false} value={mode} placeholder="沿用应用配置"
         options={[{value:'server_vad',label:'VAD'},{value:'semantic_vad',label:'语义VAD'}]} onChange={chooseMode}/></label>
@@ -191,7 +190,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{!open?null:loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
-    <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,turn:initial.turn,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
+    <Editor cascade={cascade} rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,turn:initial.turn,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
       preferences={preferences} profile={profile} textOnly={textOnly} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }
