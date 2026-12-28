@@ -144,6 +144,7 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None, *, parsed_audi
                 if "model" in obj:
                     obj["model"] = model
                 if isinstance(obj.get("extra_body"), dict):
+                    obj["extra_body"].pop("omniduplex_text_overlap", None)
                     obj["extra_body"].pop(ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ACK_FIELD, None)

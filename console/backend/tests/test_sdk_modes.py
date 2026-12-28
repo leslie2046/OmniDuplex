@@ -35,7 +35,7 @@ def test_options_require_first_unlocked_sdk_update(session):
 
 
 @pytest.mark.parametrize("fields", [
-    {"input_modalities": ["text"]}, {"modalities": ["text"]}, {"turn_detection": None},
+    {"modalities": ["text"]}, {"turn_detection": None},
     {"turn_detection": {"interrupt_response": True}}, {"turn_detection": {"create_response": False}},
     {"audio": {"input": {"turn_detection": None}}}, {"playback_commit_policy": "commit_all_on_done"},
     {"extra_body": {SEMANTIC_INTERRUPT: True}},
@@ -131,3 +131,16 @@ def test_function_registration_does_not_authorize_mcp_configuration():
                    {"tools": [function, {"type": "mcp", "name": "another"}]}):
         with pytest.raises(ValueError):
             update(SessionPolicy("cascade", {}, sdk=True), fields)
+
+@pytest.mark.parametrize("policy", ["barge_in_on_speech", "listen_only", "semantic_interrupt"])
+@pytest.mark.parametrize("override", [False, True])
+def test_text_overlap_is_independent_of_vad(policy, override):
+    settings = SessionPolicy("cascade", {} if override else {"overlap_policy": policy}, sdk=True)
+    wire = update(settings, {"input_modalities": ["text"], **({"overlap_policy": policy} if override else {})})
+    assert wire["turn_detection"] is None
+    assert wire["overlap_policy"] == "listen_only"
+    assert wire["playback_commit_policy"] == "ack_only"
+    assert wire["extra_body"]["omniduplex_text_overlap"] == policy
+    assert update(settings, {"instructions": "next"})["extra_body"]["omniduplex_text_overlap"] == policy
+    with pytest.raises(ValueError):
+        update(SessionPolicy("cascade", {}, sdk=True), {"extra_body": {"omniduplex_text_overlap": policy}})

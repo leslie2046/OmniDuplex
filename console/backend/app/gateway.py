@@ -388,7 +388,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                         await asyncio.wait_for(turn_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
                         return "playground_turn_unconfirmed", 1011
-                if semantic_requested and event["type"] != "session.update":
+                if ((semantic_requested or policy.text_policy) and not semantic_ready.is_set()
+                        and event["type"] != "session.update"):
                     try:
                         await asyncio.wait_for(semantic_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
@@ -515,6 +516,15 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if grant.asr_binding and is_stream_model(grant.asr_binding.model_id) and route_ready.is_set():
                     await send_public(hot.call("download_public_projection",to_public,raw,grant.model),event["type"])
                 continue
+            if event["type"] == "overlap.decision" and str(event.get("reason")).startswith("text_"):
+                # Native's detector policy may be listen_only even when the
+                # negotiated application strategy is semantic or immediate.
+                strategy = policy.text_policy or (SEMANTIC_APP_POLICY if semantic_requested else None)
+                if strategy:
+                    event["policy"] = strategy
+                    if isinstance(event.get("metadata"), dict):
+                        event["metadata"]["policy"] = strategy
+                    raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
@@ -539,6 +549,13 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if shared and (not isinstance(session, dict) or session.get(LLM_ACK_FIELD) != llm_route):
                     return "llm_route_unconfirmed", 1011
                 route_ready.set()
+            if route_update_sent and event["type"] == "session.updated" and policy.text_policy:
+                session = event.get("session")
+                if not isinstance(session, dict) or session.get("text_overlap_policy") != policy.text_policy:
+                    return "semantic_interrupt_unavailable", 1011
+                session["overlap_policy"] = policy.text_policy
+                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                semantic_ready.set()
             if route_update_sent and event["type"] == "session.updated" and semantic_requested:
                 session = event.get("session")
                 if not isinstance(session, dict) or session.get(SEMANTIC_INTERRUPT) is not True:

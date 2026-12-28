@@ -89,6 +89,205 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.bridge = RunnerSemanticInterrupt(self.runner, self.helper,
                                               lambda kind, payload: self.ready.put_nowait((kind, payload)))
 
+    def text_fixture(self, policy):
+        from omniduplex_native.semantic_interrupt_text import TEXT_POLICY
+        s, r = self.session, self.runner
+        s.runtime_config = {TEXT_POLICY: policy}
+        s.config.overlap_policy = "listen_only"
+        s.capabilities.supports_text_only_turn = True
+        s.history_for_prompt = lambda: (({"role": "user", "content": "下一问😊"},), ("typed",))
+        s.user_source_ids_for_items = lambda ids: tuple(7 for _ in ids)
+        s.pending_user_source_ids = Mock(return_value=(7,))
+        s.unanswered_user_items = lambda: len(s.pending_user_source_ids())
+        s.reset_unanswered_user_items = Mock(side_effect=lambda: setattr(s.pending_user_source_ids, "return_value", ()))
+        r.plugin.plugin_id = "omniduplex_cascade"
+        r._background_tasks = set()
+        r.memory = Mock()
+        r.tasks = Box(append_tasks=set())
+        r.model_state.committed_audio_payload = None
+        r._start_response_from_committed_audio = AsyncMock()
+        r._apply_response_create_options = Mock(return_value=None)
+        r._semantic_interrupt = self.bridge
+        self.helper.response_in_progress = lambda s, t: bool(self.bridge.response_id())
+        self.create = {"type": "response.create", "response": {}, "realtime_event_id": "create-1"}
+        return self.bridge.text
+
+    async def test_text_barge_stops_once_before_new_reply(self):
+        text = self.text_fixture("barge_in_on_speech")
+        self.assertTrue(await text.accept(self.create))
+        self.assertEqual(self.events[0], ("cancel", "resp-old"))
+        await text.release()
+        await text.release()
+        self.runner._start_response_from_committed_audio.assert_awaited_once_with(event_id="create-1")
+        self.stage.submit.assert_not_called()
+
+    async def test_text_deleted_while_queued(self):
+        text = self.text_fixture("listen_only")
+        await text.accept(self.create)
+        self.session.pending_user_source_ids.return_value = ()
+        await text.release()
+        self.assertIsNone(text.pending)
+        self.assertEqual(self.events[-1]["reason"], "text_cancelled")
+        self.runner._start_response_from_committed_audio.assert_not_called()
+
+    async def test_text_new_item_cannot_be_consumed_by_an_older_create(self):
+        text = self.text_fixture("listen_only")
+        await text.accept(self.create)
+        self.session.pending_user_source_ids.return_value = (7, 8)
+        self.session.active_response_id = None
+        await text.release()
+        self.assertEqual(self.events[-1]["reason"], "text_cancelled")
+        self.session.reset_unanswered_user_items.assert_not_called()
+        self.runner._start_response_from_committed_audio.assert_not_called()
+
+    async def test_text_timeout_queues_without_stopping(self):
+        text = self.text_fixture("semantic_interrupt")
+        self.runner.ctx.manager.sampling_params_for.return_value[1] = Mock()
+        self.runner.plugin.semantic_judge_prompt = Mock(return_value={})
+        async def hang(op):
+            await asyncio.Event().wait()
+        self.stage.submit.side_effect = hang
+        with (patch("omniduplex_native.semantic_interrupt_text.DEADLINE_S", 0.05),
+              patch("omniduplex_native.semantic_interrupt_text._prompt", return_value={}),
+              self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs):
+            await text.accept(self.create)
+            _, data = await asyncio.wait_for(self.ready.get(), 2)
+        self.assertNotIn("下一问", str(logs.output))
+        await text.decide(**data)
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.session.active_response_id = None
+        await text.release()
+        self.runner._start_response_from_committed_audio.assert_awaited_once()
+
+    async def judge_text(self, stop, reply, *, stale=False):
+        text = self.text_fixture("semantic_interrupt")
+        self.runner.ctx.manager.sampling_params_for.return_value[1] = Mock()
+        self.runner.plugin.semantic_judge_prompt = Mock(return_value={"kind": "reply"})
+        both = asyncio.Event()
+        async def submit(op):
+            c = op.context
+            if self.stage.submit.await_count == 2:
+                both.set()
+            await both.wait()
+            self.assertTrue(self.bridge.offer_output(c.request_id, stage_id=c.stage_id, fence=c.fence,
+                                                    finished=True, output={"stop": stop, "reply": reply}[op.prompt["kind"]]))
+            return c
+        self.stage.submit.side_effect = submit
+        with patch("omniduplex_native.semantic_interrupt_text._prompt", return_value={"kind": "stop"}):
+            self.assertTrue(await text.accept(self.create))
+            self.assertTrue(await text.accept(self.create))
+            self.assertEqual(self.events[0]["reason"], "text_judging")
+            self.assertEqual(self.events[0]["input_item_id"], "typed")
+            kind, data = await asyncio.wait_for(self.ready.get(), 2)
+        self.assertEqual(kind, "semantic_text_verdict")
+        self.assertTrue(both.is_set())
+        self.runner.plugin.semantic_judge_prompt.assert_called_once_with(
+            "下一问😊", ({"role": "user", "content": "下一问😊"},), typed=True)
+        if stale:
+            self.session.epoch += 1
+            self.session.active_response_id = "resp-next"
+        await text.decide(**data)
+        self.assertFalse(text.ports)
+        late = "old.r.auxiliary-semantic-text-" + uuid4().hex
+        self.assertTrue(self.bridge.offer_error(late))
+        self.assertFalse(self.bridge.offer_error("ordinary-response"))
+        await text.release()
+        return text
+
+    async def test_text_immediate_reply(self):
+        await self.judge_text("INTERRUPT", "YES")
+        self.assertIn(("cancel", "resp-old"), self.events)
+        self.runner._start_response_from_committed_audio.assert_awaited_once()
+
+    async def test_text_stop_without_reply(self):
+        await self.judge_text("INTERRUPT", "NO")
+        self.assertIsNone(self.session.active_response_id)
+        self.assertEqual(self.events[-1]["reason"], "text_stop")
+        self.session.reset_unanswered_user_items.assert_called_once()
+        self.runner._start_response_from_committed_audio.assert_not_called()
+
+    async def test_text_keep_without_reply(self):
+        await self.judge_text("KEEP", "NO")
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.assertEqual(self.events[-1]["reason"], "text_listen")
+        self.session.reset_unanswered_user_items.assert_called_once()
+        self.runner._start_response_from_committed_audio.assert_not_called()
+
+    async def test_text_keep_queue(self):
+        text = await self.judge_text("KEEP", "YES")
+        self.assertEqual(self.events[-1]["reason"], "text_queued")
+        self.runner._start_response_from_committed_audio.assert_not_called()
+        self.session.active_response_id = None
+        await text.release()
+        self.runner._start_response_from_committed_audio.assert_awaited_once()
+
+    async def test_text_unknown_or_stale_verdict_cannot_stop_or_discard(self):
+        await self.judge_text("WAIT", "NO")
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.session.reset_unanswered_user_items.assert_not_called()
+
+    async def test_text_stale_verdict(self):
+        await self.judge_text("INTERRUPT", "NO", stale=True)
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertEqual(self.session.active_response_id, "resp-next")
+        self.session.reset_unanswered_user_items.assert_not_called()
+
+    async def test_text_pinned_create_during_playback_and_idle(self):
+        import ast
+        import os
+        from pathlib import Path
+        root = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
+        if not root:
+            self.skipTest("requires patched Native source")
+        path = Path(root) / "engine/duplex/session/runner.py"
+        methods = [node for node in ast.walk(ast.parse(path.read_text()))
+                   if isinstance(node, ast.AsyncFunctionDef) and node.name in
+                   {"_on_commit", "_start_response_from_committed_audio"}]
+        scope = {"helpers": self.helper}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), "exec"), scope)
+        text = self.text_fixture("listen_only")
+        for method in methods:
+            setattr(self.runner, method.name, scope[method.name].__get__(self.runner))
+        self.session.active_response_id = None
+        # Run the actual ACK gate rather than synthesizing a "busy" error.
+        methods = [node for node in ast.parse(path.with_name("helpers.py").read_text()).body
+                   if isinstance(node, ast.FunctionDef) and node.name in
+                   {"assistant_playback_active", "response_in_progress"}]
+        scope.update(DuplexPlaybackCommitPolicy=Box(ACK_ONLY=Box(value="ack_only")),
+                     DuplexEngineSession=object, DuplexSessionTasks=object)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), "helpers.py", "exec"), scope)
+        for method in methods:
+            setattr(self.helper, method.name, scope[method.name])
+        self.runner.tasks.active_response_task = None
+        self.runner.tasks.has_response_bound_append_tasks = lambda: False
+        self.session.config.playback_commit_policy = "ack_only"
+        self.session.playback = Box(sent_ms=2500, committed_ms=1900)
+        await self.runner._on_commit(self.create)
+        self.assertEqual(self.events[-1]["reason"], "text_queued")
+        await text.release()
+        self.session.playback.committed_ms = 2499
+        await text.release()
+        self.session.playback.committed_ms = 2500
+        self.runner.tasks.append_tasks.add("retiring")
+        await text.release()
+        self.runner._start_append.assert_not_called()
+        self.runner.tasks.append_tasks.clear()
+        await text.release()
+        await text.release()
+        self.runner._start_append.assert_awaited_once_with(
+            {"type": "conversation", "_cascade_typed_sources": (7,)},
+            final=True, precreate_response=True, unanswered_source_ids=(7,))
+        self.runner._emit_error.assert_not_called()
+        # Idle input proceeds within the same command, without any extra mailbox or Judge pass.
+        self.session.runtime_config = {RUNTIME: True}
+        self.session.pending_user_source_ids.return_value = (8,)
+        await self.runner._on_commit(self.create)
+        self.assertEqual(self.runner._start_append.await_count, 2)
+        self.stage.submit.assert_not_called()
+        self.assertIsNone(text.pending)
+
     def early_fixture(self):
         from omniduplex_native.semantic_interrupt_runner import EarlyOwner
         self.session.runtime_config[ASR_INFO] = "signed-streaming-route"

@@ -69,6 +69,7 @@ for(const remote of [false,true])test(`应用保存语义打断；锁定时依�
     })
   })
   await page.goto('/playground')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
   await page.getByRole('tab',{name:'客户端设置'}).click()
   const slider=page.getByRole('slider',{name:'降低音量至'})

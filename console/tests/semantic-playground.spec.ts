@@ -23,6 +23,7 @@ test.beforeEach(async({page})=>{
 
 async function chooseSemantic(page:Page) {
   await page.goto('/playground')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await page.getByRole('button',{name:'调整',exact:true}).click()
   const dialog=page.getByRole('dialog')
   const slider=dialog.getByRole('slider',{name:'降低音量至'})
@@ -178,6 +179,7 @@ for(const saved of [false,true])test(`语义打断直接用文本输出开始，
   })
   await page.goto('/playground')
   if(!saved){
+    await page.getByRole('tab',{name:'会话参数'}).click()
     await page.getByRole('button',{name:'调整',exact:true}).click()
     const dialog=page.getByRole('dialog')
     await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
@@ -249,6 +251,7 @@ test('仍可选播放期间聆听；没有降音量选项或新协议字段',asy
     })
   })
   await page.goto('/playground')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await page.getByRole('button',{name:'调整',exact:true}).click()
   const dialog=page.getByRole('dialog')
   const strategy=dialog.getByRole('combobox',{name:'调试打断策略'})
@@ -271,6 +274,7 @@ test('应用禁止覆盖时不能选择语义打断',async({page})=>{
   await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:app.model,
     defaults:{allow_override:false,overlap_policy:'listen_only'}}}))
   await page.goto('/playground')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
   await page.getByRole('tab',{name:'客户端设置'}).click()
   await expect(page.getByRole('slider',{name:'降低音量至'})).toHaveCount(0)
@@ -289,6 +293,7 @@ for(const remote of [false,true])test(`客户端设置降低音量仅在浏览�
     })
   })
   async function choose(){
+    await page.getByRole('tab',{name:'会话参数'}).click()
     await page.getByRole('button',{name:'调整',exact:true}).click()
     const dialog=page.getByRole('dialog')
     await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')

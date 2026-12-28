@@ -82,7 +82,7 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   const [values,set]=useState<Record<Keys,string>>({
     temperature:String(initial.temperature??baseline.temperature??''),max_tokens:String(initial.max_tokens??baseline.max_tokens??''),
   })
-  const savedOverlap=initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
+  const savedOverlap=textOnly||initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
   const [overlap,setOverlap]=useState<PlaygroundOverrides['overlap_policy']>(savedOverlap??baseline.overlap_policy??undefined)
   const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
   const defaultInstruct=localTtsPrompt(baseline.tts_instruct)
@@ -105,7 +105,8 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
 
   function apply(){
     if(!textOnly&&turnAvailable&&(smartIssue||silenceInvalid)){setInvalid(smartIssue??'结束静音时长须为 32–8000 ms 的整数。');return}
-    const output:PlaygroundOverrides=overlap&&overlap!==baseline.overlap_policy?{overlap_policy:overlap}:{}
+    const selectedOverlap=textOnly?initial.overlap_policy:overlap
+    const output:PlaygroundOverrides=selectedOverlap&&selectedOverlap!==baseline.overlap_policy?{overlap_policy:selectedOverlap}:{}
     if(turnOverride&&(textOnly||turnAvailable))output.turn=turnOverride
     for(const key of keys){
       const rule=rules[key], value=values[key].trim()
@@ -131,7 +132,7 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
       value={overlap} placeholder="沿用应用配置" onChange={setOverlap}
       options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
-        {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
+        {value:'listen_only',label:'播放期间聆听'}]}/><small>{textOnly?'文字输入沿用现有打断策略。':'文字和语音输入共用打断策略。'}</small></label>
     {!textOnly&&(turnAvailable&&presets?<div className="pgSettingsSection pgAdvancedBody">
       <label>轮次检测<Select aria-label="调试轮次检测" virtual={false} value={mode} placeholder="沿用应用配置"
         options={[{value:'server_vad',label:'VAD'},{value:'semantic_vad',label:'语义VAD'}]} onChange={chooseMode}/></label>

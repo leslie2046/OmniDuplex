@@ -221,7 +221,7 @@ class CascadeOutputRoute(unittest.TestCase):
                      "ASR_INFO":"asr", "ROUTE_INFO":"llm", "TTS_INFO":"tts",
                      "LOCAL_ASR_PROOF":local_asr.PROOF, "LOCAL_ASR_PARAMETERS":local_asr.PARAMETERS,
                      "local_asr_update":local_asr.update,
-                     "SEMANTIC_FIELD":"semantic", "SEMANTIC_RUNTIME":"semantic_state",
+                     "SEMANTIC_FIELD":"semantic", "SEMANTIC_RUNTIME":"semantic_state", "TEXT_POLICY":"typed",
                      "METADATA_ID":"output_id", "CONSOLE_OUTPUT_RUNTIME":"hot",
                      "TTS_KEYS":keys, "DEFAULT_PROMPT":"default prompt",
                      "api_stage_enabled":lambda _:False, "shared":lambda _:True,
@@ -300,6 +300,21 @@ class CascadeOutputRoute(unittest.TestCase):
         plugin.streaming_asr = True
         with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
             update(plugin, config, {})
+
+        # Typed sessions negotiate the Judge independently of voice VAD.
+        config.extra_body = {"typed":"semantic_interrupt", "realtime_turn_detection":None}
+        with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
+            update(plugin, config, {})
+        plugin.streaming_asr = False
+        plugin.semantic_judge_spec = None
+        result = update(plugin, config, {})
+        self.assertEqual(result["typed"], "semantic_interrupt")
+        self.assertIsNotNone(plugin.semantic_judge_spec)
+        self.assertNotIn("semantic_state", result)
+        for invalid in ({"semantic":True}, {"typed":"other"}, {"realtime_turn_detection":{}}):
+            config.extra_body = {"typed":"semantic_interrupt", **invalid}
+            with self.assertRaisesRegex(ValueError, "Invalid text overlap policy"):
+                update(plugin, config, {})
 
     def test_text_request_finishes_at_llm_without_tts_and_prior_audio_request_is_unchanged(self):
         path = (Path(__file__).resolve().parents[1]

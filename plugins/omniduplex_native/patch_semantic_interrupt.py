@@ -4,6 +4,22 @@ from omniduplex_native.patch_streaming_asr import edit
 RUNNER = "vllm_omni.engine.duplex.session.runner"
 SESSION = "vllm_omni.engine.duplex.session.engine_session"
 EDITS = [
+    ("                self._maybe_release_listen_only_turn()\n",
+     """                self._maybe_release_listen_only_turn()
+                if self._semantic_interrupt.text.pending is not None:
+                    await self._semantic_interrupt.text.release()
+"""),
+    ("            previous_user_items = session.unanswered_user_items()\n",
+     """            if command.item.get("role") == "user" and (prior := self._semantic_interrupt.response_id()):
+                session.reserve_history_item(f"item_{prior}")
+            previous_user_items = session.unanswered_user_items()
+"""),
+    ('            response_payload = event.get("response")\n',
+     """            if (self._semantic_interrupt.text.pending is not None or self._semantic_interrupt.response_id()):
+                if await self._semantic_interrupt.text.accept(event):
+                    return
+            response_payload = event.get("response")
+"""),
     ("        self.memory = SessionMemoryRuntime(self.ctx, post=self._post_memory_event, wake=self._wake_memory)\n",
      """        self.memory = SessionMemoryRuntime(self.ctx, post=self._post_memory_event, wake=self._wake_memory)
         from omniduplex_native.semantic_interrupt_runner import RunnerSemanticInterrupt
@@ -24,6 +40,9 @@ EDITS = [
 """),
     ("    async def _on_internal(self, item: _Internal) -> None:\n",
      """    async def _on_internal(self, item: _Internal) -> None:
+        if item.kind == "semantic_text_verdict":
+            await self._semantic_interrupt.text.decide(**item.payload)
+            return
         if item.kind == "semantic_early_stop_verdict":
             await self._semantic_interrupt.early_stop(item.payload["evidence"])
             return
@@ -93,6 +112,9 @@ EDITS = [
 ACK_EDITS = [
     ("        realtime_tools = _copy_list(extra_body.get(\"realtime_tools\"))\n",
      """        from omniduplex_native.semantic_interrupt_runner import FIELD, RUNTIME
+        from omniduplex_native.semantic_interrupt_text import TEXT_POLICY
+        if TEXT_POLICY in self.runtime_config:
+            payload["text_overlap_policy"] = self.runtime_config[TEXT_POLICY]
         if self.runtime_config.get(RUNTIME) is True:
             payload[FIELD] = True
         realtime_tools = _copy_list(extra_body.get("realtime_tools"))

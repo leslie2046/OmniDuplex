@@ -36,6 +36,8 @@ type Events = {
   gatewayLatency?:(id:string,timing:GatewayLatency)=>void
   level?:(rms:number)=>void
   waiting:(value:boolean)=>void
+  textNotice?:(message:string)=>void
+  activity?:(message:string)=>void
   interruptible?:(value:boolean)=>void
   speaking?:(value:boolean)=>void
   output?:(mode:OutputMode)=>void
@@ -48,6 +50,17 @@ type Events = {
   discardTranscript?:(id:string)=>void
   event?:(direction:'发送'|'接收',type:string,payload:unknown,characters:number,binaryBytes?:number)=>void
 }
+
+const textDecisions=new Map([
+  ['text_judging','已收到，正在判断是否打断…'],
+  ['text_queued','已收到，当前回复播完后继续。'],
+  ['text_fallback','暂时无法判断，当前回复播完后继续。'],
+  ['text_interrupt','已打断，正在回复…'],
+  ['text_stop','已停止播放。'],
+  ['text_listen','已收到，继续播放。'],
+  ['text_cancelled','消息已取消。'],
+  ['text_released','正在回复…'],
+])
 
 const defaultExtraBody={auto_response:false}
 
@@ -274,9 +287,11 @@ export class Call {
 
   sendText(value:string) {
     const text=value.trim()
-    if(!text||!this.ready||this.outputChange||this.outputState?.unknown||this.pendingInput||this.currentResponse||
+    if(!text||!this.ready||this.outputChange||this.outputState?.unknown||
+      (this.pendingInput&&!this.textInFlight)||this.managedResponse||
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
+    this.events.textNotice?.('')
     this.pendingInput=id
     this.textInFlight=undefined
     this.events.inputTiming?.(id,{startedAt:performance.now()})
@@ -286,8 +301,13 @@ export class Call {
     this.send({type:'response.create'})
     this.events.transcript({id,speaker:'我',text,channel:'text',inputId:id},false)
     this.events.waiting(true)
-    this.replyTimeout=window.setTimeout(()=>this.stop('等待回复超时，请重新连接。'),60000)
+    this.armTextTimeout()
     return true
+  }
+
+  private armTextTimeout(){
+    clearTimeout(this.replyTimeout)
+    this.replyTimeout=window.setTimeout(()=>this.stop('等待回复超时，请重新连接。'),60000)
   }
 
   mute(value:boolean) {
@@ -305,7 +325,12 @@ export class Call {
     if(!ids.size)return this.buffer.pendingTarget()
   }
 
-  private syncInterrupt() { this.events.interruptible?.(Boolean(this.interruptTarget())) }
+  private syncInterrupt() {
+    this.events.interruptible?.(Boolean(this.interruptTarget()))
+    const playing=this.playback.size||this.buffer.pendingTarget()
+    this.events.activity?.(!this.ready?'':playing?'正在播放，可发送文字。':
+      this.currentResponse?'正在生成回复，可发送文字。':'')
+  }
 
   private modeId() {
     const h=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
@@ -474,6 +499,19 @@ export class Call {
       if(!task.cancelling&&task.done&&task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
     }
     this.timing.observe(e,received)
+    if(type==='overlap.decision'&&this.pendingInput&&e.metadata?.input_item_id===this.pendingInput){
+      const reason=e.reason??''
+      const notice=textDecisions.get(reason)
+      if(notice){
+        // The old response can keep generating or playing indefinitely. A queued
+        // message only owns a reply timeout after the server releases it.
+        clearTimeout(this.replyTimeout)
+        if(['text_stop','text_listen','text_cancelled'].includes(reason))this.releaseText()
+        if(reason==='text_released')this.armTextTimeout()
+        this.events.textNotice?.(notice)
+        return
+      }
+    }
     if(type==='console.output.error'){
       this.outputReply(undefined,e.request_id)
       return
@@ -551,7 +589,11 @@ export class Call {
     if(type==='response.created'&&id&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
       // Only for releasing the composer on early cancellation before any
       // model event. This lifecycle handle never assigns a message or trace.
-      if(!direct&&this.pendingInput&&!link.conflict&&(!link.inputId||link.inputId===this.pendingInput))this.textInFlight=id
+      if(!direct&&this.pendingInput&&!link.conflict&&(!link.inputId||link.inputId===this.pendingInput)){
+        this.textInFlight=id
+        this.events.textNotice?.('')
+        this.events.waiting(false)
+      }
       this.managedResponse=undefined
       this.buffer.open(id)
       this.currentResponse=id
@@ -559,7 +601,10 @@ export class Call {
     }else if(type==='response.done'&&id){
       this.finishedResponses.add(id)
       if(this.finishedResponses.size>4096)this.finishedResponses.delete(this.finishedResponses.values().next().value!)
-      if(this.textInFlight===id&&e.console_mcp_pending)this.textInFlight=undefined
+      if(this.textInFlight===id&&e.console_mcp_pending){
+        this.textInFlight=undefined
+        this.events.waiting(true)
+      }
       if(e.console_mcp_pending&&e.response?.status==='completed'&&!this.interrupted.has(id))this.managedResponse=id
       if(e.response?.status==='completed'&&!this.interrupted.has(id))this.buffer.done(id)
       else if(recoverableFailed){
@@ -574,6 +619,11 @@ export class Call {
     if(type==='session.closed'||type==='session.expired')
       return this.stop(callDisconnected(e.reason,navigator.onLine===false,this.ready))
     if(type==='error'){
+      if(this.ready&&this.pendingInput&&e.error?.code==='response_already_active'){
+        this.releaseText()
+        this.events.textNotice?.('上一轮尚未结束，本次未生成回复。通话仍保持连接。')
+        return
+      }
       const turnMessage=this.ready?knownTurnFailure(e.error?.code):undefined
       if(turnMessage){this.discardPartials();this.events.turnFailed?.(turnMessage);return}
       return this.stop(knownCallFailure(e.error?.code)??

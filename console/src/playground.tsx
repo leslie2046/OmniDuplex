@@ -235,7 +235,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [playbackPreset,setPlaybackPreset]=useState(loadPlaybackPreset)
   const playbackDiagnostics=useRef<PlaybackDiagnostics|undefined>(undefined)
   const [duckVolume,setDuckVolume]=useState(loadDuckVolume)
-  const [settingsTab,setSettingsTab]=useState<SettingsTab>('session')
+  const [settingsTab,setSettingsTab]=useState<SettingsTab>('model')
   function navigateSettingsTab(event:KeyboardEvent,active:SettingsTab){
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
     event.preventDefault()
@@ -250,6 +250,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [outputNotice,setOutputNotice]=useState('')
   const [soundBlocked,setSoundBlocked]=useState(false)
   const [waiting,setWaiting]=useState(false)
+  const [textNotice,setTextNotice]=useState('')
+  const [activity,setActivity]=useState('')
   const [draft,setDraft]=useState('')
   const draftRevision=useRef(0)
   const speechDraftRevision=useRef<number|undefined>(undefined)
@@ -274,7 +276,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const voice=connected&&!textOnly
   const canOverride=defaults?.allow_override===true
   const effective=canOverride?overrides:{}
-  const overlap=effective.overlap_policy??defaults?.overlap_policy
+  const overlap=(!textOnly?effective.overlap_policy:undefined)??defaults?.overlap_policy
   const prompt=instructions??defaults?.instructions??''
   const semantic=!textOnly&&overlap==='semantic_interrupt'
   const auraText=textOnly&&app?.model==='aura'
@@ -293,7 +295,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const speechReason=!app?'应用不可用或无权访问，请重新选择。':!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
     outputMode?.pending||outputMode?.unknown?'等待语音输出确认':!speechEnabled?'当前会话未确认播报能力。':
       lines.some(line=>line.speech?.active)?'已有播报任务':!draft.trim()?'请先输入要播报的文字':''
-  const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
+  const pendingSend=!connected||waiting||outputMode?.pending||outputMode?.unknown
   useEffect(()=>{
     const leave=()=>active.current?.stop()
     window.addEventListener('pagehide',leave)
@@ -304,6 +306,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function start(){
     if(!app||active.current||incompatible)return
     setWaiting(false)
+    setTextNotice('')
+    setActivity('')
     setActiveTurn(turnOverride)
     setPhase('连接中')
     setMuted(false)
@@ -332,6 +336,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     }
     const call=new Call({
       waiting:setWaiting,
+      textNotice:setTextNotice,
+      activity:setActivity,
       speechCapability:setSpeechEnabled,
       // An explicit rejection before a response starts restores only an untouched draft.
       speechRejected:text=>{
@@ -617,7 +623,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               icon={<Icon name="TextSpeech" size={20}/>} onClick={submitSpeech}/>
             <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
           </div></div>
-          <small className="pgOutputNotice" role="status">{outputMode?.message||outputNotice||
+          <small className="pgOutputNotice" role="status">{outputMode?.message||(connected&&soundBlocked?'播放已暂停，请启用声音后继续。':'')||
+            (connected&&textNotice)||outputNotice||(connected&&!waiting&&activity)||
             (!busy&&incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
               connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
           {soundBlocked&&<Button type="link" onClick={()=>void active.current?.enablePlayback()}>启用声音</Button>}
@@ -638,7 +645,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
           <small>{busy?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。'}</small>
           <div className="pgSettingsSection"><h3>轮次与打断</h3>
-            <dl><dt>打断策略</dt><dd>{textOnly?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
+            <dl><dt>打断策略</dt><dd>{auraText?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
               <dt>轮次检测</dt><dd>{textOnly?'不适用':turn.mode}</dd>
               {!textOnly&&turn.preset&&<><dt>{turn.mode==='VAD'?'结束静音时长':'轮次判停'}</dt><dd>{turn.preset}</dd></>}
             </dl>

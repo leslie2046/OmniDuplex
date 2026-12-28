@@ -75,6 +75,21 @@ class DirectSpeechTests(IsolatedAsyncioTestCase):
         self.assertIsNone(self.lane.active)
         self.assertEqual((await self.upload(seq=0,text="again"))["error"]["code"],"speech_conflict")
 
+    async def test_text_create_and_old_generation_hold_independent_claims(self):
+        await self.receive("response.created", response={"id":"old"})
+        self.lane.client_event({"type":"response.create"})
+        await self.receive("overlap.decision", reason="text_listen")
+        self.assertTrue(self.lane.busy)
+        self.lane.client_event({"type":"response.create"})
+        await self.receive("overlap.decision", reason="text_judging")
+        await self.receive("response.done", response={"id":"old", "status":"completed"})
+        self.assertTrue(self.lane.busy)
+        await self.receive("overlap.decision", reason="text_stop")
+        self.assertFalse(self.lane.busy)
+        self.lane.client_event({"type":"response.create"})
+        await self.receive("error", error={"code":"response_already_active"})
+        self.assertFalse(self.lane.busy)
+
     async def test_authority_and_socket_isolation(self):
         self.assertIsNone(await self.negotiate(supported=False))
         self.assertEqual(await self.negotiate(ready=False), "disabled")
