@@ -1,0 +1,33 @@
+name: Android SDK
+on:
+  push:
+    paths: &paths
+      - 'sdk/android/**'
+      - '.github/workflows/android-sdk.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android SDK
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run SDK unit tests and build release AAR
+        working-directory: sdk/android
+        run: ./gradlew --no-daemon :realtime:testDebugUnitTest :realtime:assembleRelease :realtime:lintRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omniduplex-android-aar
+          path: sdk/android/realtime/build/outputs/aar/realtime-release.aar
+          if-no-files-found: error
