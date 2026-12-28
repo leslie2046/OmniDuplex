@@ -4,6 +4,8 @@ on:
     paths: &paths
       - 'scripts/realtime-performance.py'
       - 'scripts/realtime-tts-performance.py'
+      - 'scripts/realtime-asr-performance.py'
+      - 'tests/test_realtime_asr_performance.py'
       - 'tests/test_realtime_tts_performance.py'
       - 'scripts/realtime_test_config.py'
       - 'tests/test_realtime_test_config.py'
