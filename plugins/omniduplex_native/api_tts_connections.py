@@ -21,6 +21,8 @@ MAX_IDLE = 64
 PRECONNECTED_IDLE_S = 10
 PRECONNECTED_TRANSPORT_S = 5
 MAX_PRECONNECT = 6
+MAX_RETIRING = 16
+RETIRE_TIMEOUT = 1.25
 CLOSED_TTL_S = 120
 MAX_CLOSED = 256
 
@@ -48,7 +50,6 @@ class Lease:
     born: float = 0
     provider: str | None = None
     scope: bytes | None = None
-    pending_preconnect: asyncio.Task | None = None
 
 
 @dataclass
@@ -68,6 +69,8 @@ class SessionConnections:
         self.idle = OrderedDict()
         self.active = {}
         self.preparing = {}
+        self.invalid_preparing = set()
+        self.retiring = {}
         self.closed = OrderedDict()
         self.stopping = False
 
@@ -84,6 +87,68 @@ class SessionConnections:
                 else:
                     observation.emit("provider.connection.closed", phase=reason)
         pool.clear()
+
+    @staticmethod
+    def _abort(ws):
+        # All provider pool entries are websockets asyncio client connections.
+        # Local transport abort is the last resort for an already detached
+        # idle/never-used socket, never a live synthesis.
+        if ws.state is not State.CLOSED:
+            ws.transport.abort()
+
+    def retire(self, session, pool, provider, reason, meta=None):
+        """Own a detached pool exclusively until a bounded graceful close.
+
+        No waiter on the synthesis path. On saturation force-close the
+        discarded transport locally instead of growing tasks or waiting.
+        """
+        if not pool:
+            return
+        sockets = tuple(pool.values())
+        if len(self.retiring) >= MAX_RETIRING or self.stopping:
+            for ws in sockets:
+                self._abort(ws)
+            pool.clear()
+            logger.info("API TTS pool provider=%s action=close reason=%s", provider, reason)
+            return
+
+        async def cleanup():
+            try:
+                async with asyncio.timeout(RETIRE_TIMEOUT):
+                    await self._close(pool, provider, reason, meta)
+            except TimeoutError:
+                logger.warning("API TTS pool provider=%s action=close reason=retire_timeout", provider)
+            finally:
+                for ws in sockets:
+                    self._abort(ws)
+                pool.clear()
+                self.retiring.pop(asyncio.current_task(), None)
+
+        task = asyncio.create_task(cleanup())
+        self.retiring[task] = (session, sockets, pool)
+        def done(task):
+            # If cancelled before the coroutine starts, its finally never
+            # ran. Ensure detached transports are still released.
+            entry = self.retiring.pop(task, None)
+            if entry is not None:
+                _, _, pool = entry
+                for ws in tuple(pool.values()):
+                    self._abort(ws)
+                pool.clear()
+            if not task.cancelled():
+                task.exception()
+        task.add_done_callback(done)
+
+    def retire_socket(self, session, provider, ws, reason, meta):
+        self.retire(session, {provider: ws}, provider, reason, dict(meta))
+
+    def _cancel_preparing(self, session):
+        pending = self.preparing.get(session)
+        if pending is not None:
+            self.invalid_preparing.add(pending)
+            if not pending.cancelling():
+                pending.cancel()
+        return pending
 
     def _forget_closed(self):
         now = self.now()
@@ -102,14 +167,11 @@ class SessionConnections:
             previous.valid = False
         lease = Lease(session, born=self.now())
         active.add(lease)
-        # Foreground starts immediately and performs its own authoritative
-        # resolver check. Cancel a speculative handshake instead of creating
-        # a second upstream socket while it is still being established.
-        pending = self.preparing.get(session)
-        if pending is not None:
-            if not pending.cancelling():
-                pending.cancel()
-            lease.pending_preconnect = pending
+        # Foreground performs its own authoritative check. Irrevocably fence
+        # the speculative task before cancellation; it cannot publish even
+        # if cancellation is suppressed or the foreground finishes quickly.
+        # Keep the task counted in preparing until cleanup completes.
+        self._cancel_preparing(session)
         return lease
 
     def _expired(self, entry):
@@ -130,19 +192,13 @@ class SessionConnections:
 
     async def take(self, lease, provider, scope, *, speculative_scope=None):
         lease.provider, lease.scope = provider, scope
-        if lease.pending_preconnect is not None:
-            # Usually the cancellation has finished during the independent
-            # authorization lookup. Never wait for speculative resolution or
-            # init to succeed; just join its cleanup before opening a socket.
-            await asyncio.gather(lease.pending_preconnect, return_exceptions=True)
-            lease.pending_preconnect = None
         # Pop synchronously before any await to avoid lending the same socket.
         entry = self.idle.pop(lease.session, None) if lease.valid else None
         if entry:
             expected = speculative_scope if entry.meta.get("preconnected_mode") == "transport" else scope
             reason = self._expired(entry) or ("scope_changed" if entry.scope != expected else None)
             if reason:
-                await self._close(entry.pool, entry.provider, reason, entry.meta)
+                self.retire(lease.session, entry.pool, entry.provider, reason, entry.meta)
             else:
                 lease.pool, lease.meta, lease.born = entry.pool, entry.meta, entry.born
                 logger.info("API TTS pool provider=%s action=%s", provider,
@@ -198,7 +254,7 @@ class SessionConnections:
             entry = await prepare()
             if entry is None:
                 return "unsupported"
-            if (self.stopping or session in self.closed or session in self.active
+            if (self.stopping or task in self.invalid_preparing or session in self.closed or session in self.active
                     or session in self.idle or len(self.idle) >= self.max_idle or self._expired(entry)):
                 return "stale"
             self.idle[session] = entry
@@ -209,14 +265,13 @@ class SessionConnections:
                 if entry is not None:
                     await self._close(entry.pool, entry.provider, "preconnect_stale", entry.meta)
             finally:
+                self.invalid_preparing.discard(task)
                 if self.preparing.get(session) is task:
                     self.preparing.pop(session, None)
 
     async def cancel_preconnect(self, session):
-        pending = self.preparing.get(session)
+        pending = self._cancel_preparing(session)
         if pending is not None:
-            if not pending.cancelling():
-                pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         entry = self.idle.get(session)
         if entry is not None and entry.meta.get("preconnected") is True:
@@ -256,8 +311,16 @@ class SessionConnections:
                     await asyncio.gather(*waiters)
             except TimeoutError:
                 logger.warning("API TTS pool action=close reason=cleanup_timeout")
+        # Session shutdown may wait for detached close, foreground checkout
+        # must not. Retired tasks are bounded and abort in their finally.
+        retired = [task for task, (owner, _, _) in self.retiring.items() if owner == session]
+        if retired:
+            await asyncio.gather(*retired, return_exceptions=True)
 
     async def shutdown(self):
         self.stopping = True
         for session in list(set(self.active) | set(self.idle) | set(self.preparing)):
             await self.close_session(session)
+        retired = list(self.retiring)
+        if retired:
+            await asyncio.gather(*retired, return_exceptions=True)

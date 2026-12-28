@@ -129,8 +129,65 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         changed = self.pool.begin("a")
         await self.pool.take(changed, "qwen_audio", b"rotated")
         self.assertFalse(changed.pool)
-        self.assertEqual(ws.close_count, 1)
+        self.assertNotIn("a", self.pool.idle)
         await self.pool.finish(changed, False)
+        await self.pool.shutdown()
+        self.assertEqual(ws.close_count, 1)
+
+    async def test_slow_stale_checkout_is_detached_without_close_ack(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        class SlowSocket(Socket):
+            async def close(self):
+                started.set()
+                await release.wait()
+                await super().close()
+        ws = await self.store("a", ws=SlowSocket())
+        fresh = self.pool.begin("a")
+        await asyncio.wait_for(self.pool.take(fresh, "qwen_audio", b"rotated"), .1)
+        await asyncio.wait_for(started.wait(), .1)
+        self.assertFalse(fresh.pool)
+        self.assertNotIn("a", self.pool.idle)
+        self.assertEqual(len(self.pool.retiring),1)
+        self.assertEqual(ws.close_count,0)
+        new = Socket()
+        fresh.pool["qwen_audio"] = new
+        await self.pool.finish(fresh,True)
+        self.assertIs(self.pool.idle["a"].pool["qwen_audio"],new)
+        release.set()
+        await self.pool.close_session("a")
+        self.assertEqual(ws.close_count,1)
+        self.assertEqual(new.close_count,1)
+        self.assertFalse(self.pool.retiring)
+
+    async def test_retirement_bound_timeout_and_cancel_before_start(self):
+        class SlowSocket(Socket):
+            def __init__(self):
+                super().__init__()
+                self.transport=SimpleNamespace(abort=self.abort)
+                self.aborts=0
+            def abort(self):
+                self.aborts+=1
+                self.state=State.CLOSED
+            async def close(self):
+                await asyncio.Event().wait()
+        with patch("omniduplex_native.api_tts_connections.MAX_RETIRING",1), \
+             patch("omniduplex_native.api_tts_connections.RETIRE_TIMEOUT",.02):
+            first,second=SlowSocket(),SlowSocket()
+            self.pool.retire("a",{"qwen_audio":first},"qwen_audio","idle")
+            self.pool.retire("b",{"qwen_audio":second},"qwen_audio","idle")
+            self.assertEqual(len(self.pool.retiring),1)
+            self.assertEqual(second.aborts,1)
+            await self.pool.shutdown()
+            self.assertEqual(first.aborts,1)
+            self.assertFalse(self.pool.retiring)
+        other=SessionConnections()
+        third=SlowSocket()
+        other.retire("c",{"qwen_audio":third},"qwen_audio","idle")
+        task=next(iter(other.retiring))
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        self.assertEqual(third.aborts,1)
+        self.assertFalse(other.retiring)
 
     async def test_expiry_sweep_and_active_age_boundary(self):
         ws = await self.store("a")
@@ -223,6 +280,34 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_adapter_stale_preconnect_retired_before_synthesis(self):
+        con=SessionConnections()
+        started,release=asyncio.Event(),asyncio.Event()
+        class StaleSocket(Socket):
+            async def close(self):
+                started.set()
+                await release.wait()
+                await super().close()
+        old=StaleSocket()
+        old.emit(type="unexpected")
+        new=Socket()
+        env=env_for("vllm")
+        profile,voice,language,instruct,*_=settings_from_config(env)
+        adapter=ADAPTERS["vllm"](profile,voice,language,instruct,{"vllm":old},env=env,
+                 managed=True,reuse_meta={"preconnected":True},
+                 retire_idle=lambda ws,reason,meta:con.retire_socket("s","vllm",ws,reason,meta))
+        with patch("omniduplex_native.api_tts.connect",AsyncMock(return_value=new)):
+            self.assertFalse(await asyncio.wait_for(adapter.open(),.1))
+        self.assertIs(adapter.ws,new)
+        await asyncio.wait_for(started.wait(),.1)
+        self.assertEqual(old.close_count,0)
+        self.assertEqual(old.messages,[])
+        release.set()
+        await con.shutdown()
+        self.assertEqual(old.close_count,1)
+        await adapter.cancel()
+        self.assertEqual(new.close_count,1)
+
     async def test_resolver_timing_optional_and_sanitized(self):
         env = env_for("vllm")
         resolver = TTSResolver("http://127.0.0.1:18145" + PATH, "a"*32)

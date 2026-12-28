@@ -157,6 +157,7 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
         await started.wait()
         lease=con.begin("one")
         await con.take(lease,"volcengine_seed3",b"new")
+        await asyncio.gather(task,return_exceptions=True)
         self.assertTrue(done.is_set())
         self.assertTrue(task.cancelled())
         self.assertFalse(lease.pool)
@@ -168,6 +169,46 @@ class PreconnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled())
         self.assertTrue(done.is_set())
         self.assertEqual(await con.preconnect("two",prepare_slow),"skipped")
+        await con.shutdown()
+
+    async def test_cancelled_speculation_cannot_block_or_republish_after_foreground(self):
+        from omniduplex_native.api_tts_connections import Idle
+        from websockets.protocol import State
+        con=SessionConnections()
+        started, cleaning, release=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        closed=asyncio.Event()
+        class Socket:
+            state=State.OPEN
+            async def close(self):
+                self.state=State.CLOSED
+                closed.set()
+        stale=Socket()
+        async def prepare_slow():
+            started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                # Simulate cancellation-resistant provider close/readback.
+                cleaning.set()
+                await release.wait()
+                return Idle({"volcengine_seed3":stale},{"preconnected":True},
+                            con.now(),con.now(),"volcengine_seed3",b"stale")
+        task=asyncio.create_task(con.preconnect("one",prepare_slow))
+        await started.wait()
+        lease=con.begin("one")
+        await asyncio.wait_for(con.take(lease,"volcengine_seed3",b"new"),.1)
+        await asyncio.wait_for(cleaning.wait(),.1)
+        self.assertFalse(lease.pool)
+        self.assertIn("one",con.preparing)
+        await con.finish(lease,False)
+        # Old task can finish even after the foreground turn ended, but never
+        # publish the socket or start synthesis.
+        release.set()
+        self.assertEqual(await task,"stale")
+        self.assertTrue(closed.is_set())
+        self.assertNotIn("one",con.idle)
+        self.assertFalse(con.preparing)
+        self.assertFalse(con.invalid_preparing)
         await con.shutdown()
 
     def test_server_default_enabled_and_explicit_disable(self):

@@ -255,15 +255,15 @@ class HotPathTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(enabled,disabled)
         self.assertFalse(gateway_hotpath._loops)
 
-    async def test_authorization_summary_correlates_without_session_identity(self):
+    async def test_authorization_summary_aggregates_without_session_identity(self):
         with self.assertLogs("uvicorn.error",logging.INFO) as logs:
             await self.exercise_relay(True,monitor=True)
         hot=[json.loads(x.split("Gateway hotpath timing ",1)[1]) for x in logs.output if "Gateway hotpath timing " in x]
         auth=[json.loads(x.split("API TTS gateway authorization timing ",1)[1]) for x in logs.output
               if "API TTS gateway authorization timing " in x]
         self.assertEqual(len(hot),1)
-        self.assertEqual(len(auth),1)
-        self.assertGreater(auth[0]["checks_completed"],0)
-        self.assertEqual(hot[0]["diagnostic_ref"],auth[0]["diagnostic_ref"])
+        self.assertEqual(len(auth),0)
+        self.assertGreater(hot[0]["authorization"]["checks_completed"],0)
+        self.assertEqual(hot[0]["version"],3)
         self.assertNotIn("PRIVATE_SESSION",json.dumps([hot,auth]))
         self.assertFalse(gateway_hotpath._loops)

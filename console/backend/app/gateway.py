@@ -597,14 +597,16 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     async def monitor():
         loop = asyncio.get_running_loop()
         next_renewal = loop.time() + RENEW_SECONDS
-        # One bounded summary per active API TTS session, with no session/app,
-        # model or credential identifiers. Never change authorization cadence.
+        # Preserve authorization cadence and result. If the opt-in shared
+        # diagnostics window is active, combine only numeric timing summaries;
+        # otherwise retain the existing per-session performance summary.
         observe = getattr(grant, "tts_binding", None) is not None
         stats = {"checks_completed": 0, "checks_started": 0}
         def record(name, ms):
             ms = max(0, round(ms))
             stats[name + "_total_ms"] = stats.get(name + "_total_ms", 0) + ms
             stats[name + "_max_ms"] = max(stats.get(name + "_max_ms", 0), ms)
+            hot.authorization_phase(name, ms)
 
         def timed_check(queued):
             began = monotonic()
@@ -620,6 +622,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     if observe:
                         record("wake_lag", (loop.time() - wake) * 1000)
                         stats["checks_started"] += 1
+                        hot.authorization_count("checks_started")
                         queued = monotonic()
                         authorized, queue, run, finished = await asyncio.wait_for(
                             asyncio.to_thread(timed_check, queued), AUTH_TIMEOUT)
@@ -627,6 +630,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                         record("run", run * 1000)
                         record("return", (monotonic() - finished) * 1000)
                         stats["checks_completed"] += 1
+                        hot.authorization_count("checks_completed")
                     else:
                         authorized = await asyncio.wait_for(
                             asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
@@ -646,9 +650,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 except (TimeoutError, SQLAlchemyError):
                     return "authorization_error", 1011
         finally:
-            if observe and stats["checks_started"]:
-                if hot.enabled:
-                    stats["diagnostic_ref"]=hot.diagnostic_ref
+            if observe and stats["checks_started"] and not hot.enabled:
                 logger.info("API TTS gateway authorization timing %s",
                             json.dumps(stats, separators=(",", ":")))
 

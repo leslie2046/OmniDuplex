@@ -69,6 +69,7 @@ class _Window:
         self.waits = {}
         self.lag = {}
         self.resolver = {}
+        self.authorization = {}
         self.joined = self.finished = self.active_peak = 0
 
     def record(self, rec, wall, cpu=None, now=None):
@@ -118,7 +119,7 @@ class _Window:
                         break
         except (OSError, ValueError, IndexError):
             pass
-        return {"version": 2, "diagnostic_ref": ref, "window": sequence,
+        return {"version": 3, "diagnostic_ref": ref, "window": sequence,
                 "window_start_epoch_ms": self.utc_start, "window_end_epoch_ms": time_ns() // 1_000_000,
                 "elapsed_ms": ms(monotonic_ns() - self.started),
                 "sessions": {"joined": self.joined, "finished": self.finished, "peak": self.active_peak},
@@ -126,7 +127,8 @@ class _Window:
                 "loop_lag": self.public(self.lag),
                 "sync": {k: self.public(v) for k, v in self.sync.items()},
                 "await": {k: self.public(v) for k, v in self.waits.items()},
-                "resolver": {k: self.public(v) for k, v in self.resolver.items()}}
+                "resolver": {k: self.public(v) for k, v in self.resolver.items()},
+                "authorization": dict(self.authorization)}
 
 
 class _Sampler:
@@ -214,6 +216,18 @@ class GatewayHotPath:
         w = self.window
         if w and name in COUNTS:
             w.counts[name] = w.counts.get(name, 0) + n
+
+    def authorization_count(self, name):
+        w = self.window
+        if w and name in ("checks_started", "checks_completed"):
+            w.authorization[name] = w.authorization.get(name, 0) + 1
+
+    def authorization_phase(self, name, value):
+        w = self.window
+        if w and name in ("wake_lag", "queue", "run", "return"):
+            total, peak = name + "_total_ms", name + "_max_ms"
+            w.authorization[total] = w.authorization.get(total, 0) + value
+            w.authorization[peak] = max(w.authorization.get(peak, 0), value)
 
     def frame(self, direction, kind):
         self.count(direction + ("_audio" if kind in (
