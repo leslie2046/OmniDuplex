@@ -1,6 +1,7 @@
 name: Loki diagnostics skill
 on:
   push:
+    branches: [main]
     paths: &paths
       - '.agents/skills/omniduplex-loki-diagnostics/**'
       - 'tests/test_loki_diagnostics.py'

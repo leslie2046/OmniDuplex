@@ -1,6 +1,7 @@
 name: Console design
 on:
   push:
+    branches: [main]
     paths: &console_paths
       - 'console/**'
       - 'plugins/omniduplex_native/asr_model_profiles.py'
@@ -60,9 +61,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  verify:
-    needs: users-visual
-    if: ${{ always() }}
+  verify-tests:
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
@@ -78,9 +77,6 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium --only-shell
       - run: npm run verify
-      - name: Require user management visual regression to pass
-        if: ${{ needs.users-visual.result != 'success' }}
-        run: exit 1
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -88,6 +84,22 @@ jobs:
           path: console/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  # Keep the historical required check name. Both full suites run in parallel;
+  # cancelled, skipped or failed prerequisites must fail the aggregate.
+  verify:
+    needs: [users-visual, verify-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require both frontend suites to pass
+        env:
+          VISUAL_RESULT: ${{ needs.users-visual.result }}
+          VERIFY_RESULT: ${{ needs.verify-tests.result }}
+        run: |
+          test "$VISUAL_RESULT" = success
+          test "$VERIFY_RESULT" = success
 
   access:
     runs-on: ubuntu-latest
