@@ -10,6 +10,18 @@ MODEL = "vllm_omni.engine.duplex.session.model_channel"
 
 RUNNER_EDITS = [
     (
+        '        adopted_turn(self.control, public)\n        self.emit({"type": "session.created", "session": public})\n',
+        '''        adopted_turn(self.control, public)
+        # The initial Realtime update opens the runner; it does not go
+        # through the subsequent SessionUpdate command branch. Prepare the
+        # scope before publishing ready, without awaiting any provider I/O.
+        preconnect = getattr(self.model_state.audio_buffer, "schedule_preconnect", None)
+        if preconnect is not None and self.control._config is not None:
+            preconnect(self)
+        self.emit({"type": "session.created", "session": public})
+''',
+    ),
+    (
         '        raw_audio_bytes = helpers.audio_payload_size_bytes(payload)\n        pending_before = model_state.audio_buffer.pending_byte_count\n',
         '''        # A managed stream may prepend actual bounded pre-onset audio,
         # retained locally but not yet charged or sent. All resulting bytes
