@@ -64,6 +64,7 @@
 .pgSystemNotice[data-kind=error] { color:var(--od-danger) }
 .pgOutputNotice { display:block;color:var(--od-muted) }
 .pgOutputNotice:empty { display:none }
+.pgOutputNotice[data-connected="true"] { display:block;min-height:1lh }
 .eventPanel { display:grid;gap:var(--od-space-4);padding-block-start:var(--od-space-2) }
 .eventToolbar { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--od-space-2) }
 .eventActions { display:flex;gap:var(--od-space-2);margin-inline-start:auto }

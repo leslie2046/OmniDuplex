@@ -623,7 +623,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               icon={<Icon name="TextSpeech" size={20}/>} onClick={submitSpeech}/>
             <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
           </div></div>
-          <small className="pgOutputNotice" role="status">{outputMode?.message||(connected&&soundBlocked?'播放已暂停，请启用声音后继续。':'')||
+          <small className="pgOutputNotice" data-connected={connected} role="status">{outputMode?.message||(connected&&soundBlocked?'播放已暂停，请启用声音后继续。':'')||
             (connected&&textNotice)||outputNotice||(connected&&!waiting&&activity)||
             (!busy&&incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
               connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
