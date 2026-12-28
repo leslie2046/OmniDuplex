@@ -319,7 +319,7 @@ sh scripts/pipeline.sh cascade_judge_9b logs head
 构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/pipeline.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
 
 ### Server input idle timeout
-Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses may finish, with at most 120 additional seconds of grace. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.pipeline` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
+Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses, including ACK-only audio with a Native-confirmed outstanding playback cursor after generation ends, may finish with at most 120 additional seconds of grace. Final playback confirmation or explicit clear restores the original last-input deadline; ACKs and other control events do not reset it. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.pipeline` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
 
 ### 多会话并发验收（第一阶段）
 
