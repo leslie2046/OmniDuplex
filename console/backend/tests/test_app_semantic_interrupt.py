@@ -10,7 +10,8 @@ from websockets.sync.server import serve
 from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD
 from app.main import create_app
 from app.playground_modes import NATIVE_CAPABLE, OPEN_ACK, START
-from app.protocol import LLM_ACK_FIELD, SEMANTIC_INTERRUPT
+from app.protocol import LLM_ACK_FIELD, SEMANTIC_INTERRUPT, native_event
+from app.session_defaults import SessionPolicy
 from tests.test_access import setup, signin
 from tests.test_api_asr_binding import asr_settings
 from tests.test_managed_api_routes import descriptor
@@ -230,6 +231,20 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
         assert client.patch(root+"/configuration", json={"version": view["version"], "defaults": {
             "overlap_policy": "barge_in_on_speech", "allow_override": True,
         }}).is_success
+        supported[0] = True
+        for temporary in (APP_POLICY, "listen_only", "barge_in_on_speech"):
+            with proxy.websocket_connect("/v1/realtime", headers=browser()) as ws:
+                ws.send_json({**OPEN, "session": {
+                    **OPEN["session"], "turn_detection": None, "overlap_policy": temporary,
+                    "extra_body": {START: {"id": PG_ID, "input": "text", "audio": True}},
+                }})
+                ack = ws.receive_json()["session"]
+                assert ack["overlap_policy"] == ack["text_overlap_policy"] == temporary
+                native = received[-1]["session"]
+                assert native["turn_detection"] is None
+                assert native["extra_body"]["omniduplex_text_overlap"] == temporary
+                assert SEMANTIC_INTERRUPT not in native["extra_body"]
+        assert client.get(root+"/defaults").json()["defaults"]["overlap_policy"] == "barge_in_on_speech"
         for capable in (False, True):
             supported[0] = capable
             with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
@@ -245,6 +260,14 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                         ws.receive_json()
                     assert close.value.code == 1011
                     assert [row["type"] for row in received[count:]] == ["session.update"]
+
+
+@pytest.mark.parametrize("text,route,allowed", [(False, True, True), (True, False, True), (True, True, False)])
+def test_browser_semantic_override_requires_negotiated_text_and_permission(text, route, allowed):
+    policy = SessionPolicy("cascade", {"allow_override": allowed})
+    event = {**OPEN, "session": {"turn_detection": None, "overlap_policy": APP_POLICY}}
+    with pytest.raises(ValueError, match="unsupported_options"):
+        native_event(event, policy=policy, playground_text_input=text, semantic_route=route)
 
 
 def test_unsupported_apps_cannot_save_semantic_interruption(setup):

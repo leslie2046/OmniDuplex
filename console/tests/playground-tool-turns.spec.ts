@@ -151,7 +151,7 @@ test('打断工具后迟到结果、旧音频及取消确认不能影响新输�
   await expect(dialog.locator('[data-stage=TTFA] code').last()).toHaveText('—')
 })
 
-test('纯文字模式下，上一轮的重复结束和迟到文字不释放下一轮等待',async({page})=>{
+test('纯文字模式下，上一轮的重复结束和迟到文字不覆盖下一条草稿',async({page})=>{
   const {send,submit}=await connect(page,true)
   const first=await submit('第一个输入')
   send(created('one'));send(text('one','抱歉，无法访问该记录。',first));send(packet('one',271,null));send(done('one'))
@@ -159,7 +159,8 @@ test('纯文字模式下，上一轮的重复结束和迟到文字不释放下�
   const second=await submit('第二个输入')
   send(done('one'));send(text('one','旧内容'))
   await page.getByLabel('输入消息').fill('下一问')
-  await expect(page.getByRole('button',{name:'发送文字'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'发送文字'})).toBeEnabled()
+  await expect(page.getByLabel('输入消息')).toHaveValue('下一问')
   send(created('two'))
   await expect(page.getByRole('button',{name:'发送文字'})).toBeEnabled()
   send(text('two','新内容',second));send(done('two'))

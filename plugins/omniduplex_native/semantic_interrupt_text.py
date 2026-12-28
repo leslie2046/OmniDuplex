@@ -26,9 +26,13 @@ class TextTurn:
     owner: Owner
     response_id: str
     sources: tuple[int, ...]
-    input_id: str
+    input_ids: tuple[str, ...]
     event_id: str | None
     deadline: float
+
+    @property
+    def input_id(self):
+        return self.input_ids[-1]
 
 
 class TextOverlap:
@@ -54,6 +58,8 @@ class TextOverlap:
         self.r._emit_events([self.bridge.helpers.overlap_decision_event(self.r.session, {
             "action": action, "reason": "text_" + reason, "input_item_id": turn.input_id,
             "response_id": turn.response_id,
+            **({"ignored_input_item_ids": list(turn.input_ids)}
+               if reason == "listen" and len(turn.input_ids) > 1 else {}),
         })])
 
     def _retire(self):
@@ -87,7 +93,7 @@ class TextOverlap:
         if len(inputs) != len(sources):
             return False
         self._retire()
-        turn = TextTurn(self.bridge.owner(), old, sources, inputs[-1][0],
+        turn = TextTurn(self.bridge.owner(), old, sources, tuple(key for key, _ in inputs),
                         event.get("realtime_event_id"), monotonic() + DEADLINE_S)
         self.pending = turn
         r.memory.note_committed_input(event, has_new_user_input=True)

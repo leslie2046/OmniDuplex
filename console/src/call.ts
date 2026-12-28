@@ -10,7 +10,7 @@ import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 import {realtimeGatewayUrl,realtimeSessionFields} from './realtime-wire'
 
-export type Line = {speech?:{status:string;active:boolean},id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
+export type Line = {ignored?:boolean,speech?:{status:string;active:boolean},id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
 export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
 export type TurnOverride={parameters:TurnParameters;preset?:'fast'|'balanced'|'patient'|'custom'}
 export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
@@ -36,6 +36,7 @@ type Events = {
   gatewayLatency?:(id:string,timing:GatewayLatency)=>void
   level?:(rms:number)=>void
   waiting:(value:boolean)=>void
+  textIgnored?:(ids:Set<string>)=>void
   textNotice?:(message:string)=>void
   activity?:(message:string)=>void
   interruptible?:(value:boolean)=>void
@@ -52,12 +53,12 @@ type Events = {
 }
 
 const textDecisions=new Map([
-  ['text_judging','已收到，正在判断是否打断…'],
-  ['text_queued','已收到，当前回复播完后继续。'],
+  ['text_judging','正在判断是否打断，可继续发送。'],
+  ['text_queued','已收到，播完后一起回复。可继续发送。'],
   ['text_fallback','暂时无法判断，当前回复播完后继续。'],
   ['text_interrupt','已打断，正在回复…'],
   ['text_stop','已停止播放。'],
-  ['text_listen','已收到，继续播放。'],
+  ['text_listen','继续播放，可继续发送。'],
   ['text_cancelled','消息已取消。'],
   ['text_released','正在回复…'],
 ])
@@ -226,7 +227,7 @@ export class Call {
       const prompt=instructions.trim()?{instructions}:{}
       const wire=realtimeSessionFields(model,this.textOnly,outputAudio,override.max_tokens)
       const session=this.textOnly?
-        {...wire,...(model==='cascade'?{playback_commit_policy:'ack_only'}:{}),extra_body:extras,...sampling,...prompt}:
+        {...wire,...(model==='cascade'?{playback_commit_policy:'ack_only',overlap_policy:override.overlap_policy}:{}),extra_body:extras,...sampling,...prompt}:
         {...wire,extra_body:extras,...sampling,...prompt,
           ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
             override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
@@ -288,10 +289,12 @@ export class Call {
   sendText(value:string) {
     const text=value.trim()
     if(!text||!this.ready||this.outputChange||this.outputState?.unknown||
-      (this.pendingInput&&!this.textInFlight)||this.managedResponse||
+      (this.aura&&((this.pendingInput&&!this.textInFlight)||this.managedResponse))||
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
     this.events.textNotice?.('')
+    // Cascade accepts a fresh create while a previous group is awaiting a verdict.
+    // Only decisions for this newest input may change the composer notice.
     this.pendingInput=id
     this.textInFlight=undefined
     this.events.inputTiming?.(id,{startedAt:performance.now()})
@@ -463,7 +466,7 @@ export class Call {
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,state?:string,next_seq?:number,committed?:boolean,response?:{id:string,status:string,metadata?:{source?:string;request_id?:string},status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
-    session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
+    session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string,ignored_input_item_ids?:unknown},
     input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     const task=this.speech
@@ -499,6 +502,19 @@ export class Call {
       if(!task.cancelling&&task.done&&task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
     }
     this.timing.observe(e,received)
+    // A verdict may arrive after the next submission. Annotate its original
+    // bubbles independently of the latest draft and reply timeout.
+    if(type==='overlap.decision'&&e.reason==='text_listen'){
+      const id=realtimeId(e.metadata?.input_item_id)
+      const group=e.metadata?.ignored_input_item_ids
+      if(id){
+        const ids=new Set([id])
+        if(Array.isArray(group)&&group.at(-1)===id){
+          for(const key of group)if(realtimeId(key))ids.add(key)
+        }
+        this.events.textIgnored?.(ids)
+      }
+    }
     if(type==='overlap.decision'&&this.pendingInput&&e.metadata?.input_item_id===this.pendingInput){
       const reason=e.reason??''
       const notice=textDecisions.get(reason)

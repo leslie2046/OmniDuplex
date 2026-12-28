@@ -635,7 +635,7 @@ test('未协商文字播报能力时保持输入草稿且不能发送播报',asy
 })
 
 for(const mode of ['voice','text']){
-  test(mode+' 生成或播放期间发文字，排队不重复发送，保留下一条草稿',async({page})=>{
+  test(mode+' 生成、判断及排队时可连续发送，旧判定不影响新草稿',async({page})=>{
     const upstream=transport(false)
     await upstream.install(page)
     await page.goto('/playground')
@@ -657,21 +657,33 @@ for(const mode of ['voice','text']){
     expect(item.content[0].text).toBe('请说完后介绍交通。😊')
     const decision=(reason:string,id=item.id)=>upstream.emit({type:'overlap.decision',reason,metadata:{input_item_id:id}})
     decision('text_judging')
-    await expect(page.getByText('已收到，正在判断是否打断…')).toBeVisible()
-    await input.fill('保留的草稿')
-    decision('text_queued')
-    if(mode==='voice')upstream.emit(done)
-    decision('text_stop','other')
-    await expect(page.getByText('已收到，当前回复播完后继续。')).toBeVisible()
-    await expect(send).toBeDisabled()
+    await expect(page.getByText('正在判断是否打断，可继续发送。')).toBeVisible()
+    await input.fill('再说说地铁')
     await input.press('Enter')
-    await expect(input).toHaveValue('保留的草稿')
-    decision('text_released')
+    await expect.poll(()=>upstream.frames('response.create').length).toBe(3)
+    const third=upstream.frames('conversation.item.create')[2].item
+    decision('text_queued',third.id)
+    if(mode==='voice')upstream.emit(done)
+    decision('text_cancelled',item.id)
+    await input.fill('还有公交')
+    await expect(page.getByText('已收到，播完后一起回复。可继续发送。')).toBeVisible()
+    await expect(send).toBeEnabled()
+    await send.click()
+    await expect.poll(()=>upstream.frames('response.create').length).toBe(4)
+    const fourth=upstream.frames('conversation.item.create')[3].item
+    expect(new Set([item.id,third.id,fourth.id]).size).toBe(3)
+    expect([third.content[0].text,fourth.content[0].text]).toEqual(['再说说地铁','还有公交'])
+    const log=page.getByRole('log',{name:'对话消息'})
+    for(const message of [item,third,fourth]){
+      await expect(log.getByText(message.content[0].text,{exact:true})).toHaveCount(1)
+    }
+    await input.fill('保留的草稿')
+    decision('text_released',fourth.id)
     upstream.emit({type:'response.created',response:{id:'answer'}})
     await expect(send).toBeEnabled()
     await expect(input).toHaveValue('保留的草稿')
-    expect(upstream.frames('conversation.item.create')).toHaveLength(2)
-    expect(upstream.frames('response.create')).toHaveLength(2)
+    expect(upstream.frames('conversation.item.create')).toHaveLength(4)
+    expect(upstream.frames('response.create')).toHaveLength(4)
   })
 }
 
@@ -697,3 +709,66 @@ test('无需回答或旧服务拒绝时释放输入，不重发，不断开',asy
   }
   expect(upstream.frames('response.create')).toHaveLength(3)
 })
+
+for(const [label,policy] of [['立即打断','barge_in_on_speech'],['播放期间聆听','listen_only'],['语义打断','semantic_interrupt']]){
+  test('仅文本输入连接前临时调整策略 · '+label,async({page})=>{
+    const upstream=transport()
+    await modelSchema(page)
+    await upstream.install(page)
+    await page.goto('/playground')
+    await selectPlaygroundText(page)
+    await page.getByRole('tab',{name:'会话参数'}).click()
+    const adjust=page.getByRole('button',{name:'调整',exact:true})
+    await adjust.click()
+    const dialog=page.getByRole('dialog')
+    await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
+    await page.getByRole('option',{name:label,exact:true}).click()
+    await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+    await expect(page.getByRole('tabpanel',{name:'会话参数'})).toContainText(label)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
+    const session=upstream.frames('session.update')[0].session
+    expect(session).toMatchObject({turn_detection:null,overlap_policy:policy,playback_commit_policy:'ack_only'})
+    expect(session.extra_body).not.toHaveProperty('omniduplex_semantic_interrupt')
+    await expect(adjust).toBeDisabled()
+  })
+}
+
+for(const mode of ['voice','text']){
+  test(mode+' 语义忽略只标记对应文字，继续发送不丢标记',async({page})=>{
+    const upstream=transport(false)
+    await upstream.install(page)
+    await page.goto('/playground')
+    if(mode==='text')await selectPlaygroundText(page)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    const input=page.getByRole('textbox',{name:'输入消息'})
+    const send=page.getByRole('button',{name:'发送文字'})
+    const ignored=page.getByText('已忽略',{exact:true})
+    const submit=async(text:string,index:number)=>{
+      await input.fill(text)
+      await expect(send).toBeEnabled()
+      if(index%2)await input.press('Enter')
+      else await send.click()
+      await expect.poll(()=>upstream.frames('response.create').length).toBe(index)
+      return upstream.frames('conversation.item.create')[index-1].item.id
+    }
+    await submit('介绍一下景点',1)
+    upstream.emit({type:'response.created',response:{id:'old'}})
+    upstream.emit({type:'response.output_audio.delta',response_id:'old',sample_rate_hz:24000,delta:longPcm})
+    const one=await submit('嗯嗯',2)
+    const two=await submit('好的',3)
+    upstream.emit({type:'overlap.decision',reason:'text_listen',metadata:{input_item_id:one}})
+    await expect(page.getByRole('article',{name:'第 2 轮'}).getByText('已忽略')).toBeVisible()
+    upstream.emit({type:'overlap.decision',reason:'text_queued',metadata:{input_item_id:two}})
+    await expect(ignored).toHaveCount(1)
+    const three=await submit('你继续',4)
+    upstream.emit({type:'overlap.decision',reason:'text_listen',metadata:{
+      input_item_id:three,ignored_input_item_ids:[two,three]}})
+    await expect(ignored).toHaveCount(3)
+    const stop=await submit('停一下',5)
+    upstream.emit({type:'overlap.decision',reason:'text_stop',metadata:{input_item_id:stop}})
+    await submit('换个话题',6)
+    await expect(ignored).toHaveCount(3)
+    await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  })
+}

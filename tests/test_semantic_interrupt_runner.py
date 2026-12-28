@@ -121,6 +121,55 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.runner._start_response_from_committed_audio.assert_awaited_once_with(event_id="create-1")
         self.stage.submit.assert_not_called()
 
+    async def test_text_consecutive_creates_during_playback(self):
+        for policy in ("listen_only", "semantic_interrupt"):
+            with self.subTest(policy=policy):
+                text = self.text_fixture(policy)
+                self.session.active_response_id = "resp-old"
+                history = []
+                ids = []
+                self.session.history_for_prompt = lambda: (tuple(history), tuple(ids))
+                self.session.user_source_ids_for_items = lambda keys: tuple(ids.index(k) + 1 for k in keys)
+                previous = None
+                with patch.object(text, "_judge", new_callable=AsyncMock) as judge:
+                    for i in range(1, 4):
+                        history.append({"role": "user", "content": str(i)})
+                        ids.append(f"item-{i}")
+                        self.session.pending_user_source_ids.return_value = tuple(range(1, i + 1))
+                        await text.release()  # item.create precedes response.create
+                        self.assertTrue(await text.accept({**self.create, "realtime_event_id": f"create-{i}"}))
+                        self.assertEqual(text.pending.input_id, ids[-1])
+                        if previous:
+                            await text.decide(previous, True, False)
+                            self.assertEqual(self.session.active_response_id, "resp-old")
+                            self.session.reset_unanswered_user_items.assert_not_called()
+                        previous = text.pending
+                    if policy == "semantic_interrupt":
+                        await text.task
+                        judge.assert_awaited_once_with(previous, "1\n2\n3")
+                        await text.decide(previous, False, True)
+                    else:
+                        judge.assert_not_called()
+                self.runner._start_response_from_committed_audio.assert_not_called()
+                self.session.active_response_id = None
+                await text.release()
+                await text.release()
+                self.runner._start_response_from_committed_audio.assert_awaited_once_with(event_id="create-3")
+
+    async def test_text_ignore_identifies_only_the_unanswered_group(self):
+        text = self.text_fixture("semantic_interrupt")
+        self.session.pending_user_source_ids.return_value = (7, 8)
+        self.session.history_for_prompt = lambda: (
+            tuple({"role": "user", "content": "嗯"} for _ in range(3)), ("6", "7", "8"))
+        self.session.user_source_ids_for_items = lambda ids: tuple(map(int, ids))
+        with patch.object(text, "_judge", new_callable=AsyncMock):
+            await text.accept(self.create)
+            await text.task
+            await text.decide(text.pending, False, False)
+        self.assertEqual(self.events[-1]["input_item_id"], "8")
+        self.assertEqual(self.events[-1]["ignored_input_item_ids"], ["7", "8"])
+        self.assertEqual(self.events[-1]["reason"], "text_listen")
+
     async def test_text_deleted_while_queued(self):
         text = self.text_fixture("listen_only")
         await text.accept(self.create)
