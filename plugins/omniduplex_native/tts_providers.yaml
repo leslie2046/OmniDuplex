@@ -41,6 +41,7 @@ vllm:
   cancel: disconnect
   input_mode: model_incremental
   transport: websocket
+  preconnect_mode: transport
   timeout: 120
   parameters: *qwen3_customvoice_parameters
   models: *qwen3_customvoice_models
@@ -54,6 +55,7 @@ qwen_realtime:
   cancel: disconnect
   input_mode: server_commit
   transport: websocket
+  preconnect_mode: transport
   timeout: 120
   parameters:
     language: {label: 合成语言, type: enum, default: Auto, options: *qwen3_languages, field: language_type}
@@ -126,6 +128,7 @@ qwen_audio:
   cancel: disconnect
   input_mode: server_sentence
   transport: websocket
+  preconnect_mode: transport
   timeout: 120
   parameters: &dashscope_parameters
     rate: {label: 语速, type: number, default: 1.0, min: 0.5, max: 2.0, unit: "×"}
@@ -343,6 +346,7 @@ cosyvoice:
   cancel: disconnect
   input_mode: server_sentence
   transport: websocket
+  preconnect_mode: transport
   timeout: 120
   parameters: *dashscope_parameters
   models:
@@ -583,6 +587,7 @@ minimax:
   cancel: disconnect
   input_mode: client_segment
   transport: websocket
+  preconnect_mode: transport
   timeout: 120
   parameters:
     rate: {label: 语速, type: number, default: 1.0, min: 0.5, max: 2.0, unit: "×", field: speed}
@@ -969,6 +974,7 @@ xfyun_clone:
   cancel: disconnect
   input_mode: vendor_incremental
   transport: websocket
+  preconnect_mode: transport
   timeout: 55
   parameters:
     language: &xfyun_language
@@ -1021,6 +1027,7 @@ volcengine:
   cancel: session_frame
   input_mode: server_sentence
   transport: websocket_binary
+  preconnect_mode: transport
   timeout: 120
   parameters:
     rate: {label: 语速, type: number, default: 0, min: -50, max: 100, unit: "%", field: speech_rate}

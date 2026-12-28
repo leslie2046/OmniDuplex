@@ -159,7 +159,9 @@ def create_app(resolver, *, max_concurrent=4):
             provider = request_profile.name
             scope = connection_scope(route, request_profile, request_voice, request_language, request_instruct, active_env)
             diagnostic.mark("pool_start_ms")
-            await connections.take(lease, provider, scope)
+            await connections.take(lease, provider, scope,
+                speculative_scope=connection_scope(route, request_profile, request_voice, request_language,
+                                                   request_instruct, active_env, speculative=True))
             diagnostic.mark("pool_end_ms")
             if lease.session_closed:
                 outcome = "cancelled"

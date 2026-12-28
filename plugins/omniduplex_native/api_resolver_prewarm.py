@@ -1,7 +1,7 @@
 """Opportunistic configuration warmup over private Unix sockets only.
 
 The configuration-only endpoint never constructs a provider adapter. The
-separate, configurable Seed3 READY-only endpoint is scheduled for authorized audio
+separate, configurable provider preconnect endpoint is scheduled for authorized audio
 sessions. Every actual synthesis/recognition/generation still goes through its
 original fresh authoritative lookup.
 """
@@ -165,7 +165,6 @@ async def _preconnect(payload, path="/session/preconnect"):
 def _schedule_preconnect(session, routes):
     from omniduplex_native.api_tts_preconnect import enabled
     from omniduplex_native.api_tts_routes import TTS_PARAMETERS
-    from omniduplex_native.api_tts_profile import voice_profile
     if not enabled():
         return False
     try:
@@ -188,8 +187,6 @@ def _schedule_preconnect(session, routes):
                 task=asyncio.create_task(_preconnect({"session":sid},"/session/preconnect/cancel"))
                 _preconnect_tasks.add(task)
                 task.add_done_callback(_preconnect_tasks.discard)
-        return False
-    if voice_profile("volcengine_seed3",candidate["route"]["model_id"]).get("ready_only_preconnect") is not True:
         return False
     payload={"session":sid,"route":candidate["route"],"parameters":dict(session.runtime_config.get(TTS_PARAMETERS,{}))}
     if previous is not None:
@@ -226,7 +223,7 @@ def schedule(session):
     # No new work on duplicate ACKs; shed background work instead of queuing.
     routes = _routes(session.runtime_config)
     if _schedule_preconnect(session,routes):
-        # The Seed3 speculative resolver also warms the configuration, so
+        # The speculative resolver also warms the configuration, so
         # avoid a duplicate independent TTS background resolver.
         routes.pop("tts",None)
     if not routes:
