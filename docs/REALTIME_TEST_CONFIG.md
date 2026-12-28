@@ -25,7 +25,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | `OD_PERF_WAV` / `OD_PERF_SPEECH_END_SAMPLE` | 性能测试 WAV 路径、最后语音采样点的后一采样索引；按实际音频标注填写，不能猜测。16kHz mono PCM16。 |
 | `OD_TEST_RUN` / `OD_TEST_CONFIRM_TARGET` | 默认均为 0，**不发出网络请求**。确认专用应用、目标和可能费用后，同时改为 1 才实际运行。 |
 | `OD_TEST_MODE` | 功能验收报告的环境声明（staging 或 live）；仅声明，不会自动部署测试后端。 |
-| `OD_TEST_REPORT_DIR` | 三个程序的报告父目录，默认 `test-results`。不把环境或凭据写入报告。 |
+| `OD_TEST_REPORT_DIR` | 测试程序的报告父目录，默认 `test-results`。不把环境或凭据写入报告。 |
 
 ### 三个专用测试 App
 
@@ -145,3 +145,11 @@ C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：�
    OD_ACCEPTANCE_SUITE=fault OD_ACCEPTANCE_MAX_TURNS=auto OD_ACCEPTANCE_MAX_CONNECTIONS=auto ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
    ```
    或原 all 无参命令按固定计划自动执行 R01。测试时仅在上述已验证本机私有 bridge 短期启动带鉴权的故障夹具、结束即停止，不接受任意对话或外部请求。总上限4次文本生成、2次建连、无ASR/TTS，无额外依赖。先用唯一随机校验回复及 fixture 鉴权计数证明实际路由，才执行一次 HTTP503；若误绑真实模型，低上限的路由探针本身可能产生一笔真实费用，立即停止、不触发故障、不重试。故障受真实部署 Gateway/Native/Worker 处理，要求另一路实际非空输出在故障前后继续、故障原WS恢复准确随机码、正确失败终态及无迟到输出、4次唯一请求和 fixture 完整统计。任何不一致不得 PASS。报告 `real_supplier_fault_verified=false`，即使受控 R01 通过也不证明实际供应商故障、真实模型或 GPU 故障。既有非法 SSE 离线回归不变。测试完保留 App 仅作专用测试或禁用，不把 fixture token 用到业务。
+
+### 流式 ASR final 性能测试
+
+`python scripts/realtime-asr-performance.py` 复用现有 `.env.test` 的 API 测试 App Key、PCM16 单声道 16k WAV、语音结束采样点、并发、warmup、重复及预算。选择配置流式 ASR 的专用 API App（忽略通用 OD_PERF_PROFILE），默认 dry-run，不联网。真实模式必须明确确认目标与费用。使用原全链路 Realtime 协议、实际应用 VAD、20ms 实时送流及完整回复/显式会话关闭，所以仍可能运行 Judge/LLM/TTS 并产生对应费用。当前产品禁止自动回复会跳过最终 ASR 提交，**本程序不假装能够隔离 ASR-only**。
+
+核心指标为语音结束送流→final、端点→final、commit→final，首 partial 辅助。只有真实匹配 final 的同一输入与正常送流节奏才进入统计；Stage0 独立时间来自已匹配 trace 单一请求，缺失 NOT_OBSERVED，不以客户端时间冒充。未观测实际流式证据标 unknown（不以缺少 partial 推断 batch）。下游失败但此前已观察 final 的样本保留，整体不能判通过。报告位于 `test-results/asr-performance/run-*/report.json`、`turns.csv`。
+
+无需新增真实测试，使用 `python scripts/realtime-asr-performance.py --from-report test-results/performance/run-<id>/report.json` 从历史全链路报告提取 final 延迟。该模式不读取 API Key、不联网、不写报告，按真实流式证据及并发分组。
