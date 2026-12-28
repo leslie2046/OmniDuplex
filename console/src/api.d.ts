@@ -3725,6 +3725,8 @@ export interface components {
              * @enum {string}
              */
             mode: "chat" | "transcription";
+            /** Ready Only Preconnect */
+            ready_only_preconnect?: boolean | null;
             /** Supported File Extensions */
             supported_file_extensions?: string | null;
         };

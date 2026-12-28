@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from .api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure, close_realtime_asr
 from .asr_stream_binding import streaming_route
+from .api_asr_preconnect import schedule as schedule_preconnect
 from .pcm import CommitBuffer, Reservation
 from .asr_partial_event import project_partial
 
@@ -81,6 +82,8 @@ class ManagedCommitBuffer(CommitBuffer):
         self._idle_scope = None
         self._latest_scope = None
         self._scope_closes = {}
+        self._preconnect_route = None
+        self._preconnect_task = None
         self._pool_closed = False
         self._live = None
         self._reserved = OrderedDict()
@@ -95,6 +98,10 @@ class ManagedCommitBuffer(CommitBuffer):
     def _retire_scope(self, scope):
         if scope is None:
             return
+        if self._preconnect_task is not None and self._preconnect_task[0] == scope:
+            task=self._preconnect_task[1]
+            self._preconnect_task=None
+            if not task.done():task.cancel()
         if self._idle_scope is not None and self._idle_scope[0] == scope:
             self._idle_scope = None
         if scope in self._scope_closes or len(self._scope_closes) >= MAX_PENDING_SCOPE_CLOSES:
@@ -115,6 +122,22 @@ class ManagedCommitBuffer(CommitBuffer):
                 done.exception()
 
         task.add_done_callback(settled)
+
+    def schedule_preconnect(self, runner):
+        # After actual runtime update and its input-generation invalidation.
+        # A voice detector is configured; text-only/manual configurations
+        # without confirmed speech detection retain the normal onset path.
+        route_json = self.active_route(runner)
+        if (route_json is None or route_json==self._preconnect_route or self._pool_closed
+                or self._idle_scope is not None or self._live is not None or self._scope_items
+                or getattr(runner.control,"_config",None) is None or self._poisoned):
+            return
+        scope = "asr_"+uuid4().hex
+        task = schedule_preconnect(scope,streaming_route(route_json))
+        if task is not None:
+            self._preconnect_route=route_json
+            self._preconnect_task=(scope,task)
+            self._idle_scope=(scope,route_json)
 
     def _scope_for_turn(self, item, route_json):
         idle, self._idle_scope = self._idle_scope, None

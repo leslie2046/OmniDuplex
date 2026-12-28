@@ -4,6 +4,8 @@ import base64
 import json
 import struct
 import unittest
+from dataclasses import replace
+from unittest.mock import patch
 from collections import defaultdict
 
 import httpx
@@ -33,6 +35,9 @@ class Provider:
         self.hold_final = False
         self.final_gate = asyncio.Event()
         self.commit_seen = asyncio.Event()
+        self.hold_first_ready = False
+        self.ready_requested = asyncio.Event()
+        self.ready_gate = asyncio.Event()
 
     @staticmethod
     async def emit(ws, kind, **fields):
@@ -62,6 +67,9 @@ class Provider:
                 kind = e["type"]
                 self.commands[n].append(kind)
                 if kind == "session.create":
+                    if self.hold_first_ready and n==1:
+                        self.ready_requested.set()
+                        await self.ready_gate.wait()
                     await self.emit(ws, "session.created", session={"id": f"s{n}"})
                 elif kind == "input_audio_buffer.append":
                     total += len(base64.b64decode(e["audio"]))
@@ -102,11 +110,14 @@ class ASRConnections(unittest.IsolatedAsyncioTestCase):
             return connect(f"ws://127.0.0.1:{p}", **kw)
         class Resolver:
             reject_once = False
+            calls = 0
+            config = CONFIG
             async def select(self, route):
+                self.calls += 1
                 if self.reject_once:
                     self.reject_once = False
                     raise ApiASRError("ASR model unavailable or stale")
-                return CONFIG
+                return self.config
         self.resolver = Resolver()
         app = create_app(self.resolver, max_concurrent=2, provider_connector=connector, idle_seconds=.3)
         self.worker = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0,
@@ -149,6 +160,100 @@ class ASRConnections(unittest.IsolatedAsyncioTestCase):
                 return
             await asyncio.sleep(.01)
         self.fail("expected lifecycle transition not observed")
+
+    async def preconnect(self, scope, route=ROUTE):
+        async with httpx.AsyncClient(base_url=self.http,trust_env=False) as client:
+            r=await client.post("/session/preconnect",json={"session":scope,"route":route})
+        self.assertEqual(r.status_code,204)
+
+    async def test_ready_only_two_parallel_and_next_turn_reuse(self):
+        with patch.dict("os.environ",{},clear=True):
+            await asyncio.gather(self.preconnect("a"),self.preconnect("b"))
+            await self.preconnect("capacity-shed")
+        self.assertEqual(self.provider.connections,2)
+        self.assertEqual(list(self.provider.commands.values()),[["session.create"]]*2)
+        self.assertEqual(self.resolver.calls,2)
+        results=await asyncio.gather(self.turn("a"),self.turn("b"))
+        self.assertEqual(len({x[0] for x in results}),2)
+        self.assertEqual(self.provider.connections,2)
+        self.assertEqual(self.resolver.calls,4)
+        await asyncio.gather(self.turn("a"),self.turn("b"))
+        self.assertEqual(self.provider.connections,2)
+        self.assertEqual(self.resolver.calls,6)
+        for events in self.provider.commands.values():
+            self.assertEqual(events.count("session.create"),1)
+            self.assertEqual(events.count("input_audio_buffer.commit"),2)
+
+    async def test_preconnect_disabled_batch_and_unused_close_without_empty_commit(self):
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"0"}):
+            await self.preconnect("disabled")
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"1"}):
+            batch={k:v for k,v in ROUTE.items() if k!="parameters"}
+            batch["model_id"]="batch-fixture"
+            await self.preconnect("batch",batch)
+            self.assertEqual(self.provider.connections,0)
+            self.assertEqual(self.resolver.calls,0)
+            await self.preconnect("expire")
+            await self.eventually(lambda:1 in self.provider.closed)
+            self.assertEqual(self.provider.commands[1],["session.create"])
+            await self.preconnect("close")
+            async with httpx.AsyncClient(base_url=self.http,trust_env=False) as client:
+                await client.post("/session/close",json={"session":"close"})
+            await self.eventually(lambda:2 in self.provider.closed)
+            self.assertEqual(self.provider.commands[2],["session.create"])
+
+    async def test_foreground_cancels_unready_provider_no_replayed_audio(self):
+        self.provider.hold_first_ready=True
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"1"}):
+            pending=asyncio.create_task(self.preconnect("a"))
+            try:
+                await asyncio.wait_for(self.provider.ready_requested.wait(),1)
+                self.assertEqual((await self.turn("a"))[0],"句2-1")
+                await pending
+                self.assertEqual(self.provider.connections,2)
+                self.assertEqual(self.provider.commands[1],["session.create"])
+                self.assertEqual(self.provider.commands[2].count("input_audio_buffer.append"),20)
+            finally:
+                self.provider.ready_gate.set()
+                if not pending.done():
+                    pending.cancel()
+                await asyncio.gather(pending,return_exceptions=True)
+
+    async def test_preconnected_idle_unsolicited_frame_never_reaches_input(self):
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"1"}):
+            await self.preconnect("stale")
+            await self.provider.emit(self.provider.sockets[1], PARTIAL,item_id="foreign",
+                                     content_index=0,partial_transcript="迟到")
+            await self.eventually(lambda:1 in self.provider.closed)
+            self.assertEqual((await self.turn("stale"))[0],"句2-1")
+            self.assertEqual(self.provider.commands[1],["session.create"])
+        self.assertEqual(self.provider.connections,2)
+
+    async def test_timing_explicit_first_preconnected_vs_cross_turn_reuse(self):
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"1"}),self.assertLogs("uvicorn.error",level="INFO") as log:
+            await self.preconnect("a")
+            await self.turn("a")
+            await self.turn("a")
+        lines=[line for line in log.output if "stream_asr_timing" in line]
+        self.assertEqual(len(lines),2)
+        self.assertIn("reused=True",lines[0])
+        self.assertIn("preconnected=True",lines[0])
+        self.assertIn("reused=True",lines[1])
+        self.assertIn("preconnected=False",lines[1])
+
+    async def test_preconnect_revocation_and_changed_config_before_first_audio(self):
+        with patch.dict("os.environ",{"OMNI_ASR_PRECONNECT":"1"}):
+            await self.preconnect("a")
+            self.resolver.reject_once=True
+            with self.assertRaises(ConnectionClosed):
+                await self.turn("a")
+            await self.eventually(lambda:1 in self.provider.closed)
+            self.assertEqual(self.provider.commands[1],["session.create"])
+            await self.preconnect("b")
+            self.resolver.config=replace(CONFIG,parameters={"delay":"medium"})
+            self.assertEqual((await self.turn("b"))[0],"句3-1")
+            self.assertEqual(self.provider.commands[2],["session.create"])
+            self.assertEqual(self.provider.connections,3)
 
     async def test_authorization_reject_retires_idle_without_tombstoning(self):
         self.assertEqual((await self.turn("a"))[0], "句1-1")

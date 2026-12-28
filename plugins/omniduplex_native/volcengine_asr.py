@@ -276,6 +276,43 @@ class Segments:
         return self._text(chain, final_only=True)
 
 
+def provider_context(config, connector):
+    return connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
+                     proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
+                     max_size=MAX_EVENT_BYTES, max_queue=8)
+
+
+async def initialize_provider(socket, params, model, mark=lambda _: None):
+    async with asyncio.timeout(INIT_TIMEOUT):
+        await send(socket, "session.create", **create_fields(params, model))
+        mark("session_create_sent")
+        event = read_event(await socket.recv())
+        if event["type"] in ("error", "session.failed"):
+            raise UpstreamRejection(event)
+        session = event.get("session")
+        if event["type"] != "session.created" or not isinstance(session, dict):
+            raise ApiASRProtocolError("ASR session initialization rejected")
+        item_id(session.get("id"))
+        mark("session_created")
+
+
+async def prepare_provider(config, *, connector=connect):
+    """Handshake and session.create only; no audio, commit, or empty flush."""
+    if config.provider != "volcengine" or config.base_url != ROOT or not streaming_model(config.model, config.provider) or not config.api_key:
+        raise ApiASRProtocolError("Invalid streaming ASR route")
+    params = validate_parameters(config.parameters, config.model)
+    from omniduplex_native.api_asr_connections import ProviderSocket
+    ctx = provider_context(config, connector)
+    socket = await ctx.__aenter__()
+    connection = ProviderSocket(ctx, socket, preconnected=True)
+    try:
+        await initialize_provider(socket,params,config.model)
+        return connection
+    except BaseException:
+        await connection.close()
+        raise
+
+
 async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     """Read an async sequence of float32 PCM frames, then flush the same input.
 
@@ -291,6 +328,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     from omniduplex_native.api_asr_connections import ProviderSocket
     connection = lease.connection if lease is not None else None
     reused = connection is not None
+    preconnected = reused and connection.preconnected
     segments = Segments(anchor=connection.last_item if reused else None)
     successful = False
     final_mode = None
@@ -322,9 +360,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     try:
         async with asyncio.timeout(MAX_STREAM_SECONDS):
             if connection is None:
-                ctx = connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
-                                proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
-                                max_size=MAX_EVENT_BYTES, max_queue=8)
+                ctx = provider_context(config, connector)
                 socket = await ctx.__aenter__()
                 connection = ProviderSocket(ctx, socket, observation=telemetry)
                 telemetry.emit("provider.connection.opened", reused=False)
@@ -332,21 +368,13 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                     lease.connection = connection
                 mark("ws_connected")
                 phase = "session_create"
-                async with asyncio.timeout(INIT_TIMEOUT):
-                    await send(socket, "session.create", **create_fields(params, config.model))
-                    mark("session_create_sent")
-                    event = read_event(await socket.recv())
-                    if event["type"] in ("error", "session.failed"):
-                        raise UpstreamRejection(event)
-                    session = event.get("session")
-                    if event["type"] != "session.created" or not isinstance(session, dict):
-                        raise ApiASRProtocolError("ASR session initialization rejected")
-                    item_id(session.get("id"))
-                    mark("session_created")
+                await initialize_provider(socket,params,config.model,mark)
             else:
                 socket = connection.ws
-                if not connection.usable or not connection.last_item:
+                if not connection.usable or (not preconnected and not connection.last_item):
                     raise ApiASRProtocolError("ASR idle socket unavailable")
+                # First actual use, followed by normal validated cross-turn reuse.
+                connection.preconnected = False
                 connection.observation = telemetry
                 telemetry.emit("provider.connection.reused", reused=True)
             phase = "stream"
@@ -512,9 +540,9 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
             await connection.close(graceful=successful and final_mode == "commit")
         telemetry.finish(outcome, reused=reused)
         LOGGER.info(
-            "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d reused=%s provider_commit_ms=%s provider_final_ms=%s",
+            "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d reused=%s provider_commit_ms=%s provider_final_ms=%s preconnected=%s",
             *(timings.get(name) for name in ("ws_connected", "session_create_sent", "session_created",
                                               "first_audio", "first_partial", "session_close", "session_closed")),
             round((perf_counter() - started) * 1000), reused,
-            timings.get("provider_commit"), timings.get("provider_final"),
+            timings.get("provider_commit"), timings.get("provider_final"), preconnected,
         )

@@ -217,11 +217,16 @@ def output_mode_changed(session):
         _schedule_preconnect(session,_routes(session.runtime_config))
 
 
-def schedule(session):
+def schedule(session, *, defer_streaming_asr=False):
     # Called solely after committed Native runtime configuration. The
     # server-owned descriptor already passed normal route proof validation.
     # No new work on duplicate ACKs; shed background work instead of queuing.
     routes = _routes(session.runtime_config)
+    if defer_streaming_asr and "asr" in routes:
+        from .api_asr_preconnect import enabled as asr_preconnect_enabled
+        from .asr_model_profiles import ready_only_preconnect
+        if asr_preconnect_enabled() and ready_only_preconnect(routes["asr"]["route"]["model_id"]):
+            routes.pop("asr")
     if _schedule_preconnect(session,routes):
         # The speculative resolver also warms the configuration, so
         # avoid a duplicate independent TTS background resolver.

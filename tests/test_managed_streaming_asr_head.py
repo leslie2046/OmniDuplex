@@ -130,6 +130,25 @@ class HeadLifecycle(IsolatedAsyncioTestCase):
         reservation.commit()
         return {**reservation.payload, "realtime_item_id":item}
 
+    async def test_ready_preconnect_owns_scope_until_first_input_and_clear(self):
+        started=[]
+        self.runner.control=B(_config=B())
+        async def fake():
+            await asyncio.Future()
+        def hint(scope,route):
+            started.append((scope,route))
+            return asyncio.create_task(fake())
+        with patch.object(self.head,"schedule_preconnect",side_effect=hint):
+            self.buffer.schedule_preconnect(self.runner)
+            self.buffer.schedule_preconnect(self.runner)
+            self.assertEqual(len(started),1)
+            scope=started[0][0]
+            self.assertEqual(self.buffer._scope_for_turn("part",ROUTE),scope)
+            self.buffer.invalidate_streams()
+            await asyncio.sleep(0)
+            self.assertIn(scope,self.scope_closes)
+            self.assertTrue(self.buffer._preconnect_task is None)
+
     async def test_optional_provider_segment_only_at_long_natural_pause(self):
         stream = B(segment=lambda: calls.append(True))
         calls = []

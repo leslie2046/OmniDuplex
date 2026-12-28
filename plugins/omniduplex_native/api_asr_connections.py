@@ -20,6 +20,8 @@ MAX_AGE_SECONDS = 300
 CLOSED_SECONDS = 120
 MAX_CLOSED = 512
 MAX_RETIRED_ITEMS = 128
+MAX_PRECONNECT = 16
+PRECONNECT_IDLE_SECONDS = 5
 
 
 def session_scope(route, config):
@@ -40,6 +42,7 @@ class ProviderSocket:
     ws: object
     born: float = field(default_factory=monotonic)
     last_item: str | None = None
+    preconnected: bool = False
     retired: set = field(default_factory=set)
     doomed: bool = False
     close_task: asyncio.Task | None = None
@@ -85,6 +88,7 @@ class Lease:
     connection: ProviderSocket | None = None
     closing: asyncio.Event = field(default_factory=asyncio.Event)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
+    pending_preconnect: asyncio.Task | None = None
 
 
 @dataclass(eq=False)
@@ -102,6 +106,7 @@ class ASRSessionConnections:
         self.now = now
         self.idle = OrderedDict()
         self.active = {}
+        self.preparing = {}
         self.closed = OrderedDict()
         self.stopping = False
 
@@ -121,11 +126,17 @@ class ASRSessionConnections:
             old.valid = False
         lease = Lease(session, scope)
         active.add(lease)
+        pending = self.preparing.get(session)
+        if pending is not None:
+            if not pending.done() and not pending.cancelling():
+                pending.cancel()
+            lease.pending_preconnect = pending
         return lease
 
     def _usable(self, entry):
         now = self.now()
-        return (entry.connection.usable and now - entry.stored < self.idle_seconds
+        idle_limit = min(self.idle_seconds, PRECONNECT_IDLE_SECONDS) if entry.connection.preconnected else self.idle_seconds
+        return (entry.connection.usable and now - entry.stored < idle_limit
                 and now - entry.connection.born < MAX_AGE_SECONDS)
 
     async def _stop_watch(self, entry):
@@ -137,7 +148,8 @@ class ASRSessionConnections:
     async def _idle_watch(self, session, entry):
         try:
             try:
-                async with asyncio.timeout(self.idle_seconds):
+                idle_limit = min(self.idle_seconds, PRECONNECT_IDLE_SECONDS) if entry.connection.preconnected else self.idle_seconds
+                async with asyncio.timeout(idle_limit):
                     await entry.connection.ws.recv()
             except TimeoutError:
                 reason = "idle"
@@ -153,25 +165,42 @@ class ASRSessionConnections:
             if self.idle.get(session) is entry:
                 del self.idle[session]
             LOGGER.info("stream_asr_pool action=close reason=%s", reason)
-            await entry.connection.close(graceful=reason == "idle")
+            await entry.connection.close(graceful=reason == "idle" and not entry.connection.preconnected)
         except asyncio.CancelledError:
             # Checkout exclusively owns a watcher cancelled before it saw any frame.
             raise
 
     async def take(self, lease):
+        if lease.pending_preconnect is not None:
+            # Cancel speculation, never wait for its successful handshake.
+            await asyncio.gather(lease.pending_preconnect, return_exceptions=True)
+            lease.pending_preconnect = None
         entry = self.idle.pop(lease.session, None) if lease.valid else None
         if entry is not None:
             try:
                 await self._stop_watch(entry)
                 if (lease.valid and not lease.closing.is_set() and self._usable(entry)
                         and entry.scope == lease.scope):
-                    lease.connection = entry.connection
-                    LOGGER.info("stream_asr_pool action=reuse")
-                    return
+                    if entry.connection.preconnected:
+                        # Check a frame racing cancellation of the idle watch.
+                        # No audio has been sent; discard on any unsolicited
+                        # provider event or close, then connect on demand.
+                        try:
+                            await asyncio.wait_for(entry.connection.ws.recv(),.001)
+                        except TimeoutError:
+                            pass
+                        except Exception:
+                            entry.connection.doomed = True
+                        else:
+                            entry.connection.doomed = True
+                    if entry.connection.usable:
+                        lease.connection = entry.connection
+                        LOGGER.info("stream_asr_pool action=%s", "preconnected" if entry.connection.preconnected else "reuse")
+                        return
                 LOGGER.info("stream_asr_pool action=close reason=expired_or_scope_changed")
             finally:
                 if lease.connection is not entry.connection:
-                    await entry.connection.close(graceful=entry.connection.usable)
+                    await entry.connection.close(graceful=entry.connection.usable and not entry.connection.preconnected)
         LOGGER.info("stream_asr_pool action=miss")
 
     async def finish(self, lease, success):
@@ -194,14 +223,53 @@ class ASRSessionConnections:
                 while len(self.idle) > self.max_idle:
                     _, oldest = self.idle.popitem(last=False)
                     await self._stop_watch(oldest)
-                    await oldest.connection.close(graceful=oldest.connection.usable)
+                    await oldest.connection.close(graceful=oldest.connection.usable and not oldest.connection.preconnected)
                     LOGGER.info("stream_asr_pool action=close reason=capacity")
             else:
                 await connection.close(graceful=success and lease.reusable and connection.usable)
         finally:
             lease.finished.set()
 
+    async def preconnect(self, session, prepare, *, limit, active_count):
+        self._forget_closed()
+        count = len(self.preparing) + sum(e.connection.preconnected for e in self.idle.values())
+        if (self.stopping or session in self.closed or session in self.active or session in self.idle
+                or session in self.preparing or count >= MAX_PRECONNECT
+                or count + active_count() >= limit or len(self.idle) >= self.max_idle):
+            return "skipped"
+        task = asyncio.current_task()
+        self.preparing[session] = task
+        connection = None
+        try:
+            prepared = await prepare()
+            if prepared is None:
+                return "unsupported"
+            connection, scope = prepared
+            if (self.stopping or session in self.closed or session in self.active
+                    or session in self.idle or len(self.idle) >= self.max_idle or not connection.usable):
+                return "stale"
+            entry = Idle(connection, scope, self.now())
+            self.idle[session] = entry
+            entry.watcher = asyncio.create_task(self._idle_watch(session, entry))
+            connection = None
+            return "ready"
+        finally:
+            try:
+                if connection is not None:
+                    await connection.close()
+            finally:
+                if self.preparing.get(session) is task:
+                    self.preparing.pop(session,None)
+
+    async def _cancel_preconnect(self, session):
+        task = self.preparing.get(session)
+        if task is not None:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def retire_session(self, session):
+        await self._cancel_preconnect(session)
         # Authorization failed before checkout. Do not park any older active
         # lease, and retire its idle socket without tombstoning the entire
         # Realtime session after a transient resolver failure.
@@ -210,13 +278,14 @@ class ASRSessionConnections:
         entry = self.idle.pop(session, None)
         if entry is not None:
             await self._stop_watch(entry)
-            await entry.connection.close(graceful=entry.connection.usable)
+            await entry.connection.close(graceful=entry.connection.usable and not entry.connection.preconnected)
             LOGGER.info("stream_asr_pool action=close reason=authorization_failed")
 
     async def close_session(self, session):
         self._forget_closed()
         self.closed[session] = self.now() + CLOSED_SECONDS
         self.closed.move_to_end(session)
+        await self._cancel_preconnect(session)
         while len(self.closed) > MAX_CLOSED:
             self.closed.popitem(last=False)
         entry = self.idle.pop(session, None)
@@ -226,7 +295,7 @@ class ASRSessionConnections:
             lease.closing.set()
         if entry:
             await self._stop_watch(entry)
-            await entry.connection.close(graceful=entry.connection.usable)
+            await entry.connection.close(graceful=entry.connection.usable and not entry.connection.preconnected)
             LOGGER.info("stream_asr_pool action=close reason=session_end")
         if active:
             try:
@@ -237,4 +306,4 @@ class ASRSessionConnections:
 
     async def shutdown(self):
         self.stopping = True
-        await asyncio.gather(*(self.close_session(s) for s in set(self.idle) | set(self.active)))
+        await asyncio.gather(*(self.close_session(s) for s in set(self.idle) | set(self.active) | set(self.preparing)))
