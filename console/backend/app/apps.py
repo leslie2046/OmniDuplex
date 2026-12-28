@@ -425,6 +425,7 @@ def router(database, current, cfg):
         if old_asr != item.asr_model_id or old_model != item.model:
             item.session_defaults = {k:v for k,v in item.session_defaults.items() if k != "asr_parameters"}
         if old_model != item.model:
+            item.session_defaults = {k: v for k, v in item.session_defaults.items() if k != "llm_thinking_parameters"}
             item.tts_model_id, item.tts_parameters = None, {}
         if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
             validate_binding(db, item)
@@ -435,7 +436,7 @@ def router(database, current, cfg):
                     raise HTTPException(422, "semantic_interrupt_route_unsupported")
         if item.model == "cascade" and old_model == item.model and old_binding != item.provider_model_id:
             llm_parameters = catalog().profiles["cascade"].parameters
-            item.session_defaults = {k: v for k, v in item.session_defaults.items() if k not in llm_parameters}
+            item.session_defaults = {k: v for k, v in item.session_defaults.items() if k not in [*llm_parameters, "llm_thinking_parameters"]}
         elif item.model == "cascade" and (old_model != item.model or "provider_model_id" in value.model_fields_set):
             bound = resolve(db, cfg, item)
             if bound is not None and not is_local(bound):
@@ -498,8 +499,16 @@ def router(database, current, cfg):
                 raise HTTPException(422, "smart_turn_route_unsupported")
         provider = db.get(ModelProvider, binding.provider_id) if binding and binding.provider_id else None
         model = db.get(ProviderModel, binding.id) if provider else None
+        from omniduplex_native.llm_thinking_profiles import profile_for, validate_overrides
+        inherited = model.enable_thinking if model else None
+        try:
+            values = validate_overrides(profile_for(provider.preset_id, binding.model_id)
+                                        if provider and binding else None,
+                                        defaults.llm_thinking_parameters, inherited)
+        except ValueError:
+            raise HTTPException(422, "unsupported_llm_thinking_parameters") from None
         validate_parameters(defaults, item.model, provider.preset_id if provider else None,
-                            binding.model_id if binding else None, thinking=model.enable_thinking if model else False)
+                            binding.model_id if binding else None, thinking=values.get("enable_thinking", inherited))
 
     @api.patch("/{app_id}/configuration")
     def configure(value: Configuration, item: Application = Depends(shared_write),
@@ -507,11 +516,14 @@ def router(database, current, cfg):
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         old_asr = item.asr_model_id
+        old_llm = item.provider_model_id
         for field in ("provider_model_id", "asr_model_id"):
             if field in value.model_fields_set:
                 setattr(item, field, getattr(value, field))
         if old_asr != item.asr_model_id and "asr_parameters" not in value.defaults.model_fields_set:
             value.defaults.asr_parameters = None
+        if old_llm != item.provider_model_id and "llm_thinking_parameters" not in value.defaults.model_fields_set:
+            value.defaults.llm_thinking_parameters = None
         new_tts_binding = "tts_model_id" in value.model_fields_set and value.tts_model_id != item.tts_model_id
         if new_tts_binding:
             item.tts_model_id, item.tts_parameters = value.tts_model_id, {}

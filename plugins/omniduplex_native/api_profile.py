@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from omniduplex_native.api_llm import chat_messages
-from omniduplex_native.api_routes import ROUTE_INFO, signing_key
+from omniduplex_native.api_routes import ROUTE_INFO, LLM_THINKING_INFO, LLM_THINKING_CLAIM, signing_key
 
 STAGE_ENV = "OMNIDUPLEX_INTERNAL_API_STAGE"
 TIMEOUT_ENV = "OMNIDUPLEX_INTERNAL_API_TIMEOUT"
@@ -126,6 +126,8 @@ def api_prompt(info, history, exchanges=()):
         payload = {"messages": messages, "tools": tools}
         if ROUTE_INFO in info:
             payload["route"] = json.loads(info[ROUTE_INFO])
+            if LLM_THINKING_INFO in info:
+                payload[LLM_THINKING_CLAIM] = json.loads(info[LLM_THINKING_INFO])
         elif signing_key():
             raise ValueError("API route authorization required")
         raw = json.dumps(payload, ensure_ascii=False)

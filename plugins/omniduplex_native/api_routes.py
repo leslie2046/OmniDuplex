@@ -15,6 +15,8 @@ from omniduplex_native.tts_route_parameters import TTS_PARAMETER_DIGEST
 
 ROUTE_FIELD = "omniduplex_route_proof"
 ROUTE_INFO = "omniduplex_api_route"
+LLM_THINKING_INFO = "omniduplex_llm_thinking_parameters"
+LLM_THINKING_CLAIM = "llm_thinking_parameters"
 SECRET_ENV = "OMNI_LLM_API_ROUTE_SECRET"
 DOMAIN = b"omniduplex-api-route-v1\0"
 ALIAS = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -36,7 +38,7 @@ def route_descriptor(value):
     return {k: value[k] for k in ("route", "connection_ref", "model_id")}
 
 
-def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_parameters=False):
+def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_parameters=False, allow_llm_thinking=False):
     if not key or not isinstance(token, str) or len(token) > 4096 or not token.startswith("odr1_"):
         raise ValueError("API route authorization required")
     try:
@@ -61,6 +63,10 @@ def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_
                 raise ValueError
             validate_parameters(params, route["model_id"])
             return {**route, "parameters": params}
+        if allow_llm_thinking and LLM_THINKING_CLAIM in payload:
+            from omniduplex_native.llm_thinking_profiles import validate_claim
+            parameters = validate_claim(payload.pop(LLM_THINKING_CLAIM))
+            return {**route_descriptor(payload), LLM_THINKING_CLAIM: parameters}
         return route_descriptor(payload)
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         raise ValueError("Invalid or expired API route authorization") from None
@@ -76,7 +82,12 @@ def route_for_update(extra, current, key):
     fingerprint = hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) else None
     if existing is not None and fingerprint and fingerprint == current.get("_api_route_proof_hash"):
         return {}
-    route = verify(token, key)
-    if existing is not None and route != json.loads(existing):
+    route = verify(token, key, allow_llm_thinking=True)
+    thinking = route.pop(LLM_THINKING_CLAIM, {})
+    if existing is not None and (route != json.loads(existing) or
+                                 thinking != json.loads(current.get(LLM_THINKING_INFO, "{}"))):
         raise ValueError("API route cannot change within a session")
-    return {ROUTE_INFO: json.dumps(route, separators=(",", ":")), "_api_route_proof_hash": fingerprint}
+    result = {ROUTE_INFO: json.dumps(route, separators=(",", ":")), "_api_route_proof_hash": fingerprint}
+    if thinking:
+        result[LLM_THINKING_INFO] = json.dumps(thinking, separators=(",", ":"))
+    return result

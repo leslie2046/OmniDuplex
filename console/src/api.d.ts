@@ -3324,6 +3324,8 @@ export interface components {
             /** Features */
             features: string[];
             label?: components["schemas"]["Localized"] | null;
+            /** Llm Thinking Parameters */
+            llm_thinking_parameters?: components["schemas"]["Parameter"][];
             model_properties?: components["schemas"]["Properties"] | null;
             /** Models */
             models?: string[];
@@ -3565,7 +3567,7 @@ export interface components {
              * Scope
              * @enum {string}
              */
-            scope: "session" | "upstream";
+            scope: "session" | "upstream" | "thinking";
             /** Step */
             step?: number | null;
             /**
@@ -3714,6 +3716,7 @@ export interface components {
         Properties: {
             /** Adapter */
             adapter?: string | null;
+            app_thinking?: components["schemas"]["ThinkingCapability"] | null;
             /** Asr Mode */
             asr_mode?: ("streaming" | "non_streaming") | null;
             /** Context Size */
@@ -4379,6 +4382,10 @@ export interface components {
             history_turns?: number | null;
             /** Instructions */
             instructions?: string | null;
+            /** Llm Thinking Parameters */
+            llm_thinking_parameters?: {
+                [key: string]: string | boolean | number;
+            } | null;
             /** Max Tokens */
             max_tokens?: number | null;
             /** Max Tool Rounds */
@@ -4709,6 +4716,19 @@ export interface components {
              * @constant
              */
             confirm: true;
+        };
+        /** ThinkingCapability */
+        ThinkingCapability: {
+            /**
+             * Adapter
+             * @enum {string}
+             */
+            adapter: "deepseek" | "qwen" | "siliconflow" | "minimax";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "toggle" | "fixed";
         };
         /** TicketRequest */
         TicketRequest: {

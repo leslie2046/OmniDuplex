@@ -14,6 +14,9 @@ features:
 - video
 - stream-tool-call
 model_properties:
+  app_thinking:
+    mode: toggle
+    adapter: minimax
   mode: chat
   context_size: 1000000
 reference: models/minimax/models/llm/minimax-m3.yaml
@@ -33,17 +36,14 @@ parameter_rules:
   help:
     zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
     en_US: Bound output length within the remaining context.
-- name: thinking
-  scope: upstream
-  type: string
+- name: enable_thinking
+  scope: thinking
+  type: boolean
   label:
     en_US: Thinking Mode
     zh_Hans: 思考模式
   required: false
-  default: disabled
-  options:
-  - disabled
-  - adaptive
+  default: false
 - name: exclude_reasoning_tokens
   scope: upstream
   type: boolean

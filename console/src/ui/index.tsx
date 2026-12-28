@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ComponentPropsWithRef } from 'react'
-import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Empty as AntEmpty, Modal, Table as AntTable, theme } from 'antd'
+import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Empty as AntEmpty, Modal, Table as AntTable, theme, Input, Select, Slider, Switch } from 'antd'
 import type { ButtonProps, DrawerProps, ModalProps, TableProps, ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { palette, paths } from '../../.generated/design'
@@ -320,3 +320,26 @@ export function PageTabs({label,items,current}: {label:string;items:readonly {id
 }
 
 export {HistoryTrend,type TrendPoint,type TrendReading,type TrendWindow} from './history-trend'
+
+// A single presence switch controls whether an optional inference parameter is
+// sent. The inner boolean is deliberately a select: false is a real override.
+export type OverrideValue=string|number|boolean
+export type OverrideRule={kind:'boolean'|'enum'|'number'|'text';default?:OverrideValue|null;options?:{value:OverrideValue;label:string}[];min?:number|null;max?:number|null;step?:number|null;length?:number|null;multiline?:boolean;placeholder?:string;exclusiveMin?:boolean}
+export function OverrideControl({label,switchLabel,value,rule,locked=false,onChange}:{label:string;switchLabel?:string;value?:OverrideValue|null;rule:OverrideRule;locked?:boolean;onChange:(value:OverrideValue|undefined)=>void}){
+  const options=rule.kind==='boolean'?[{value:true,label:'开启'},{value:false,label:'关闭'}]:rule.options??[]
+  const active=value!=null
+  const fallback=rule.default??(rule.kind==='boolean'?true:rule.kind==='enum'?options[0]?.value:rule.kind==='number'?(rule.min??0):'')
+  const current=value??rule.default
+  const disabled=locked||!active
+  const numeric=typeof current==='number'&&Number.isFinite(current)?current:undefined
+  return <div className="cfgControl odOverrideControl">
+    <Switch aria-label={switchLabel??'自定义'+label} checked={active} disabled={locked||fallback===undefined} onChange={on=>onChange(on?fallback:undefined)}/>
+    {rule.kind==='boolean'||rule.kind==='enum'?<Select aria-label={label} value={current==null?undefined:options.some(opt=>opt.value===current)?options.findIndex(opt=>opt.value===current):undefined} disabled={disabled}
+      placeholder="沿用默认" options={options.map((opt,index)=>({value:index,label:opt.label}))} onChange={index=>onChange(options[index as number]?.value)}/>:
+      rule.kind==='number'?<>
+        {rule.min!=null&&rule.max!=null&&rule.min<rule.max&&<Slider aria-label={label+'滑块'} min={rule.min} max={rule.max} step={rule.step??Math.max(.001,Math.round((rule.max-rule.min)*10)/1000)} disabled={disabled} value={numeric??rule.min} onChange={onChange}/>}
+        <Input aria-label={label} type="number" min={rule.min??undefined} max={rule.max??undefined} step={rule.step??'any'} disabled={disabled} value={numeric??''} onChange={e=>onChange(e.target.valueAsNumber)}/>
+      </>:rule.multiline?<Input.TextArea aria-label={label} rows={3} disabled={disabled} maxLength={rule.length??undefined} placeholder={rule.placeholder} value={String(current??'')} onChange={e=>onChange(e.target.value)}/>:
+      <Input aria-label={label} disabled={disabled} maxLength={rule.length??undefined} value={String(current??'')} placeholder={rule.placeholder} onChange={e=>onChange(e.target.value)}/>}
+  </div>
+}

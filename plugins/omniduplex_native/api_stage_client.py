@@ -28,10 +28,12 @@ class ApiStageClient:
         self.outputs_queue = asyncio.Queue(maxsize=128)
         self._closed = False
 
-    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None, timing=None):
+    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None, timing=None, llm_thinking_parameters=None):
         options = {"tools": tools, "sampling": sampling}
         if route is not None:
             options["route"] = route
+        if llm_thinking_parameters is not None:
+            options["llm_thinking_parameters"] = llm_thinking_parameters
         if timing is not None:
             timing.stage_owned=True
             timing.mark("head_dispatch_ms")

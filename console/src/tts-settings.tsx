@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert, Button, Input, Select, Switch} from './ui'
+import {Alert, Button, OverrideControl, Select, Switch} from './ui'
 import {request} from './client'
 import type {Schema} from './api-contract'
 
@@ -53,27 +53,17 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
   const defaultVoice=String(inherited.voice??model.default_voice??'')
   const voiceLabel=(v:string)=>model.voices.find(item=>item.id===v)?.name??v
   const parameterFields=fields.map(([id,rule])=>{
-        const active=draft[id]!==undefined
-        const value=draft[id]??inherited[id]??rule.default
-        const disabled=locked||!active
         const origin=inherited[id]!==undefined?'应用默认':'模型默认'
         const base=inherited[id]??rule.default
         const hint=origin+' · '+(base===''||base==null?'未设置':typeof base==='boolean'?(base?'开启':'关闭'):String(base)+(rule.unit??''))
         return <div className="cfgRow" key={id}>
           <div><strong>{rule.label}</strong><small>{hint}</small>{rule.description&&<small>{rule.description}</small>}</div>
-          <div className="cfgControl"><Switch aria-label={'自定义'+rule.label} checked={active} disabled={locked}
-            onChange={yes=>change(id,yes?(inherited[id]??rule.default??rule.options?.[0]??''):undefined)}/>
-            {rule.type==='enum'?<Select aria-label={rule.label}
-              value={value==null?undefined:(rule.options??[]).indexOf(value)} placeholder="自动" disabled={disabled}
-              options={(rule.options??[]).map((v,i)=>({value:i,label:String(v)}))}
-              onChange={index=>change(id,rule.options?.[index as number])}/>:
-              rule.type==='boolean'?<Switch aria-label={rule.label} checked={value===true} disabled={disabled} onChange={v=>change(id,v)}/>:
-              rule.type==='string'?<Input.TextArea aria-label={rule.label} rows={3} maxLength={rule.max_length??1000}
-                placeholder={rule.example??undefined} value={String(value??'')} disabled={disabled} onChange={e=>change(id,e.target.value)}/>:
-              <Input aria-label={rule.label} type="number" step={rule.type==='integer'?1:'any'} min={rule.min??undefined} max={rule.max??undefined}
-                suffix={rule.unit??undefined} value={typeof value==='number'&&Number.isFinite(value)?value:''} disabled={disabled}
-                onChange={e=>change(id,e.target.valueAsNumber)}/>}
-          </div>
+          <OverrideControl label={rule.label} value={draft[id]} locked={locked}
+            rule={{kind:rule.type==='enum'?'enum':rule.type==='boolean'?'boolean':rule.type==='string'?'text':'number',
+              default:base,options:rule.options?.map(v=>({value:v,label:String(v)})),min:rule.min,max:rule.max,
+              step:rule.type==='integer'?1:undefined,length:rule.max_length??1000,multiline:rule.type==='string',placeholder:rule.example??undefined}}
+            onChange={v=>change(id,v)}/>
+
         </div>
       })
   return <div className="cfgParams appForm">

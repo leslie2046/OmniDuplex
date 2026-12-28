@@ -1,7 +1,7 @@
 """Persisted app preferences; never accept network destinations or credentials."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 
 SUPPORTED_MODELS = {"cascade", "aura"}
 SEMANTIC_APP_POLICY = "semantic_interrupt"
@@ -138,6 +138,7 @@ class SessionDefaults(ServiceSessionDefaults):
     # App-owned JSONB only. None leaves existing Gateway/native defaults untouched.
     smart_turn: SmartTurnOverride | None = None
     asr_parameters: dict[str, str | bool | int | float] | None = Field(default=None, max_length=8)
+    llm_thinking_parameters: dict[str, StrictStr | StrictBool | StrictInt] | None = Field(default=None, max_length=3)
     overlap_policy: Literal["barge_in_on_speech", "listen_only", "semantic_interrupt"] | None = None
 
 

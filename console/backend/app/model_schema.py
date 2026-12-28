@@ -29,6 +29,12 @@ class Localized(BaseModel):
     en_US: str
 
 
+class ThinkingCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["toggle", "fixed"]
+    adapter: Literal["deepseek", "qwen", "siliconflow", "minimax"]
+
+
 class Properties(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["chat", "transcription"]
@@ -38,6 +44,7 @@ class Properties(BaseModel):
     asr_mode: Literal["streaming", "non_streaming"] | None = None
     adapter: str | None = None
     ready_only_preconnect: bool | None = Field(default=None, strict=True)
+    app_thinking: ThinkingCapability | None = None
 
 
 class ModelProfile(BaseModel):
@@ -49,12 +56,13 @@ class ModelProfile(BaseModel):
     label: Localized | None = None
     model_properties: Properties | None = None
     asr_parameters: list["Parameter"] = Field(default_factory=list)
+    llm_thinking_parameters: list["Parameter"] = Field(default_factory=list)
 
 
 class Parameter(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
     name: str = Field(min_length=1)
-    scope: Literal["session", "upstream"]
+    scope: Literal["session", "upstream", "thinking"]
     type: Literal["int", "float", "string", "boolean"]
     use_template: str | None = None
     label: Localized | None = None
@@ -107,6 +115,9 @@ def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -
         if param.name in seen:
             raise ValueError(f"duplicate parameter: {param.name}")
         seen.add(param.name)
+        if param.scope == "thinking":
+            profile.llm_thinking_parameters.append(param)
+            continue
         if param.scope == "upstream":
             if param.use_template or param.name in base.parameters:
                 raise ValueError(f"ambiguous upstream parameter: {param.name}")
@@ -168,7 +179,10 @@ def load_catalog(root: Path) -> ModelCatalog:
         provider = path.parent.name
         if provider not in PRESETS:
             raise ValueError(f"unknown provider: {path}")
-        entry = Preset.model_validate(yaml.safe_load(path.read_text(encoding="utf8")))
+        raw = yaml.safe_load(path.read_text(encoding="utf8"))
+        from omniduplex_native.llm_thinking_profiles import compile_profile as compile_thinking
+        compile_thinking(provider, raw)
+        entry = Preset.model_validate(raw)
         asr = entry.model_type == "speech2text"
         if asr and entry.model_properties.asr_mode == "streaming" and entry.model not in declared_streams:
             raise ValueError("unsupported streaming ASR declaration")
@@ -201,6 +215,12 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
         return profile
     fallback = spec.profiles.get(preset) if preset in PRESETS else None
     profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["hosted_llm"])
+    if profile.llm_thinking_parameters:
+        enable_reference = False if preset == "deepseek" and thinking is None else thinking
+        profile = profile.model_copy(update={"llm_thinking_parameters": [
+            param.model_copy(update={"default": enable_reference}) if param.name == "enable_thinking" else param
+            for param in profile.llm_thinking_parameters
+        ]})
     if preset == "deepseek" and thinking:
         allowed = spec.profiles["deepseek-thinking"]
         return profile.model_copy(update={

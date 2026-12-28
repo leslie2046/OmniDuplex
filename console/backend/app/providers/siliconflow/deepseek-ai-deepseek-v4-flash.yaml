@@ -13,6 +13,9 @@ features:
 - agent-thought
 - stream-tool-call
 model_properties:
+  app_thinking:
+    mode: toggle
+    adapter: siliconflow
   mode: chat
   context_size: 1048576
 reference: models/siliconflow/models/llm/deepseek-v4-flash.yaml
@@ -87,7 +90,7 @@ parameter_rules:
   scope: upstream
   type: string
 - name: enable_thinking
-  scope: upstream
+  scope: thinking
   type: boolean
   label:
     zh_Hans: 思考模式
@@ -95,7 +98,7 @@ parameter_rules:
   required: false
   default: false
 - name: reasoning_effort
-  scope: upstream
+  scope: thinking
   type: string
   label:
     zh_Hans: 推理强度

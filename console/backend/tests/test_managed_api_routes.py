@@ -242,3 +242,51 @@ def test_reject_and_redact_public_route_proof():
     token = "odr1_abc." + "a" * 64
     result = to_public(json.dumps({"type": "error", "error": {"message": "invalid " + token}}), "cascade")
     assert token not in result
+
+
+def test_application_thinking_override_save_clear_and_signed_route(setup, monkeypatch):
+    async def fixture_catalog(*args):
+        return {"deepseek-flash": "llm"}
+    monkeypatch.setattr("app.providers.discover_models", fixture_catalog)
+    observed = []
+    def head(ws):
+        for raw in ws:
+            event = json.loads(raw)
+            token = event["session"]["extra_body"][ROUTE_FIELD]
+            encoded = token.removeprefix("odr1_").split(".")[0]
+            claim = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+            observed.append(claim)
+            event["session"][LLM_ACK_FIELD] = claim["route"]
+            ws.send(json.dumps({"type": "session.updated", "session": event["session"]}))
+    with ExitStack() as stack:
+        server = stack.enter_context(serve(head, "127.0.0.1", 0))
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        stack.callback(thread.join, 3)
+        stack.callback(server.shutdown)
+        cfg = settings(setup, f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime")
+        admin = signin(cfg, "owner")
+        _, model = create_model(admin, "deepseek", "https://api.deepseek.com", "deepseek-flash")
+        root = "/api/me/apps"
+        created = admin.post(root, json={"name":"thinking", "model":"cascade", "provider_model_id":model["id"]})
+        assert created.is_success, created.text
+        app = created.json()
+        path = root + "/" + app["id"]
+        def save(version, values):
+            return admin.patch(path+"/configuration", json={"version":version, "defaults":{"llm_thinking_parameters":values}})
+        assert save(app["version"], {"enable_thinking": 1}).status_code == 422
+        assert save(app["version"], {"enable_thinking":False,"reasoning_effort":"high"}).status_code == 422
+        configured = save(app["version"], {"enable_thinking":True, "reasoning_effort":"high"})
+        assert configured.is_success, configured.text
+        key = admin.post(path+"/keys", json={"name":"sdk"}).json()["secret"]
+        proxy = stack.enter_context(TestClient(create_app(cfg)))
+        for values in ({"enable_thinking":True,"reasoning_effort":"high"}, {"enable_thinking":False}, {}):
+            if values != {"enable_thinking":True,"reasoning_effort":"high"}:
+                configured = save(configured.json()["version"], values)
+                assert configured.is_success, configured.text
+            with proxy.websocket_connect("/v1/realtime",headers={"Authorization":"Bearer "+key}) as ws:
+                ws.send_json({"type":"session.update","session":{}})
+                event=ws.receive_json()
+                assert event["type"]=="session.updated", event
+                assert ROUTE_FIELD not in json.dumps(event)
+                assert observed[-1].get("llm_thinking_parameters", {})==values

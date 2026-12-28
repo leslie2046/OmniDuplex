@@ -41,7 +41,7 @@ from omniduplex_native.api_tts_profile import parameter_rules, voice_profile
 from omniduplex_native.api_tts_routes import (
     TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, tts_route_for_update,
 )
-from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
+from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, LLM_THINKING_INFO, route_for_update, signing_key
 from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 from omniduplex_native.semantic_interrupt_text import TEXT_POLICY
@@ -51,7 +51,7 @@ from omniduplex_native.patch_console_output_modes import METADATA_ID, RUNTIME as
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
-PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
+PRIVATE = frozenset({ROUTE_INFO, LLM_THINKING_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 PRIVATE |= {SEMANTIC_RUNTIME, LOCAL_ASR_PARAMETERS, LOCAL_ASR_HASH, LOCAL_ASR_ACK, "asr_parameters"}
 PRIVATE |= {"_speech_enabled", CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
@@ -583,6 +583,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if use_api(runtime_config):
             if ROUTE_INFO in runtime_config:
                 info[ROUTE_INFO] = runtime_config[ROUTE_INFO]
+                if LLM_THINKING_INFO in runtime_config:
+                    info[LLM_THINKING_INFO] = runtime_config[LLM_THINKING_INFO]
             elif signing_key():
                 raise DuplexRuntimeConfigError("API route authorization required")
         input_source_id = None

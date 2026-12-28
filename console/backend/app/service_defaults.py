@@ -5,7 +5,7 @@ from .model_schema import catalog, model_profile
 from .session_defaults import SessionDefaults
 
 
-def configured_defaults(cfg, db, mode, binding):
+def configured_defaults(cfg, db, mode, binding, *, thinking_override=None):
     # An absent mode preserves native pass-through for legacy SDK deployments.
     hosted = mode == "cascade" and binding is not None and not is_local(binding)
     configured = cfg.cascade_hosted_session_defaults if hosted else cfg.session_defaults.get(mode)
@@ -18,7 +18,7 @@ def configured_defaults(cfg, db, mode, binding):
         provider = db.get(ModelProvider, binding.provider_id) if binding.provider_id else None
         model = db.get(ProviderModel, binding.id) if provider else None
         profile = model_profile(provider.preset_id if provider else None, binding.model_id,
-                                thinking=model.enable_thinking if model else False)
+                                thinking=thinking_override if type(thinking_override) is bool else model.enable_thinking if model else False)
         for key in catalog().profiles[mode].parameters:
             rule = profile.overrides.get(key) or catalog().rules[key]
             if key not in profile.parameters:

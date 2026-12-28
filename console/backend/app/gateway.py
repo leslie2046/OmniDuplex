@@ -184,6 +184,7 @@ def authorize(engine, cfg, socket):
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
         llm_profile = None
+        p = m = None
         if binding is not None and not is_local(binding):
             p = db.get(ModelProvider, binding.provider_id)
             m = db.get(ProviderModel, binding.id)
@@ -194,12 +195,20 @@ def authorize(engine, cfg, socket):
                 db.rollback()
                 return None
             llm_profile = model_profile(p.preset_id, m.model_id, thinking=m.enable_thinking)
-        defaults = configured_defaults(cfg, db, app.model, binding)
+        defaults = configured_defaults(cfg, db, app.model, binding,
+                                       thinking_override=(app.session_defaults.get("llm_thinking_parameters") or {}).get("enable_thinking"))
         defaults.update(app.session_defaults)
         # Reject stale/unsupported parameter snapshots before opening the route.
         asr_values = defaults.get("asr_parameters") or {}
         try:
+            from omniduplex_native.llm_thinking_profiles import profile_for, validate_overrides
+            thinking_values = validate_overrides(
+                profile_for(p.preset_id, m.model_id) if p and m else None,
+                defaults.get("llm_thinking_parameters"), m.enable_thinking if m else None)
             if llm_profile is not None:
+                if thinking_values:
+                    llm_profile = model_profile(p.preset_id, m.model_id,
+                                                thinking=thinking_values.get("enable_thinking", m.enable_thinking))
                 validate_sampling_values(llm_profile, defaults)
             if asr and is_stream_model(asr.model_id):
                 validated_parameters(asr.model_id, asr_values)
@@ -304,7 +313,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
         if grant.binding and grant.binding.worker_route:
-            attach(event, grant.binding, key)
+            attach(event, grant.binding, key, llm_thinking_parameters=grant.defaults.get("llm_thinking_parameters"))
         if grant.asr_binding:
             asr_values = validated_parameters(grant.asr_binding.model_id, grant.defaults.get("asr_parameters") or {}) if is_stream_model(grant.asr_binding.model_id) else None
             attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD, asr_parameters=asr_values)

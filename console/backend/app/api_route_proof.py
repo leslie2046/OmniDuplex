@@ -22,9 +22,11 @@ PROOF_PATTERN = re.compile(r'odr1_[A-Za-z0-9_-]{1,4096}\.[0-9a-f]{64}')
 DOMAIN = b"omniduplex-api-route-v1\0"
 
 
-def proof(binding, key, *, clock=time.time, tts_parameters=None, asr_parameters=None):
+def proof(binding, key, *, clock=time.time, tts_parameters=None, asr_parameters=None, llm_thinking_parameters=None):
     claims = {"route": binding.worker_route, "connection_ref": binding.connection_ref,
               "model_id": binding.model_id, "exp": int(clock()) + 60, "nonce": secrets.token_hex(16)}
+    if llm_thinking_parameters:
+        claims["llm_thinking_parameters"] = llm_thinking_parameters
     if asr_parameters is not None:
         claims["parameters"] = asr_parameters
     if tts_parameters is not None:
@@ -38,8 +40,8 @@ def proof(binding, key, *, clock=time.time, tts_parameters=None, asr_parameters=
     return PROOF_PREFIX + encoded + "." + signature
 
 
-def attach(event, binding, key, *, field=ROUTE_FIELD, asr_parameters=None):
-    event["session"].setdefault("extra_body", {})[field] = proof(binding, key, asr_parameters=asr_parameters)
+def attach(event, binding, key, *, field=ROUTE_FIELD, asr_parameters=None, llm_thinking_parameters=None):
+    event["session"].setdefault("extra_body", {})[field] = proof(binding, key, asr_parameters=asr_parameters, llm_thinking_parameters=llm_thinking_parameters)
 
 
 def attach_tts(event, binding, key, parameters):

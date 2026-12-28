@@ -9,7 +9,9 @@ test('全级联创建应用绑定模型并显示接入地址',async({page})=>{
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
     {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal',label:'由后端命名的 Qwen Demo',
       binding_id:'pm_first',binding_ids:['pm_first'],
-      profile:{features:['工具调用'],parameters:['temperature'],overrides:{temperature:{label:'温度',min:0.01,max:1,step:0.01,default:0.7}}}}
+      profile:{features:['工具调用'],parameters:['temperature'],overrides:{temperature:{label:'温度',min:0.01,max:1,step:0.01,default:0.7}},
+       model_properties:{app_thinking:{mode:'toggle',adapter:'deepseek'}},
+       llm_thinking_parameters:[{name:'enable_thinking',type:'boolean',label:{zh_Hans:'深度思考'},default:true},{name:'reasoning_effort',type:'string',label:{zh_Hans:'推理强度'},options:['high','max'],default:'high'}]}}
   ]}))
   await page.route('**/api/me/apps/available-api-asr-models',route=>route.fulfill({json:[
     {id:'pm_asr',model_id:'asr-demo',alias:'ASR Demo',provider_name:'Internal'}
@@ -54,6 +56,27 @@ test('全级联创建应用绑定模型并显示接入地址',async({page})=>{
   await expect(page.getByText("工具调用",{exact:true})).toBeVisible()
   await expect(page.getByText("模型参考 0.7 · 0.01 – 1",{exact:true})).toBeVisible()
   await expect(page.getByRole("switch",{name:"自定义最大输出 Token"})).toHaveCount(0)
+  const dialog=page.getByRole('dialog')
+  const mode=dialog.getByRole('switch',{name:'自定义深度思考'})
+  const effort=dialog.getByRole('switch',{name:'自定义推理强度'})
+  await expect(mode).not.toBeChecked()
+  await expect(dialog.getByRole('combobox',{name:'深度思考'})).toBeDisabled()
+  await effort.click()
+  await expect(effort).toBeChecked()
+  await mode.click()
+  await dialog.getByRole('combobox',{name:'深度思考'}).click()
+  await page.getByRole('option',{name:'关闭',exact:true}).click()
+  await expect(mode).toBeChecked()
+  await expect(effort).not.toBeChecked()
+  await expect(effort).toBeDisabled()
+  await dialog.getByRole('button',{name:/^确\s*定$/}).click()
+  await page.getByRole('button',{name:'设置语言模型参数'}).click()
+  await expect(mode).toBeChecked()
+  await expect(dialog.locator('.ant-select-selection-item[title="关闭"]')).toBeVisible()
+  await mode.click()
+  await expect(mode).not.toBeChecked()
+  await expect(effort).toBeEnabled()
+
 })
 
 test('LLM 目录读取失败可重试，失效旧绑定使用后端选项修复',async({page})=>{

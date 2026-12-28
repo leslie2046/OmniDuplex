@@ -70,6 +70,10 @@ def messages_payload(config, messages, tools, sampling):
         ]
     if config.enable_thinking is not None:
         payload["thinking"] = {"type": "adaptive" if config.enable_thinking else "disabled"}
+    if config.thinking_parameters:
+        from omniduplex_native.llm_thinking_profiles import profile_for, wire_overrides
+        payload.update(wire_overrides(profile_for(config.provider, config.model),
+                                      dict(config.thinking_parameters), config.enable_thinking))
     return payload
 
 

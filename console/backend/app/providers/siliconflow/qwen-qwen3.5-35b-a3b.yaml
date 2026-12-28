@@ -12,6 +12,9 @@ features:
 - stream-tool-call
 - vision
 model_properties:
+  app_thinking:
+    mode: toggle
+    adapter: siliconflow
   mode: chat
   context_size: 262144
 reference: models/siliconflow/models/llm/qwen3.5-35b-a3b.yaml
@@ -76,7 +79,7 @@ parameter_rules:
   scope: upstream
   type: string
 - name: enable_thinking
-  scope: upstream
+  scope: thinking
   type: boolean
   label:
     zh_Hans: 思考模式

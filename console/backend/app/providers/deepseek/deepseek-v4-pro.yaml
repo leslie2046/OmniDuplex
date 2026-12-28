@@ -14,6 +14,9 @@ features:
 - multi-tool-call
 - stream-tool-call
 model_properties:
+  app_thinking:
+    mode: toggle
+    adapter: deepseek
   mode: chat
   context_size: 1048576
 reference: models/deepseek/models/llm/deepseek-v4-pro.yaml
@@ -63,8 +66,8 @@ parameter_rules:
   help:
     zh_Hans: 只从累计概率达到阈值的候选词中采样。
     en_US: Limit sampling to a cumulative probability mass.
-- name: thinking
-  scope: upstream
+- name: enable_thinking
+  scope: thinking
   type: boolean
   label:
     zh_Hans: 思考模式
@@ -72,7 +75,7 @@ parameter_rules:
   required: false
   default: true
 - name: reasoning_effort
-  scope: upstream
+  scope: thinking
   type: string
   label:
     zh_Hans: 思考强度
