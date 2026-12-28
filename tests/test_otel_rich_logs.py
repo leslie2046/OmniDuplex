@@ -100,7 +100,8 @@ class RichWireTest(unittest.TestCase):
                         otel_logs.emit_detail(component,"llm.request.timing.finished", phase=side,
                             request_ref="native_"+"c"*16, outcome="success",reused=True if side=="worker" else None,
                             timing={"tcp_start_ms":None,"head_dispatch_ms":0,"first_sse_ms":25,
-                                    "first_text_ms":32,"http_headers_ms":-1,"private_text":"PRIVATE"})
+                                    "first_text_ms":32,"head_task_start_ms":3,"head_terminal_dequeued_ms":50,
+                                    "http_headers_ms":-1,"private_text":"PRIVATE"})
                     otel_logs.emit_detail("tts","llm.request.timing.finished",timing={"first_text_ms":1})
                     otel_logs.emit_detail("tts", "provider.result", result_kind="audio_first", audio_bytes=640,
                                           text="RAW_TTS_AUDIO")
@@ -202,6 +203,8 @@ class RichWireTest(unittest.TestCase):
             self.assertEqual(a["omniduplex.request_ref"],"native_"+"c"*16)
             self.assertEqual(a["omniduplex.llm_first_text_ms"],32)
             self.assertEqual(a["omniduplex.llm_head_dispatch_ms"],0)
+            self.assertEqual(a["omniduplex.llm_head_task_start_ms"],3)
+            self.assertEqual(a["omniduplex.llm_head_terminal_dequeued_ms"],50)
             self.assertNotIn("omniduplex.llm_tcp_start_ms",a)
             self.assertNotIn("omniduplex.llm_http_headers_ms",a)
             self.assertNotIn("PRIVATE",str(a))

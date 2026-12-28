@@ -47,9 +47,12 @@ class QueryTests(unittest.TestCase):
     def test_llm_timing_allowlisted_only(self):
         fields=dict(service_name="omniduplex-llm-api",omniduplex_event="llm.request.timing.finished",
                     omniduplex_llm_first_text_ms="25",omniduplex_llm_tcp_start_ms="-1",
+                    omniduplex_llm_head_task_start_ms="0",omniduplex_llm_head_terminal_dequeued_ms="50",
                     omniduplex_llm_private="PRIVATE",omniduplex_request_ref="native_"+"a"*16)
         safe=query.selected_fields(fields,None,trusted_event=True)
         self.assertEqual(safe["omniduplex_llm_first_text_ms"],25)
+        self.assertEqual(safe["omniduplex_llm_head_task_start_ms"],0)
+        self.assertEqual(safe["omniduplex_llm_head_terminal_dequeued_ms"],50)
         self.assertEqual(safe["omniduplex_request_ref"],"native_"+"a"*16)
         self.assertNotIn("omniduplex_llm_tcp_start_ms",safe)
         self.assertNotIn("PRIVATE",str(safe))

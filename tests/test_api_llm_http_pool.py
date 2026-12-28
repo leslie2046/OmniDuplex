@@ -183,6 +183,89 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[1] for r in self.requests],["fixture-minimax"]*2)
         self.assertTrue(all(r[2] is None for r in self.requests))
 
+    async def test_actual_native_shared_adapter_head_stdout_and_queue(self):
+        # Execute the repository's real NativeApiStageClient and SharedClient.
+        # Stub only upstream heavyweight output classes; Worker and provider
+        # stream are the real private ASGI/HTTP loopback fixture.
+        import io
+        import logging
+        import os
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        import runpy
+        import sys
+        from types import ModuleType,SimpleNamespace as NS
+        from unittest.mock import AsyncMock,Mock
+        from omniduplex_native.api_profile import REQUEST_KEY,TIMEOUT_ENV
+        from omniduplex_native.api_routes import ROUTE_INFO
+        from omniduplex_native.shared_llm import wrap_client
+        modules={}
+        for name in ("vllm","vllm.outputs","vllm.v1","vllm.v1.engine","vllm.v1.engine.output_processor",
+                     "vllm_omni","vllm_omni.engine"):
+            modules[name]=ModuleType(name)
+        modules["vllm.outputs"].CompletionOutput=NS
+        modules["vllm.outputs"].RequestOutput=NS
+        modules["vllm.v1.engine"].FinishReason=NS(ERROR="error",LENGTH="length",STOP="stop")
+        modules["vllm.v1.engine.output_processor"].OutputProcessorOutput=NS
+        modules["vllm_omni.engine"].OmniEngineCoreOutput=NS
+        modules["vllm_omni.engine"].OmniEngineCoreOutputs=NS
+        native=ModuleType("omniduplex_native.api_native_stage")
+        with patch.dict(sys.modules,modules):
+            native.__dict__.update(runpy.run_path(str(Path(__file__).resolve().parents[1]/"plugins/omniduplex_native/api_native_stage.py")))
+        local=NS(add_request_async=AsyncMock(),get_output_async=asyncio.Queue().get,
+                 abort_requests_async=AsyncMock(),shutdown=Mock())
+        with patch.dict(sys.modules,{"omniduplex_native.api_native_stage":native}),patch.dict(os.environ,{TIMEOUT_ENV:"2"}):
+            shared=wrap_client(local,NS(stage_id=2),NS(),0)
+        def native_request(rid,prompt):
+            r=route("a")
+            data={"route":r,"messages":[{"role":"user","content":prompt}],"tools":[]}
+            entries={ROUTE_INFO:NS(scalar_data=json.dumps(r)),REQUEST_KEY:NS(scalar_data=json.dumps(data))}
+            return NS(request_id=rid,sampling_params=NS(n=1),additional_information=NS(entries=entries))
+        original=httpx.AsyncClient
+        def client(**kw):
+            if kw.get("base_url")=="http://llm-api":
+                kw["transport"]=httpx.ASGITransport(app=self.app)
+            return original(**kw)
+        capture=io.StringIO()
+        logger=logging.getLogger("omniduplex_native.api_llm_timing")
+        old=logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            self.assertFalse(logger.isEnabledFor(logging.INFO))
+            with redirect_stdout(capture),patch("omniduplex_native.api_worker.httpx.AsyncClient",side_effect=client):
+                await shared.add_request_async(native_request("private_input_one","native-success"))
+                first=await asyncio.wait_for(shared.get_output_async(),2)
+                self.assertEqual(first.outputs[0].api_event.output.text,"native-success")
+                terminal=await asyncio.wait_for(shared.get_output_async(),2)
+                self.assertEqual(terminal.outputs[0].finish_reason,"stop")
+                await shared.add_request_async(native_request("private_input_two","bad"))
+                error=await asyncio.wait_for(shared.get_output_async(),2)
+                self.assertEqual(error.outputs[0].finish_reason,"error")
+                before=len(self.requests)
+                await shared.add_request_async(native_request("private_input_three","never-send"))
+                await shared.abort_requests_async(["private_input_three"])
+                self.assertEqual(len(self.requests),before)
+                await shared.api._transport.aclose()
+                shared.shutdown()
+        finally:
+            logger.setLevel(old)
+        lines=[json.loads(line.split("API LLM timing ",1)[1]) for line in capture.getvalue().splitlines() if line.startswith("API LLM timing ")]
+        self.assertEqual([r["outcome"] for r in lines],["success","failed","cancelled"])
+        self.assertEqual(len({r["request_ref"] for r in lines}),3)
+        success=lines[0]
+        self.assertLessEqual(success["head_dispatch_ms"],success["head_task_start_ms"])
+        self.assertLessEqual(success["head_task_start_ms"],success["head_rpc_start_ms"])
+        self.assertLessEqual(success["head_first_text_ms"],success["head_first_output_enqueued_ms"])
+        self.assertLessEqual(success["head_first_output_enqueued_ms"],success["head_first_output_dequeued_ms"])
+        self.assertLessEqual(success["head_terminal_enqueued_ms"],success["head_terminal_dequeued_ms"])
+        self.assertGreaterEqual(success["total_ms"],success["head_terminal_dequeued_ms"])
+        self.assertIsNone(lines[2]["head_task_start_ms"])
+        worker_refs={kw["request_ref"] for c,e,kw in self.logs if c=="llm" and e=="llm.request.timing.finished"}
+        self.assertEqual(worker_refs,{lines[0]["request_ref"],lines[1]["request_ref"]})
+        self.assertFalse(any(x in capture.getvalue() for x in ("private_input","native-success","fixture-key","never-send")))
+        self.assertEqual(local.add_request_async.await_count,0)
+        self.assertEqual(len(shared.api._transport._timings),0)
+
     async def test_head_rpc_correlated_without_forwarding(self):
         # Actual private stream_worker function through its established
         # transport contract to the same ASGI Worker, real provider TCP.
