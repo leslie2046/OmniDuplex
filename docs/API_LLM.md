@@ -7,7 +7,7 @@
 
 `cascade` 在同一个 Head 上运行本地 ASR、LLM、TTS Stage 和三个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及三个独立的解析令牌。升级前先排空会话并停止旧部署。
 
-应用通过 Console 模型目录选择本地 LLM 或托管模型。`asr_model_id` 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
+应用通过 Console 模型目录选择本地 LLM 或托管模型。`asr_model_id` 留空走本地，指定托管 ASR 时使用实际模型声明的流式或非流式模式，Head 独立决定轮次边界。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
 
 Build an image that includes `llm-api` and set `OMNI_IMAGE` to that image in
 `.env.pipeline`. Before switching profiles or upgrading the former in-Head API
@@ -140,6 +140,22 @@ Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker
 
 Console 选定模型的 YAML 参数规则（含版本别名、供应商已声明回退及思考模式）用于保存应用配置和 Gateway 显式请求校验。不支持或越界的明确用户参数被拒绝，不静默删除。Native Worker 使用同一打包目录构建模型规则并与实际 API 适配器 wire key 交集验证；无法区分来源的未声明或越界 Stage 隐式默认值不发送，合法值原样保留。供应商必需的协议字段仍按已验证规则补齐。此机制不改变现有上下文预算、路由签名结构、协议端点或凭据。新增规则须验证同时得到 Console 和真实 Worker 支持，而非仅添加名称。
 
+
+<a id="provider-connection-lifecycle"></a>
+
+## 新 API LLM Provider / Model 接入规则：缓存、流式生成与连接生命周期（强制）
+
+新增 LLM Provider/Model 必须遵守 [ASR／LLM／TTS 通用性能、缓存与连接生命周期规则](API_PROVIDER.md#provider-connection-lifecycle)，每个模型/实际接口都填写[接入清单](API_PROVIDER.md#provider-acceptance-checklist)。凡协议支持且安全可实现，以下三项必须落实；确实不可实现或未获协议证据时按通用规则记录例外、替代与验证，不得省略。
+
+1. **凭据/配置缓存。** 使用当前 API Worker 的进程内有界版本化 Resolver cache（已有 `OMNI_API_RESOLVER_CACHE_TTL_S` 默认600秒、0禁用、允许0–3600），每个真实任务仍需权威校验授权与版本；命中不重复完整解析、解密或传输凭据。使用现有失效机制，不缓存秘密到磁盘、不绕过失效检查。
+2. **同会话跨轮 transport 复用。** 现有主流 OpenAI-compatible / MiniMax SSE 是 HTTP请求级有状态生成，使用下节 Worker 生命周期 HTTP/1.1 Client pool 的安全作用域，不复用上一次生成、SSE流、工具任务ID或用户请求内容。每请求独立headers、授权、输入和输出；供应商支持 keepalive 时必须使用有界安全连接池，完整成功 body/明确终态后按协议回收；断流/超时/取消不能污染下一请求，未经确证不自动重试。不得为复用未经协议与安全证据擅自开启HTTP2，或引入代理、重定向和cookie共享；条件不适用时按需新建并记录证据。若未来接入复用状态的WS模型，须增加同会话任务终态/独占借用、路由和版本隔离测试。
+3. **预连接。** 对真实支持连接级握手/ready且不发送推理文本的未来 LLM WS/Realtime 模型，必须复用现有授权会话异步预连原则并支持关闭；不得阻塞 session ready 或提前执行工具/请求。当前 HTTP SSE LLM 仅使用真实请求建立的 TCP/TLS keepalive，不主动发送 HEAD/GET/OPTIONS/空 POST/占位推理作“预连接”，不虚构已预连。只有官方有独立不会触发推理或副作用的受控 transport 初始化路径且安全证据明确时才可考虑。
+
+### LLM 额外性能与正确性要求
+
+- 优先使用模型真实支持的增量生成协议（SSE 等）；按收到首个有效可见文本立即交付，不等整个答案或人为囤积全部 delta。区分文本、reasoning、空帧、工具调用及终态，不将隐藏思考/控制事件、空 delta 当用户回复或首 token。正确保存工具续推的原生 tool IDs/必要私有 metadata，避免重复执行工具；按实际协议识别取消、错误及正常终态，迟到输出不得串入下一轮。非流式模型必须明确其限制，不能伪造首字性能。
+- 非阻塞 HTTP/WS I/O，有界 SSE/body、队列及背压，按官方连接/读取/生成/终态截止，前台不等无关的慢清理；核对上下文/工具参数及输出限额，避免重复复制长提示词、重复编码/解析、无意义增量包。不为性能擅自截断有效用户输入、减小业务上下文或改变思考/工具策略。传输版本、压缩、合并等仅按真实协议/权限/实测评估并声明，不能无条件开启。
+- 性能计量区分授权/Resolver、pool checkout、TCP/TLS/request_sent、响应 headers、首有效 SSE/可见文本、终态/取消与总耗时；可观测 token usage 与字符数/推测token、首可见文本与实际模型首 token/TTFT 分开，不将 provider/network 等待全部归为平台内部耗时。覆盖普通文本、语音级联、纯工具及工具续推、断流/429/取消、实际连接复用和失效后的新请求。按通用规则记录固定输入、实际C1/C5/C10（预算与容量允许）、cache/connection状态、成功/失败/缺测和独立 Provider 真实验证结果。
 
 ### 外部 LLM HTTP 连接复用和分段耗时
 

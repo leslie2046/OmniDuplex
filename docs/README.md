@@ -10,7 +10,7 @@
 | 构建、部署与运维 | [DEPLOYMENT](DEPLOYMENT.md)、[原生构建补充](../deploy/native/README.md) |
 | 应用密钥接入 | 控制台「API 文档」 `/guide` · [Realtime API 正文](../console/src/realtime-api.md) |
 | 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md) |
-| 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API ASR](API_ASR.md)、[API LLM](API_LLM.md)、[API TTS](API_TTS.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
+| 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API Provider 接入通用规范](API_PROVIDER.md)、[API ASR](API_ASR.md)、[API LLM](API_LLM.md)、[API TTS](API_TTS.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
 | 观测与告警 | [OPENTELEMETRY](OPENTELEMETRY.md)、[告警设置](console-alert-settings.md) |
 | 开发测试 | [协作规则](../AGENTS.md)、[前端](../console/README.md)、[后端](../console/backend/README.md)、[推理验收](VALIDATION.md)、[Realtime 测试共享配置](REALTIME_TEST_CONFIG.md) |
 | Realtime 公共事件协议 | [上下行事件、版本协商与精简方案](REALTIME_WIRE.md) |

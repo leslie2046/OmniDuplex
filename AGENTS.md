@@ -21,7 +21,7 @@
 - Console 的「应用 → 模型配置」必须根据当前选定模型的 Schema 提供相应的可编辑参数设置，按真实支持范围生成控件，并支持沿用默认值。不同模型的参数独立校验，切换模型不得遗留不适用的旧参数；确无用户可调参数时如实展示，不虚构参数，也不把部署参数、内部协议字段、凭据和服务端专属配置暴露给应用用户。不得只增加目录模型或能力标签而遗漏对应的应用设置。
 - 后端模型 Schema、应用配置保存及校验、Gateway 的授权与参数下发、实际模型适配执行必须保持同一模型口径；不接受未声明、不适用或越界的应用参数，不得静默忽略合法配置、退回不等价的能力或绕过访问控制。通过现有原型审批和验证规则进行接入，PR 验证步骤须覆盖 YAML Schema 解析及错误拒绝、模型切换／默认值回退、Console 参数编辑和保存回读，以及新的会话实际使用所选模型及合法参数的端到端验证。凭据或真实服务验证不可用时明确列为待验证，不将模拟结果当作实机验收。
 
-- 新增 API ASR/TTS Provider、模型或协议能力必须先评估同一 Realtime 会话内 WebSocket 复用，基于官方支持、可证明的成功终态和真实适配选择安全的复用粒度；无法确认安全边界时保留逐轮按需连接。必须遵守 [API ASR 接入规则](docs/API_ASR.md#provider-connection-lifecycle) 与 [API TTS 接入规则](docs/API_TTS.md#provider-connection-lifecycle)，在 YAML/文档矩阵准确声明能力、时限和未验证项，PR 验证连接生命周期、隔离、取消、单轮容错以及无自动重复计费或音频重放。
+- 新增 API ASR、LLM、TTS Provider/Model 或扩展协议能力，必须遵守 [通用缓存、性能与连接生命周期接入规则](docs/API_PROVIDER.md#provider-connection-lifecycle)、[API ASR 专项](docs/API_ASR.md#provider-connection-lifecycle)、[API LLM 专项](docs/API_LLM.md#provider-connection-lifecycle) 与 [API TTS 专项](docs/API_TTS.md#provider-connection-lifecycle)。统一版本化凭据/配置缓存必须接入；同会话多轮连接复用（含适用 HTTP transport pool）、会话级异步预连接在协议与安全条件支持时必须实现。每个模型的 PR 必须填写三项及附加性能/安全检查清单，给出官方依据、实现及验证结果；确实不可实现/不适用/未验证必须明确限制、退路及风险，不允许静默省略或虚构支持。保留真实逐任务权限校验、连接隔离、取消与有界回收、无自动重复计费/重放、脱敏分段计时及按授权预算的回归验证。
 
 ## 开发交付与 PR 验证（强制）
 
