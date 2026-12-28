@@ -3,6 +3,13 @@ from omniduplex_native.patch_streaming_asr import edit
 
 RUNNER = "vllm_omni.engine.duplex.session.runner"
 EVENTS = "vllm_omni.engine.duplex.realtime_events"
+EMITTER = "vllm_omni.engine.duplex.session.emitter"
+
+EMITTER_EDITS = [(
+    "        self._ctx.manager.emit(self._ctx.session, events)\n",
+    "        from omniduplex_native.overlap_wire import filter_overlap_silence\n"
+    "        self._ctx.manager.emit(self._ctx.session, filter_overlap_silence(self, events))\n",
+)]
 
 # Only the append branch emits unbound idle notices for every silent frame.
 # The explicit empty commit still emits its terminal decision/acknowledgement.
@@ -72,6 +79,7 @@ EVENT_EDITS = [
 def patch():
     edit(RUNNER, RUNNER_EDITS)
     edit(EVENTS, EVENT_EDITS)
+    edit(EMITTER, EMITTER_EDITS)
     edit(RUNNER, [(
         '        elif isinstance(command, SignalTurn):\n',
         '        elif isinstance(command, SignalTurn):\n'
