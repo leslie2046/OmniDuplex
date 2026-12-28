@@ -255,7 +255,7 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
     except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
         raise ApiLLMError("API LLM worker unavailable or stream interrupted") from None
     finally:
-        if timing is not None:timing.finish(outcome)
+        if timing is not None:timing.rpc_finished(outcome)
     raise ApiLLMError("API LLM worker stream ended without completion")
 
 

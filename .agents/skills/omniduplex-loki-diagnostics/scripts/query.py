@@ -333,7 +333,7 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
                 if n is not None:
                     safe[key] = n
         if event == "llm.request.timing.finished" and safe.get("service_name") in ("omniduplex-head","omniduplex-llm-api"):
-            for field in ('head_dispatch_ms', 'head_rpc_start_ms', 'head_request_sent_ms', 'head_headers_ms', 'head_first_text_ms', 'head_terminal_ms', 'request_parse_end_ms', 'resolver_start_ms', 'resolver_end_ms', 'pool_start_ms', 'pool_end_ms', 'http_start_ms', 'tcp_start_ms', 'tcp_end_ms', 'tls_start_ms', 'tls_end_ms', 'http_headers_send_start_ms', 'http_request_sent_ms', 'http_headers_ms', 'first_sse_ms', 'first_text_ms', 'provider_terminal_ms', 'drain_end_ms', 'total_ms'):
+            for field in ('head_dispatch_ms', 'head_task_start_ms', 'head_rpc_end_ms', 'head_first_output_enqueued_ms', 'head_terminal_enqueued_ms', 'head_first_output_dequeued_ms', 'head_terminal_dequeued_ms', 'head_rpc_start_ms', 'head_request_sent_ms', 'head_headers_ms', 'head_first_text_ms', 'head_terminal_ms', 'request_parse_end_ms', 'resolver_start_ms', 'resolver_end_ms', 'pool_start_ms', 'pool_end_ms', 'http_start_ms', 'tcp_start_ms', 'tcp_end_ms', 'tls_start_ms', 'tls_end_ms', 'http_headers_send_start_ms', 'http_request_sent_ms', 'http_headers_ms', 'first_sse_ms', 'first_text_ms', 'provider_terminal_ms', 'drain_end_ms', 'total_ms'):
                 key="omniduplex_llm_"+field
                 n=bounded_number(fields.get(key),0,86_400_000)
                 if n is not None:safe[key]=n

@@ -1,4 +1,5 @@
 """Adapt the native StagePool contract to a server-owned HTTP text stage."""
+import asyncio
 import hashlib
 import json
 import os
@@ -70,19 +71,23 @@ class NativeApiStageClient:
     async def add_request_async(self, request):
         from omniduplex_native.api_llm_timing import Timing
         timing=Timing("head")
-        info = getattr(request, "additional_information", None)
-        entry = getattr(info, "entries", {}).get(REQUEST_KEY)
-        raw = getattr(entry, "scalar_data", None)
-        if not isinstance(raw, str):
-            raise ValueError("API LLM requires a native committed chat prompt")
-        data = json.loads(raw)
-        params = request.sampling_params
-        if params is None or getattr(params, "n", 1) != 1:
-            raise ValueError("API LLM requires single-choice sampling")
-        sampling = {k: getattr(params, k, None) for k in (
-            "temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty")}
-        await self._transport.add_request_async(request.request_id, data["messages"],
-                                                tools=data["tools"], sampling=sampling, route=data.get("route"),timing=timing)
+        try:
+            info = getattr(request, "additional_information", None)
+            entry = getattr(info, "entries", {}).get(REQUEST_KEY)
+            raw = getattr(entry, "scalar_data", None)
+            if not isinstance(raw, str):
+                raise ValueError("API LLM requires a native committed chat prompt")
+            data = json.loads(raw)
+            params = request.sampling_params
+            if params is None or getattr(params, "n", 1) != 1:
+                raise ValueError("API LLM requires single-choice sampling")
+            sampling = {k: getattr(params, k, None) for k in (
+                "temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty")}
+            await self._transport.add_request_async(request.request_id, data["messages"],
+                                                    tools=data["tools"], sampling=sampling, route=data.get("route"),timing=timing)
+        except BaseException as exc:
+            timing.finish("cancelled" if isinstance(exc,asyncio.CancelledError) else "failed")
+            raise
 
     async def get_output_async(self):
         event = await self._transport.get_output_async()

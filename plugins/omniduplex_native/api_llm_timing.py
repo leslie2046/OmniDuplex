@@ -11,8 +11,10 @@ from . import otel_logs
 HEADER="X-OD-LLM-Request-Ref"
 REF=re.compile(r"native_[a-f0-9]{16}")
 CURRENT=ContextVar("llm_request_timing",default=None)
-FIELDS=("head_dispatch_ms","head_rpc_start_ms","head_request_sent_ms","head_headers_ms",
-        "head_first_text_ms","head_terminal_ms","request_parse_end_ms","resolver_start_ms",
+FIELDS=("head_dispatch_ms","head_task_start_ms","head_rpc_start_ms","head_request_sent_ms","head_headers_ms",
+        "head_first_text_ms","head_terminal_ms","head_rpc_end_ms",
+        "head_first_output_enqueued_ms","head_terminal_enqueued_ms",
+        "head_first_output_dequeued_ms","head_terminal_dequeued_ms","request_parse_end_ms","resolver_start_ms",
         "resolver_end_ms","pool_start_ms","pool_end_ms","http_start_ms","tcp_start_ms",
         "tcp_end_ms","tls_start_ms","tls_end_ms","http_headers_send_start_ms",
         "http_request_sent_ms","http_headers_ms","first_sse_ms","first_text_ms",
@@ -26,6 +28,8 @@ class Timing:
         self.start=perf_counter()
         self.points={}
         self.finished=False
+        self.stage_owned=False
+        self.rpc_outcome=None
 
     def mark(self,key):
         if key in FIELDS:
@@ -48,6 +52,12 @@ class Timing:
         if name in ("http11.send_request_body.complete","http2.send_request_body.complete"):
             self.mark("head_request_sent_ms")
 
+    def rpc_finished(self,outcome):
+        self.rpc_outcome=outcome
+        self.mark("head_rpc_end_ms")
+        if not self.stage_owned:
+            self.finish(outcome)
+
     def finish(self,outcome):
         if self.finished:return
         self.finished=True
@@ -60,8 +70,17 @@ class Timing:
             reused="tcp_start_ms" not in self.points
         row={"request_ref":self.ref,"side":self.side,"outcome":outcome,"reused":reused,
              **{key:self.points.get(key) for key in FIELDS}}
-        logging.getLogger("uvicorn.error" if self.side=="worker" else __name__).info(
-            "API LLM timing %s",json.dumps(row,separators=(",",":")))
+        line="API LLM timing "+json.dumps(row,separators=(",",":"))
+        if self.side=="head":
+            # Native's module INFO logger may be filtered by the upstream
+            # EngineCore/root logging configuration. This one fixed-field
+            # operational record is deliberately independent of that logger.
+            try:
+                print(line,flush=True)
+            except (OSError,ValueError):
+                pass
+        else:
+            logging.getLogger("uvicorn.error").info("%s",line)
         otel_logs.emit_detail("llm" if self.side=="worker" else "cascade",
                              "llm.request.timing.finished",phase=self.side,outcome=outcome,
                              request_ref=self.ref,reused=reused,timing=self.points)
