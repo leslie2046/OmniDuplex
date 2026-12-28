@@ -33,7 +33,7 @@ def load_stream_models(root):
             continue
         props = raw.get("model_properties", {})
         if props.get("asr_mode") != "streaming":
-            if props.get("adapter") is not None:
+            if props.get("adapter") is not None or "ready_only_preconnect" in props:
                 raise ValueError("ASR streaming adapter requires streaming mode")
             continue
         adapter = props.get("adapter")
@@ -49,7 +49,10 @@ def load_stream_models(root):
                     or rule.get("required", False) or rule.get("type") not in {"boolean", "string"}):
                 raise ValueError("Invalid streaming ASR parameter declaration")
             rules[name] = rule
-        result[model] = {"preset":preset, "adapter":adapter, "rules":rules}
+        preconnect = props.get("ready_only_preconnect", False)
+        if type(preconnect) is not bool:
+            raise ValueError("Invalid streaming ASR preconnect declaration")
+        result[model] = {"preset":preset, "adapter":adapter, "rules":rules, "ready_only_preconnect":preconnect}
     return result
 
 
@@ -61,6 +64,11 @@ def stream_models():
 def streaming_model(model_id, preset=None):
     entry = stream_models().get(model_id) if isinstance(model_id,str) else None
     return bool(entry and (preset is None or entry["preset"] == preset))
+
+
+def ready_only_preconnect(model_id, preset=None):
+    entry = stream_models().get(model_id) if isinstance(model_id,str) else None
+    return bool(entry and entry["ready_only_preconnect"] and (preset is None or entry["preset"] == preset))
 
 
 def reserved_streaming_id(model_id):

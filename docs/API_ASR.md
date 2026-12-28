@@ -47,7 +47,16 @@ Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers
 3. 火山内部 partial/分句 completed 是识别进展，不是平台轮次结束。Head 的实际 commit 决定本轮边界；只有尚未分句、累计有效 PCM 至少 300ms 但不足 50 秒且无状态不确定性时，优先只发送一次 `input_audio_buffer.commit`，等待唯一当前段的 committed 顺序和最终 completed，确认该段完整后返回本轮文本。不得以 item.done 或 partial 当作最终结果。已确认的旧段 ID 不得归入新轮。
 4. 当累计发送真实音频达到 20 秒且 Head 已观测连续 320ms 自然停顿、仍未判停时，可发送内部 `input_audio_buffer.commit`；持续说话由厂商在 50–60 秒自动分句。存在内部提交、超过自动分句窗口、观察到多个段、短尾不足 300ms 或有分句不确定性时，发送一次 `session.close` 强制提交真实尾音，按 `item_id`、`previous_item_id` 有序汇总，等所有已观察段完成且收到 `session.closed` 才接受最终结果；若一次最终 commit 被匹配请求 ID 的官方明确保留音频错误拒绝，转为 close 冲刷，不重传、不人为添加静音。其它错误、缺段、矛盾结果、超限均只拒绝本轮。
 5. 每个 Head 输入仍有独立任务/输入/epoch 和有界队列。仅同一 Realtime 会话内部随机 scope、同一授权路由版本、实际密钥、模型及不可变参数，并且前一轮 Head 确认采用最终转写时，才允许串行复用已确认无未识别音频的 provider WS；下一轮发声仍发送真实前置音频。上一轮尚未确认采用时的新轮使用独立 scope。取消、回滚、清空、替换、语义否决后弃用旧 scope；挂断、异常、排队满则及时清理，迟到事件不得进入新轮。旧 scope 的迟到关闭绝不影响新 scope。
-6. 空闲从最终边界已确认、任务结束并入池时起计，仅闲置 30 秒后主动关闭；活跃上传、等待最终结果均不计空闲。空闲期独占接收器监控 provider 远端关闭或迟到事件，任何异常均退池。连接总龄本地软上限 300 秒（仅轮间轮换），每轮仍 120 秒硬截止，池最大闲置数量为 Worker 并发上限。30／300 秒均为本地保守策略而非供应商承诺；无保活音频、不默认预连接、不自动重放或付费重试；HTTP ASR 及旧 route-only 私有客户端仍逐轮运行。空转写不请求 Judge/LLM，语义打断预检复用同一个已接受转写。
+6. 空闲从最终边界已确认、任务结束并入池时起计，仅闲置 30 秒后主动关闭；活跃上传、等待最终结果均不计空闲。空闲期独占接收器监控 provider 远端关闭或迟到事件，任何异常均退池。连接总龄本地软上限 300 秒（仅轮间轮换），每轮仍 120 秒硬截止，池最大闲置数量为 Worker 并发上限。30／300 秒均为本地保守策略而非供应商承诺；无保活音频、不自动重放或付费重试（首次 READY-only 预连见下）；HTTP ASR 及旧 route-only 私有客户端仍逐轮运行。空转写不请求 Judge/LLM，语义打断预检复用同一个已接受转写。
+
+### Realtime 会话级预连接
+
+`OMNI_ASR_PRECONNECT=1` 默认开启（未设置同样生效；显式 0/空值/非 1 禁用）。仅在 Head 接受已鉴权且具有语音 VAD 的真实 Realtime 会话配置后，依据打包 YAML 声明及 Worker 权威 Resolver 所选流式 ASR 模型（当前 Seed ASR 2.0），后台准备该会话私有 scope 的供应商 socket，不阻塞 session ready 或音频接入。无 VAD／纯文本、HTTP 或本地 ASR、未支持模型和未确认路由仍按需运行。
+
+- [官方实时 ASR 协议](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh) 将 session.create/created 与后续音频上传分开；预连只握手及原参数初始化（手动分句 turn_detection=null），不得上传音频、静音、commit、空合成或伪造识别。未使用时直接关闭 transport，不发 provider session.close 来冲刷空段。供应商实际空闲期限、连接用量及并发/计费需按账号验证；不得保证免费。
+- Head 最多 16 个在途投机任务；Worker 投机数不超 16，预留时同时受配置并发与实际活动请求约束，无投机排队或重试。READY 后未使用最多 5 秒（或原本地闲置配置更短者）；专属 idle 监视器拒绝迟到/异常帧、远端关闭。实际输入更早到达且预连未完成时取消投机，只等待有界连接清理而不等待 READY。过期、跳过或失败则正常按需建连，不要求客户端等候。
+- 实际每轮仍重新权威 Resolver 校验 route/模型/凭据版本及参数；仅 scope 精确匹配且健康才借用。撤权、换代、配置变化、取消/关闭及 shutdown 均回收未使用连接，晚到结果不能重新占用已废弃 scope。预连使用独立暂存配置缓存，不能阻塞真实 lookup 或覆盖新凭据；已有配置预热对非流式/显式禁用路径保留。已成功的正常任务跨轮复用与短段清理规则不变。
+- `stream_asr_timing` 固定日志新增 `preconnected` 布尔值：首次命中 READY-only 是 preconnected=True/reused=True，跨轮已完成任务 socket 是 preconnected=False/reused=True，真实新建两者 False。只从实际 Worker 观测判断，不根据轮次猜测；客户端脚本 Stage0 首输出仍是 final 归并时长，不是 partial。不改变 TTFA、VAD 及 final 统计口径。
 
 ## 流式语义打断（Head）
 

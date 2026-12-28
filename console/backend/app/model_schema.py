@@ -37,6 +37,7 @@ class Properties(BaseModel):
     supported_file_extensions: str | None = None
     asr_mode: Literal["streaming", "non_streaming"] | None = None
     adapter: str | None = None
+    ready_only_preconnect: bool | None = Field(default=None, strict=True)
 
 
 class ModelProfile(BaseModel):
@@ -92,6 +93,9 @@ def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -
         raise ValueError("model type does not match mode")
     if entry.model_properties.adapter and (entry.model_type != "speech2text" or entry.model_properties.asr_mode != "streaming"):
         raise ValueError("ASR adapter requires streaming speech2text")
+    if entry.model_properties.ready_only_preconnect is not None and (
+            entry.model_type != "speech2text" or entry.model_properties.asr_mode != "streaming"):
+        raise ValueError("Ready-only preconnect requires streaming speech2text")
     if entry.model_properties.asr_mode and entry.model_type != "speech2text":
         raise ValueError("asr mode requires speech2text")
     if set(entry.features) - FEATURES.keys():

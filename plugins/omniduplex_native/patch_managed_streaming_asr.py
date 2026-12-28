@@ -80,6 +80,9 @@ RUNNER_EDITS = [
                 invalidate = getattr(self.model_state.audio_buffer, "invalidate_streams", None)
                 if invalidate is not None and prior_input != stream_identity(self):
                     invalidate()
+                preconnect = getattr(self.model_state.audio_buffer, "schedule_preconnect", None)
+                if preconnect is not None:
+                    preconnect(self)
 ''',
     ),
 ]

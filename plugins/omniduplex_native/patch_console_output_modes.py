@@ -17,7 +17,13 @@ def adopted_turn(control, public):
     """
     session = control._ctx.session
     from omniduplex_native.api_resolver_prewarm import schedule
-    schedule(session)
+    # The managed runner prepares the selected streaming ASR socket after
+    # this adopted update, including its own configuration lookup.
+    buffer = getattr(getattr(control._ctx, "model_state", None), "audio_buffer", None)
+    if getattr(buffer, "schedule_preconnect", None) is not None and control._config is not None:
+        schedule(session, defer_streaming_asr=True)
+    else:
+        schedule(session)
     if session.runtime_config.get(RUNTIME) is not True:
         return
     config, detector = control._config, control._detector
