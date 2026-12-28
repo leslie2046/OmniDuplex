@@ -1,180 +1,299 @@
-"""Bounded, opt-in Gateway timing, no event/payload or identity logging.
+"""Opt-in, loop-wide, bounded Gateway timing, never payloads or identities.
 
-One loop lag sampler per event loop, one fixed-size summary per observed
-session. Wall durations and thread CPU durations are separate; awaited spans
-are elapsed time, not CPU, and nested phases must not be summed.
+One record per active (up to 10s) observation window, not per session.
+Timing aggregates are not disjoint spans or a complete CPU profile.
 """
 import asyncio
 import json
+import logging
+import os
 from contextlib import asynccontextmanager
-from time import monotonic_ns, thread_time_ns, time_ns
+from pathlib import Path
+from time import monotonic_ns, process_time_ns, thread_time_ns, time_ns
 from uuid import uuid4
 
 INTERVAL = .05
-_BUCKETS = tuple((f"ge_{x}ms",x*1_000_000) for x in (1,5,20,50,100))
+WINDOW_NS = 10_000_000_000
 MAX_SESSIONS = 32
-# Only constant names supplied by server callsites. Never use event type from wire
-# as a metric name. No dynamic keys, payloads, IDs, or request headers.
-SYNC = frozenset((
-    "upload_json_parse", "upload_wire_normalize", "upload_guard", "upload_playground",
-    "upload_native_validate_encode", "upload_native_json_encode", "upload_mcp_json_parse",
-    "download_json_parse", "download_private_check", "download_private_extract", "download_json_encode",
-    "download_guard", "download_public_projection", "download_wire_projection",
-    "download_mcp_json_encode", "mcp_json_parse", "mcp_json_encode", "mcp_audio_decode",
-    "trace_observe", "trace_audio_validate", "trace_audio_decode", "trace_upload", "trace_drain", "trace_live_event",
-    "stage_io_observe", "playback_observe",
-))
-WAIT = frozenset((
-    "upload_route_ready", "upstream_send", "client_send", "diagnostic_send",
-    "upload_speech", "download_speech", "mcp_input", "mcp_send", "mcp_observe",
-    "mcp_follow", "mcp_upload_lock", "mcp_download_lock", "trace_persist",
-    "trace_persist_queue", "trace_persist_run", "trace_persist_return",
-    "stage_io_persist","stage_io_persist_queue","stage_io_persist_run","stage_io_persist_return",
-    "tool_io_persist","tool_io_persist_queue","tool_io_persist_run","tool_io_persist_return",
-))
-COUNTS = frozenset(("upload_audio","upload_control","download_audio","download_control",
-                    "trace_persist_batches","trace_persist_rows","stage_io_persist_batches","stage_io_persist_rows",
-                    "tool_io_persist_batches","tool_io_persist_rows"))
+# Keep the enclosing hot-path operations; the individual JSON/Base64/
+# projection substeps measured in v1 were consistently sub-millisecond.
+SYNC = frozenset(("upload_native_validate_encode", "download_public_projection",
+                  "trace_observe", "stage_io_observe"))
+PERSIST = frozenset(("trace_persist", "stage_io_persist", "tool_io_persist"))
+WAIT = frozenset(("upstream_send", "mcp_send", "client_send")) | PERSIST
+RESOLVER = ("resolver_server_input_ms", "resolver_queue_ms",
+            "resolver_lookup_ms", "resolver_server_return_ms")
+COUNTS = frozenset(("upload_audio", "upload_control", "download_audio", "download_control",
+                    "trace_persist_batches", "trace_persist_rows", "stage_io_persist_batches",
+                    "stage_io_persist_rows", "tool_io_persist_batches", "tool_io_persist_rows"))
 _loops = {}
+_logger = logging.getLogger("uvicorn.error")
 
 
 def ms(ns):
-    return round(ns/1_000_000, 3)
+    return round(ns / 1_000_000, 3)
+
+
+def _cpu_stat(root=Path("/sys/fs/cgroup")):
+    """Small, fixed Linux cgroup v2 CPU files; unavailable fields stay absent.
+
+    Read only at window boundaries; no scans of processes or arbitrary paths.
+    Counters may reset if the cgroup changes, so never report negative deltas.
+    """
+    result = {}
+    try:
+        quota, period = (root / "cpu.max").read_text().split()
+        period = int(period)
+        if period > 0:
+            result["quota_cores"] = None if quota == "max" else round(int(quota) / period, 3)
+    except (OSError, ValueError):
+        pass
+    try:
+        for line in (root / "cpu.stat").read_text().splitlines():
+            key, _, value = line.partition(" ")
+            if key in ("usage_usec", "nr_periods", "nr_throttled", "throttled_usec"):
+                result[key] = int(value)
+    except (OSError, ValueError):
+        pass
+    return result
+
+
+class _Window:
+    def __init__(self):
+        self.started = monotonic_ns()
+        self.utc_start = time_ns() // 1_000_000
+        self.cpu_start = (process_time_ns(), thread_time_ns())
+        self.cgroup_start = _cpu_stat()
+        self.counts = {}
+        self.sync = {}
+        self.waits = {}
+        self.lag = {}
+        self.resolver = {}
+        self.joined = self.finished = self.active_peak = 0
+
+    def record(self, rec, wall, cpu=None, now=None):
+        rec["count"] = rec.get("count", 0) + 1
+        rec["wall_total_ns"] = rec.get("wall_total_ns", 0) + wall
+        peak = wall >= rec.get("wall_max_ns", -1)
+        if peak:
+            rec["wall_max_ns"] = wall
+            rec["max_at_offset_ns"] = (now if now is not None else monotonic_ns()) - self.started
+            if cpu is not None:
+                rec["cpu_at_wall_max_ns"] = cpu
+        if wall >= 20_000_000:
+            rec["ge_20ms"] = rec.get("ge_20ms", 0) + 1
+        if wall >= 100_000_000:
+            rec["ge_100ms"] = rec.get("ge_100ms", 0) + 1
+        if cpu is not None:
+            rec["cpu_total_ns"] = rec.get("cpu_total_ns", 0) + cpu
+        return peak
+
+    @staticmethod
+    def public(rec):
+        return {k[:-3] + "_ms" if k.endswith("_ns") else k:
+                ms(v) if k.endswith("_ns") else v for k, v in rec.items()}
+
+    def summary(self, ref, sequence):
+        cgroup = _cpu_stat()
+        delta = {}
+        if "quota_cores" in cgroup:
+            delta["quota_cores"] = cgroup["quota_cores"]
+        for key in ("usage_usec", "nr_periods", "nr_throttled", "throttled_usec"):
+            before, after = self.cgroup_start.get(key), cgroup.get(key)
+            if before is not None and after is not None and after >= before:
+                delta[key + "_delta"] = after - before
+        cpu = {"process_ms": ms(process_time_ns() - self.cpu_start[0]),
+               "loop_thread_ms": ms(thread_time_ns() - self.cpu_start[1])}
+        if hasattr(os, "sched_getaffinity"):
+            try:
+                cpu["affinity_cores"] = len(os.sched_getaffinity(0))
+            except OSError:
+                pass
+        try:
+            # The current process only. Never enumerate thread identities or stacks.
+            with open("/proc/self/status") as status:
+                for line in status:
+                    if line.startswith("Threads:"):
+                        cpu["threads"] = int(line.split()[1])
+                        break
+        except (OSError, ValueError, IndexError):
+            pass
+        return {"version": 2, "diagnostic_ref": ref, "window": sequence,
+                "window_start_epoch_ms": self.utc_start, "window_end_epoch_ms": time_ns() // 1_000_000,
+                "elapsed_ms": ms(monotonic_ns() - self.started),
+                "sessions": {"joined": self.joined, "finished": self.finished, "peak": self.active_peak},
+                "counts": self.counts, "cpu": cpu, "cgroup_cpu": delta,
+                "loop_lag": self.public(self.lag),
+                "sync": {k: self.public(v) for k, v in self.sync.items()},
+                "await": {k: self.public(v) for k, v in self.waits.items()},
+                "resolver": {k: self.public(v) for k, v in self.resolver.items()}}
 
 
 class _Sampler:
-    def __init__(self,loop):
-        self.loop=loop
-        self.sessions=set()
-        self.task=loop.create_task(self.run())
+    def __init__(self, loop):
+        self.loop = loop
+        self.sessions = set()
+        self.ref = "gateway_" + uuid4().hex[:16]
+        self.sequence = 1
+        self.window = _Window()
+        self.task = loop.create_task(self.run())
+
+    def emit(self, logger):
+        logger.info("Gateway hotpath timing %s", json.dumps(
+            self.window.summary(self.ref, self.sequence), separators=(",", ":")))
 
     async def run(self):
         while True:
-            due=self.loop.time()+INTERVAL
+            due = self.loop.time() + INTERVAL
+            start = monotonic_ns()
+            proc, thread = process_time_ns(), thread_time_ns()
             await asyncio.sleep(INTERVAL)
-            late=max(0,self.loop.time()-due)
-            now=monotonic_ns()
-            for s in tuple(self.sessions):
-                s._record(s.lag,int(late*1_000_000_000),now=now)
+            now = monotonic_ns()
+            late = max(0, self.loop.time() - due)
+            w = self.window
+            if w.record(w.lag, int(late * 1_000_000_000), now=now):
+                # Same wake interval (includes scheduled sleep, not just lag).
+                w.lag["peak_interval_wall_ns"] = now - start
+                w.lag["peak_interval_process_cpu_ns"] = process_time_ns() - proc
+                w.lag["peak_interval_loop_cpu_ns"] = thread_time_ns() - thread
+            if now - w.started >= WINDOW_NS:
+                self.emit(_logger)
+                self.window = _Window()
+                self.window.active_peak = len(self.sessions)
+                self.sequence += 1
+
+
+def active_sampler():
+    """Capture the current observed cohort, never enable one for an HTTP request."""
+    return _loops.get(asyncio.get_running_loop())
+
+
+def record_resolver(sampler, timings, handler_ms):
+    """Use existing measured TTS Resolver durations; no extra lookup or log.
+
+    Scope is all authorized TTS Resolver requests completed in an active loop
+    cohort, not an assertion of one-to-one matching to observed sessions.
+    """
+    if sampler is None or active_sampler() is not sampler:
+        return
+    w = sampler.window
+    for name, value in ((k, timings.get(k)) for k in RESOLVER):
+        if isinstance(value, (int, float)) and value >= 0:
+            w.record(w.resolver.setdefault(name, {}), int(value * 1_000_000))
+    w.record(w.resolver.setdefault("handler_ms", {}), int(handler_ms * 1_000_000))
 
 
 class GatewayHotPath:
     def __init__(self, enabled=False):
-        self.enabled=bool(enabled)
-        self.diagnostic_ref="gateway_"+uuid4().hex[:16] if self.enabled else None
-        self.sampler=None
-        self.started=monotonic_ns()
-        self.utc_start=time_ns()//1_000_000
-        self.sync={}
-        self.waits={}
-        self.counts={}
-        self.lag={}
-        self.finished=False
+        self.enabled = bool(enabled)
+        self.diagnostic_ref = None
+        self.sampler = None
+        self.finished = False
 
     def start(self):
-        if not self.enabled:return
-        loop=asyncio.get_running_loop()
-        sampler=_loops.get(loop)
-        if sampler is None:
-            sampler=_loops[loop]=_Sampler(loop)
-        if len(sampler.sessions)>=MAX_SESSIONS:
-            self.enabled=False
+        if not self.enabled:
             return
-        self.sampler=sampler
+        loop = asyncio.get_running_loop()
+        sampler = _loops.get(loop)
+        if sampler is None:
+            sampler = _loops[loop] = _Sampler(loop)
+        if len(sampler.sessions) >= MAX_SESSIONS:
+            self.enabled = False
+            return
+        self.sampler = sampler
+        self.diagnostic_ref = sampler.ref
         sampler.sessions.add(self)
+        sampler.window.joined += 1
+        sampler.window.active_peak = max(sampler.window.active_peak, len(sampler.sessions))
 
-    def _record(self, rec, wall, cpu=None, now=None):
-        rec["count"]=rec.get("count",0)+1
-        rec["wall_total_ns"]=rec.get("wall_total_ns",0)+wall
-        if wall>=rec.get("wall_max_ns",-1):
-            rec["wall_max_ns"]=wall
-            rec["max_at_offset_ns"]=(now if now is not None else monotonic_ns())-self.started
-            if cpu is not None:rec["cpu_at_wall_max_ns"]=cpu
-        for key,threshold in _BUCKETS:
-            rec[key]=rec.get(key,0)+int(wall>=threshold)
-        if cpu is not None:
-            rec["cpu_total_ns"]=rec.get("cpu_total_ns",0)+cpu
-            rec["cpu_max_ns"]=max(rec.get("cpu_max_ns",0),cpu)
+    @property
+    def window(self):
+        return self.sampler.window if self.enabled and self.sampler else None
 
-    def count(self,name,n=1):
-        if self.enabled and name in COUNTS:
-            self.counts[name]=self.counts.get(name,0)+n
+    def count(self, name, n=1):
+        w = self.window
+        if w and name in COUNTS:
+            w.counts[name] = w.counts.get(name, 0) + n
 
-    def frame(self,direction,kind):
-        if self.enabled:
-            self.count(direction+("_audio" if kind in ("input_audio_buffer.append","response.output_audio.delta") else "_control"))
+    def frame(self, direction, kind):
+        self.count(direction + ("_audio" if kind in (
+            "input_audio_buffer.append", "response.output_audio.delta") else "_control"))
 
-    def call(self,name,fn,*args,**kwargs):
-        if not self.enabled or name not in SYNC:return fn(*args,**kwargs)
-        start=monotonic_ns();cpu=thread_time_ns()
-        try:return fn(*args,**kwargs)
+    def call(self, name, fn, *args, **kwargs):
+        if self.window is None or name not in SYNC:
+            return fn(*args, **kwargs)
+        start = monotonic_ns()
+        cpu = thread_time_ns()
+        try:
+            return fn(*args, **kwargs)
         finally:
-            end=monotonic_ns()
-            self._record(self.sync.setdefault(name,{}),end-start,thread_time_ns()-cpu,end)
+            w = self.window
+            if w:
+                w.record(w.sync.setdefault(name, {}), monotonic_ns() - start, thread_time_ns() - cpu)
 
-    async def wait(self,name,awaitable):
-        if not self.enabled or name not in WAIT:return await awaitable
-        start=monotonic_ns()
-        try:return await awaitable
+    async def wait(self, name, awaitable):
+        if self.window is None or name not in WAIT:
+            return await awaitable
+        start = monotonic_ns()
+        try:
+            return await awaitable
         finally:
-            end=monotonic_ns()
-            self._record(self.waits.setdefault(name,{}),end-start,now=end)
+            w = self.window
+            if w:
+                w.record(w.waits.setdefault(name, {}), monotonic_ns() - start)
 
     @asynccontextmanager
-    async def locked(self,name,lock):
-        if not self.enabled:
-            async with lock:
-                yield
-            return
-        # Time the real lock acquisition, not the whole protected block.
-        await self.wait(name,lock.acquire())
-        try:
+    async def locked(self, name, lock):
+        # Lock semantics unchanged; v1 measured no material lock waits.
+        async with lock:
             yield
-        finally:
-            lock.release()
 
-    async def persist(self,fn,*args,kind="trace_persist"):
-        """Time the existing to_thread dispatch and its actual execution/return.
-        No extra database queries or changes to persistence/cancellation semantics.
-        """
-        if not self.enabled or kind not in ("trace_persist","stage_io_persist","tool_io_persist"):
-            return await asyncio.to_thread(fn,*args)
-        queued=monotonic_ns()
-        marks={}
+    async def persist(self, fn, *args, kind="trace_persist"):
+        if self.window is None or kind not in PERSIST:
+            return await asyncio.to_thread(fn, *args)
+        queued = monotonic_ns()
+        marks = {}
+
         def work():
-            marks["start"]=monotonic_ns()
-            try:return fn(*args)
-            finally:marks["end"]=monotonic_ns()
-        try:return await self.wait(kind,asyncio.to_thread(work))
+            marks["start"] = monotonic_ns()
+            cpu = thread_time_ns()
+            try:
+                return fn(*args)
+            finally:
+                marks["cpu"] = thread_time_ns() - cpu
+                marks["end"] = monotonic_ns()
+        try:
+            return await self.wait(kind, asyncio.to_thread(work))
         finally:
-            now=monotonic_ns()
-            if "end" in marks and marks["end"]<=now: # cancelled before completion => unobserved
-                for name,duration in ((kind+"_queue",marks["start"]-queued),
-                    (kind+"_run",marks["end"]-marks["start"]),(kind+"_return",now-marks["end"])):
-                    self._record(self.waits.setdefault(name,{}),duration,now=now)
-
-    @staticmethod
-    def _public(rec):
-        return {k[:-3]+"_ms" if k.endswith("_ns") else k:ms(v) if k.endswith("_ns") else v
-                for k,v in rec.items()}
+            now = monotonic_ns()
+            w = self.window
+            if w and "end" in marks and marks["end"] <= now:
+                for suffix, duration, cpu in (
+                    ("_queue", marks["start"] - queued, None),
+                    ("_run", marks["end"] - marks["start"], marks["cpu"]),
+                    ("_return", now - marks["end"], None),
+                ):
+                    w.record(w.waits.setdefault(kind + suffix, {}), duration, cpu, now=now)
 
     def summary(self):
-        return {"version":1,"diagnostic_ref":self.diagnostic_ref,"window_start_epoch_ms":self.utc_start,"window_end_epoch_ms":time_ns()//1_000_000,
-            "elapsed_ms":ms(monotonic_ns()-self.started),"counts":dict(self.counts),
-            "loop_lag":self._public(self.lag),"sync":{k:self._public(v) for k,v in self.sync.items()},
-            "await":{k:self._public(v) for k,v in self.waits.items()}}
+        w = self.window
+        return w.summary(self.sampler.ref, self.sampler.sequence) if w else {}
 
-    async def finish(self,logger):
-        if self.finished:return
-        self.finished=True
-        sampler=self.sampler
-        self.sampler=None
-        if sampler is not None:
-            sampler.sessions.discard(self)
-            if not sampler.sessions:
-                _loops.pop(sampler.loop,None)
-                sampler.task.cancel()
-                await asyncio.gather(sampler.task,return_exceptions=True)
-        if self.enabled:
-            self.enabled=False
-            logger.info("Gateway hotpath timing %s",json.dumps(self.summary(),separators=(",",":")))
+    async def finish(self, logger):
+        if self.finished:
+            return
+        self.finished = True
+        sampler = self.sampler
+        self.sampler = None
+        self.enabled = False
+        if sampler is None:
+            return
+        sampler.sessions.discard(self)
+        sampler.window.finished += 1
+        if not sampler.sessions:
+            _loops.pop(sampler.loop, None)
+            sampler.task.cancel()
+            try:
+                await asyncio.gather(sampler.task, return_exceptions=True)
+            finally:
+                sampler.emit(logger)

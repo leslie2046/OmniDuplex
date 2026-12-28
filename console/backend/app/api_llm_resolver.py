@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .api_binding import managed_route_config
 from . import resolver_validation as validation
+from .gateway_hotpath import active_sampler, record_resolver
 from omniduplex_native.tts_route_parameters import TTS_COMPACT_HEADER, compact_voice_selection
 from omniduplex_native.api_resolver_cache_policy import cache_ttl_from_env, TTL_HEADER
 
@@ -83,6 +84,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
             proof = proof_headers[0] if proof_headers else None
         except (ValueError, TypeError, RecursionError):
             return Response(status_code=400)
+        sampler = active_sampler() if tts_timing else None
         timings = {}
         queued = monotonic()
         timings["resolver_server_input_ms"] = round((queued - entered) * 1000)
@@ -101,7 +103,9 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
             # POST uses 204 (not conditional GET's 304).
             headers = {"Cache-Control": "no-store", validation.VALIDATED_HEADER: "1"}
             headers.update(phase_headers)
-            headers["X-OD-Resolver-Handler-Ms"] = str(round((monotonic() - entered) * 1000))
+            handler_ms = round((monotonic() - entered) * 1000)
+            headers["X-OD-Resolver-Handler-Ms"] = str(handler_ms)
+            record_resolver(sampler, timings, handler_ms)
             return Response(status_code=204, headers=headers)
         if config is None:
             return Response(status_code=409)
@@ -118,7 +122,9 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
         # The JSON was encoded exactly once. Measure its construction and
         # complete route handler locally; avoid recoding credentials/body.
         response.headers["X-OD-Resolver-Encode-Ms"] = str(round((encoded - encoding) * 1000))
-        response.headers["X-OD-Resolver-Handler-Ms"] = str(round((encoded - entered) * 1000))
+        handler_ms = round((encoded - entered) * 1000)
+        response.headers["X-OD-Resolver-Handler-Ms"] = str(handler_ms)
+        record_resolver(sampler, timings, handler_ms)
         return response
 
     return api

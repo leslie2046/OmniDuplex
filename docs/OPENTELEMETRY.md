@@ -256,12 +256,13 @@ API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase
 
 ### Console Gateway 热路径诊断（API TTS 性能专项）
 
-现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才采样；无新环境变量、协议事件、数据库或额外 Provider 请求。每个事件循环共享一只50ms lag采样器，最多32个诊断会话；每会话结束仅一条固定字段 Docker stdout 日志 `Gateway hotpath timing {…}`。未订阅不产生该记录，原周期鉴权/版本核对/撤销、转发和 Trace 持久化不变。新的随机 `diagnostic_ref` 只关联本次采样与该会话的既有 `API TTS gateway authorization timing`，不是 session ID、API Key 或授权证明。TTS Worker Resolver 没有共同请求标识，使用日志窗口及现场报告做群体对照，不强行关联单条记录。
+现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才启用。每个事件循环共享一份聚合器和50ms lag采样器，最多32个诊断会话。每个约10秒的窗口或最后一条诊断会话退出时输出一条精简 Docker stdout `Gateway hotpath timing {…}`（version=2），不再重复每会话相同的全局 lag 和细粒度同步步骤。持续会话跨窗口时相同随机 `diagnostic_ref` 配合递增 `window`；既有每会话 `API TTS gateway authorization timing` 中该 ref 现在关联观察群组而非一条会话，不是用户/会话ID、API Key 或授权证明。TTS Worker 没有共同请求标识，只能按时间窗做群体对照。无新环境变量、协议、数据库或 Provider 请求；不改变周期鉴权/版本核对、撤销、转发及持久化行为。
 
-- `counts` 为固定上行/下行音频、控制消息、Trace persist batch/行计数。仅在实际操作时记录相应阶段；未知字段不会成为指标名。
-- `sync` 为明确同步操作：JSON解析、Native校验与编码（内嵌专门 JSON encode）、Wire/路由防护、私有字段剥离、MCP 编解码、Trace collector 观察及音频 Base64 格式校验/解码等。每阶段记录 count、wall total/max、thread CPU total/max及 wall 峰值同次调用的 CPU、超过1/5/20/50/100ms的次数及最大 wall 发生时的本地相对窗口位置。同步 wall 与 thread CPU 不相等（可能线程被抢占/GIL/系统调度）；嵌套阶段不可相加。
-- `await` 是真实异步等待（路由确认、WS发送、MCP lock/调用、诊断发送），**不代表CPU计算耗时**。Trace、Stage IO 和 Tool IO 持久化继续走原 `asyncio.to_thread`；实际线程派发到开始、执行、完成至调用方恢复分别用 `trace_persist_…`、`stage_io_persist_…`、`tool_io_persist_…` 的 `queue/run/return` 记录，未观察到执行完成不制造0。失败/取消保持原语义。
-- `loop_lag` 是定期唤醒的延迟，包括整个进程调度压力；不能直接归因于数据库或某个函数。每个会话的UTC窗口与同容器的授权 log、TTS Worker 的 Resolver logs 可用于时间窗对照，不能把跨组件的绝对时钟相减。总量/峰值是有限样本，不是完整CPU profiler。数据不包含消息、音频、Prompt、工具参数、用户/应用/会话ID、密钥或URL；无需修改 Collector 过滤规则，因为本记录是 Console Docker 聚合日志而非新增 Native OTLP 事件。
+- `counts` 是所有参与诊断会话的固定帧/持久化batch/行计数；`sessions` 是当期加入/退出及峰值并发。同步细项精简为 Native上行校验/编码、下行投影、Trace观察和Stage IO观察，保留真实 count、wall总量/峰值、同次wall峰值的thread CPU、CPU总量和峰值本地相对位置；不会把不同调用的峰值配对。超过20/100ms次数仅非零时输出。
+- `await` 保留发送及Trace/Stage/Tool IO持久化等待。原 `asyncio.to_thread` 的派发排队、执行、完成至调用方恢复独立计量；现在额外记录执行阶段真实工作线程CPU，**不是DB纯耗时**。单次调用可能跨窗口，在完成窗口归集。同步CPU、I/O等待、嵌套阶段及并行累计不相加。
+- `loop_lag` 每个事件循环只观察一份。峰值记录相同唤醒区间wall、进程CPU和loop线程CPU（含预定50ms sleep，不等于单独lag区间）。`cpu` 为窗口进程/loop线程CPU、可用affinity核数和线程数；Linux cgroup v2 `cgroup_cpu` 仅在窗口边界读取固定cpu.max/cpu.stat，保留可读quota与usage/period/throttle计数增量（usage/throttled单位微秒）。不同主机-cgroup配置、不可读及计数重置不得填0；未观测字段缺省。不能把线程CPU低自动推定DB阻塞或GIL，CPU计数是关联证据而非完整剖析结果。
+- `resolver` 汇总该loop观察群组存续期间完成的成功、已鉴权TTS Resolver原有输入/排队/lookup/返回和完整handler计时，包括同loop其他已授权请求，并不逐请求关联会话。原 Resolver HTTP响应和 Worker 日志不变。没有授权或成功样本不添加指标。
+- 日志不含消息、音频、Prompt、工具参数、用户/应用/会话ID、密钥或URL；无需修改 Collector 过滤规则。循环lag和其他相邻指标不能据相关性断定因果，也不做跨组件的绝对时钟相减。
 
 合入后仅升级 Console API。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
 
@@ -272,4 +273,4 @@ docker logs --timestamps --since 5m omniduplex-stages-tts-api-1 2>&1 |
 grep 'API TTS timing '
 ```
 
-先比较同步阶段 wall/CPU 峰值和频次、lag的最大相对位置、等待/持久化与原Resolver校验; 不根据未关联的聚合P95相减归因，不降低授权频率或变更缓存有效期。本诊断不直接承诺性能提升。
+先比较同一次循环窗口的lag、进程/线程CPU及cgroup节流增量，再结合持久化线程CPU/等待和Resolver校验； 不根据未关联的聚合P95相减归因，不降低授权频率或变更缓存有效期。本诊断不直接承诺性能提升。
