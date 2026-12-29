@@ -6,8 +6,6 @@ Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex
 
 [![Speaking. Still listening. Watch the OmniDuplex 1.0 launch film in English](docs/media/omniduplex-1.0-en.jpg)](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4)
 
-**OmniDuplex 1.0 launch film** (60 seconds) · [Watch in English](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4) · [中文版](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-zh.mp4)
-
 ![Shared streaming cascade architecture](docs/architecture-current.svg)
 
 ## Build and deploy
