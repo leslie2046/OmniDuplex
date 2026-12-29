@@ -371,6 +371,13 @@ def receive_recorded(ev, raw):
         record_wire(ev.wire_traffic,"downstream",raw,None)
         raise
     record_wire(ev.wire_traffic,"downstream",raw,event["type"])
+    # Gateway public media deltas carry association/playback information, not
+    # the heavy native trace snapshots. Terminal/diagnostic events keep them.
+    if event["type"] in ("response.output_audio.delta", "response.output_audio_transcript.delta"):
+        metadata = obj(obj(event.get("response")).get("metadata"))
+        for container in (event, obj(event.get("metadata")), metadata, obj(metadata.get("duplex_event"))):
+            require(not {"stage_metrics", "omniduplex_request_trace"}.intersection(
+                obj(container.get("vllm_omni"))), "redundant_media_trace_snapshot")
     return event
 
 

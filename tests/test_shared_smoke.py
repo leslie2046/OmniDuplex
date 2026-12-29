@@ -66,20 +66,29 @@ class SmokeTests(unittest.TestCase):
             self.assertEqual(evidence["input"]["channels"], 1)
 
     def test_voice_protocol(self):
-        client = MagicMock()
-        ws = client.connect.return_value.__aenter__.return_value
-        ws.send = AsyncMock()
-        ws.recv = AsyncMock(side_effect=[
-            '{"type":"session.updated"}',
-            '{"type":"response.output_audio.delta","delta":"AQI="}',
-            json.dumps({"type": "response.done", "response": {"status": "completed",
-                        "metadata": {"vllm_omni": {"omniduplex_request_trace": {"stages": metrics(True)}}}}})])
-        with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
-            result = asyncio.run(smoke.turn(dict(source="api", key="test", pcm="AQI=")))
-        self.assertEqual(result["rows"], metrics(True))
-        self.assertEqual([json.loads(c.args[0])["type"] for c in ws.send.call_args_list],
-                         ["session.update", "input_audio_buffer.append", "input_audio_buffer.commit",
-                          "response.create"])
+        # Gateway media deltas are deliberately lean. The terminal snapshot
+        # alone must satisfy all original Stage and API-route evidence gates.
+        for api in (False, True):
+            with self.subTest(api=api):
+                client = MagicMock()
+                ws = client.connect.return_value.__aenter__.return_value
+                ws.send = AsyncMock()
+                ws.recv = AsyncMock(side_effect=[
+                    '{"type":"session.updated"}',
+                    '{"type":"response.output_audio_transcript.delta","delta":"fixture"}',
+                    '{"type":"response.output_audio.delta","delta":"AQI="}',
+                    json.dumps({"type":"response.done","response":{"status":"completed",
+                        "metadata":{"vllm_omni":{"omniduplex_request_trace":{"stages":metrics(api)}}}}})])
+                with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
+                    result = asyncio.run(smoke.turn(dict(source="api" if api else "local", key="test", pcm="AQI=")))
+                self.assertEqual(result["rows"], metrics(api))
+                self.assertEqual(smoke.assess(state(), state(int(api)), result["rows"], api), [])
+                wrong = copy.deepcopy(result["rows"])
+                wrong["2"]["omni_api_request_completed"] = not api
+                self.assertTrue(smoke.assess(state(), state(int(api)), wrong, api))
+                self.assertEqual([json.loads(c.args[0])["type"] for c in ws.send.call_args_list],
+                                 ["session.update", "input_audio_buffer.append", "input_audio_buffer.commit",
+                                  "response.create"])
 
 
     def test_gateway_error_is_returned_with_original_event(self):

@@ -117,19 +117,21 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | response.output_item.added / done、response.content_part.added / done | 回复中条目与内容分段 | 保留，不能用 Item done 互相替代；按 [GA 事件定义](https://developers.openai.com/api/reference/resources/realtime/server-events#response-content-part-done)，独立 `part.type` 为 `text` / `audio`，条目 `item.content[].type` 为 `output_text` / `output_audio`，二者不可混用，不是旧协议兼容别名 |
 | response.reasoning_summary_text.delta / done | 独立的用户可见 Provider 摘要；非普通答复 | 仅 `reasoning` 订阅、已鉴权且当前 API LLM 路由确认后透传 |
 | response.output_text.delta / done | 纯文本以 content_index 关联 | 保留 |
-| response.output_audio.delta / done | 音频增量与结束 | 保留 |
-| response.output_audio_transcript.delta / done | 音频对应文本 | 无内容且无 metadata 的空 delta 不发送；done 保留 |
+| response.output_audio.delta / done | 音频增量与结束 | PCM、格式、归属与播放进度保留；Gateway 对 delta 不重复下发 Native stage_metrics / omniduplex_request_trace，终态不变 |
+| response.output_audio_transcript.delta / done | 音频对应文本 | 无内容的空 delta 不发送；Gateway 对音频转写 delta 同样去除重快照，done 保留 |
 | response.function_call_arguments.delta / done | 客户端 FC，call_id 关联 | 保留，MCP 执行器独立守护 |
 | response.listen | 双工扩展，Judge 结果或显式空提交 | 逐静音 append 的无归属通知从 Native 源头消除；有归属的拒答、显式空提交保留 |
 | response.speak / output_audio_buffer.cleared / playback.acknowledged | 双工播放与打断、回执 | 保留 |
-| overlap.decision | 双工重叠判定，含同输入同响应的语义恢复 | Native SessionEmitter 仅保留同一上下文中首条完全相同无关联静音 drop/silence_or_noise（包括说话结束后保留的非零累计时长，累计时长变化仍发送）；其他判定及状态变化完整保留，不改变内部检测/计时、ACK、音频、诊断订阅 |
+| overlap.decision | 双工重叠判定，含同输入同响应的语义恢复 | Native SessionEmitter 按会话/epoch、响应与输入归属、配置、播放 gate、action/reason 等状态变化发布无关联被动 drop/silence_or_noise 与 listen/policy_listen_only（已知缓冲/延后追加形状）；仅累计时长变化不逐帧通知；未知、明确关联、语义恢复和真正打断等所有其他事件完整保留。内部检测、计时、ACK、音频、诊断订阅不变 |
 | rate_limits.updated | GA 配额 | Native 不再产生空额度通知，非空仍发送 |
 | error | GA 形状或 Gateway 稳定原因，按实际连接与轮次区分 | 保留 |
 | console.performance.first_packet / ignored / response | 首包、Judge 统计、响应 trace | 可订阅，采集与落库不变 |
 | console.mcp.started / completed | 服务端已授权工具的运行状态 | 可订阅，不影响执行或续轮 |
 | Native 私有 Stage I/O、签名路由、ASR/preflight 观测 | 服务器内部 | 不转发、不允许客户端注入 |
 
-静音重叠治理验收：在已更新 Native Head 的专用测试 App 中选择播放期间聆听，等待一段语音回复期间保持静音，然后新开口并完成会话，导出 Playground Realtime 事件。相同响应/输入上下文内连续 `drop / silence_or_noise` 不应随20ms音频帧逐条重报；状态/归属变化后首条与 `semantic_interrupt_restore`、取消、SpeechStarted/Stopped、播放 ACK 继续保留。既有离线 P04 验证空闲静音不产生 response；`test_realtime_wire_projection.py` 的固定上游 Native emitter 回归另覆盖真实 overlap producer 的50个连续判定、两个独立会话与恢复/切换。导出媒体占位不等于原始字节，旧版无字节基线时不宣称字节节省率。
+被动重叠治理验收：在已更新 Native Head 的专用测试 App 选择播放期间聆听，等待一段语音回复期间保持静音，再开口并完成会话，导出 Playground Realtime 事件。同一响应/输入/gate 上下文内连续 `drop / silence_or_noise` 或已知无关联 `listen / policy_listen_only` 仅首条及状态变化通知，不依赖逐帧累计时长；身份、配置、语音边缘、播放 gate、终态变化后首条保留。`semantic_interrupt_restore`、text_*、真正打断、未知形状、明确归属判定以及播放 ACK 不合并。固定上游 emitter 验证覆盖真实 producer、217 个合成帧/9 状态段、不同会话、归属切换与语义恢复。
+
+音频和音频字幕增量：Gateway 在服务端观察完整 Native 事件后，仅对 `response.output_audio.delta` 与 `response.output_audio_transcript.delta` 去除 `vllm_omni.stage_metrics` 和 `vllm_omni.omniduplex_request_trace` 的重复快照；保留 `omniduplex_input_item_id`、其他归属字段、PCM/delta、格式、播放 cursor / epoch / audio_text_marks、终态摘要及原服务端采集。需要实时阶段耗时使用 `diagnostics=performance` 的 `console.performance.first_packet / response / ignored`，不从媒体包估算；Console 与 Android 的关联/ACK 无需改变，直连 Head 的内部 Native WebUI 仍可用其独立 Native 指标，非 Gateway OD-v2 SDK 公共承诺。测试脚本对 Gateway 媒体包中重新出现的两个重快照报 `redundant_media_trace_snapshot`。导出日志的媒体占位不等于线上 Base64 字节，重放比较仅度量同一导出 JSON 口径。
 
 
 其他 Native 双工事件（如会话恢复、内部处理、session.stats、turn.event）不是全部的

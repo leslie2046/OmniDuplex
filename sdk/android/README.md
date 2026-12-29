@@ -199,6 +199,8 @@ RealtimeClient.FunctionSpec volume = new RealtimeClient.FunctionSpec(
 按 responseId 和 segmentId 分组展示、取消/断线后结束，不混入 onText、PCM、普通历史、日志或通用 onEvent。
 没有摘要事件不代表思考禁用；供应商可能没有用户可见公开摘要。该订阅不改变模型设置或工具权限。
 
+Gateway 的音频和音频字幕 delta 不再包含重复 Native stage_metrics / omniduplex_request_trace；宿主需要阶段性能使用可选 performance 订阅及终态摘要，输入关联、播放进度、ACK 不变。无关联的静音/播放期间聆听判定只在状态变化时通知；不要把它们当作语音帧时钟。
+
 Listener.onEvent 提供当前协议 JSON 事件（避免重复复制音频，音频 delta 去掉 payload；
 用 onAudio 获取自定义播放器 PCM），包括 VAD、语义判定、Function/MCP、生命周期、
 错误、可选 Performance。不要将原始事件直接写日志，其中可能含实际对话/工具数据。

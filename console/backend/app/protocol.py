@@ -128,6 +128,46 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
             if hotpath is not None else json.dumps(event, allow_nan=False, separators=(",", ":")))
 
 
+_MEDIA_DELTAS = frozenset(("response.output_audio.delta", "response.output_audio_transcript.delta"))
+_PRIVATE_DELTA_SNAPSHOTS = frozenset(("stage_metrics", "omniduplex_request_trace"))
+
+
+def _compact_native_snapshot(container):
+    """Copy only the metadata path; the server observer keeps the full event."""
+    if not isinstance(container, dict):
+        return container
+    native = container.get("vllm_omni")
+    if not isinstance(native, dict) or not _PRIVATE_DELTA_SNAPSHOTS.intersection(native):
+        return container
+    return {**container, "vllm_omni": {
+        key: value for key, value in native.items() if key not in _PRIVATE_DELTA_SNAPSHOTS
+    }}
+
+
+def _compact_media_delta(event):
+    if event.get("type") not in _MEDIA_DELTAS:
+        return event
+    # Public provenance has several canonical locations. Keep every other
+    # metadata field, including conflicting references, for client validation.
+    compact = _compact_native_snapshot(event)
+    metadata = event.get("metadata")
+    projected = _compact_native_snapshot(metadata)
+    if projected is not metadata:
+        compact = {**compact, "metadata": projected}
+    response = event.get("response")
+    if isinstance(response, dict):
+        metadata = response.get("metadata")
+        projected = _compact_native_snapshot(metadata)
+        if isinstance(metadata, dict):
+            duplex = metadata.get("duplex_event")
+            clean_duplex = _compact_native_snapshot(duplex)
+            if clean_duplex is not duplex:
+                projected = {**projected, "duplex_event": clean_duplex}
+        if projected is not metadata:
+            compact = {**compact, "response": {**response, "metadata": projected}}
+    return compact
+
+
 def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None, *, parsed_audio=None) -> str:
     if model == 'cascade' and 'odr1_' in raw:
         raw = redact(raw)
@@ -142,6 +182,11 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None, *, parsed_audi
         raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
     if observer is not None:
         observer(event)
+    # Keep collection/MCP and terminal snapshots untouched. Only the public
+    # high-frequency media deltas omit the heavy internal snapshots.
+    compact = _compact_media_delta(event)
+    if compact is not event:
+        return json.dumps(compact, allow_nan=False, separators=(",", ":"))
     if event["type"].startswith("session."):
         for obj in (event, event.get("session")):
             if isinstance(obj, dict):
