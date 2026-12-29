@@ -61,6 +61,8 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     const next=()=>catalog.getByRole('button',{name:'下一页'})
     const prev=()=>catalog.getByRole('button',{name:'上一页'})
     await expect(catalog.getByRole('heading',{name:'MCP 工具'})).toBeVisible()
+    await expect(page.getByRole('heading',{name:'调用限制'})).toBeVisible()
+    await expect(page.getByText(/模型按需调用已授权工具/)).toHaveCount(0)
     await expect(catalog.getByRole('switch')).toHaveCount(6)
     await expect(catalog.getByRole('switch',{name:'Docs__search'})).toBeChecked()
     await expect(catalog.getByRole('switch',{name:'Data__location'})).toBeDisabled()

@@ -93,6 +93,19 @@ for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${wid
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 })
 
+test('预置 ASR 模型保留启用入口且不显示冗余说明',async({page})=>{
+  const model='streaming-asr-demo'
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',route=>route.fulfill({json:{providers:[],connections:[],asr_presets:{volcengine:[model]}}}))
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'ASR',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
+  const catalog=page.getByRole('region',{name:'预置 ASR 模型'})
+  await expect(catalog.getByRole('heading',{name:'预置 ASR 模型'})).toBeVisible()
+  await expect(catalog.getByRole('switch',{name:model+' 启用'}).filter({visible:true})).toBeDisabled()
+  await expect(catalog.getByText(/采用官方 WebSocket Realtime 语音识别接口/)).toHaveCount(0)
+})
+
 test('按供应商填写凭据并保留已存的火山旧版鉴权',async({page})=>{
   const writes:{name:string;api_key?:string}[]=[]
   const volc:Catalog['providers'][number]={id:'pv_volc',name:'火山引擎',base_url:'https://openspeech.bytedance.com',
