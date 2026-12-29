@@ -198,7 +198,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
         self.stage.submit.side_effect = hang
         with (patch("omniduplex_native.semantic_interrupt_text.DEADLINE_S", 0.05),
-              self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs):
+              self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs):
             await text.accept(self.create)
             _, data = await asyncio.wait_for(self.ready.get(), 2)
         self.assertNotIn("下一问", str(logs.output))
@@ -287,7 +287,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.runner._start_response_from_committed_audio.assert_not_called()
 
     async def test_text_unknown_or_stale_verdict_cannot_stop_or_discard(self):
-        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+        with self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs:
             await self.judge_text("PRIVATE_RESULT_NOT_A_LABEL")
         self.assertEqual(len(logs.output), 1)
         self.assertIn("cause=unknown_verdict budget=remaining_", logs.output[0])
@@ -298,7 +298,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_stale_verdict(self):
-        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+        with self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs:
             await self.judge_text("YES", stale=True)
         self.assertEqual(len(logs.output), 1)
         self.assertIn("cause=owner_changed", logs.output[0])
@@ -308,7 +308,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_expired_yes_logs_fallback_not_reply(self):
-        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+        with self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs:
             await self.judge_text("YES", expired=True)
         self.assertEqual(len(logs.output), 1)
         self.assertIn("cause=deadline_expired budget=expired probe_budget=within", logs.output[0])
@@ -318,7 +318,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_probe_finished_after_deadline_logs_boundary(self):
-        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+        with self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs:
             await self.judge_text("YES", expired=True, probe_expired=True)
         self.assertEqual(len(logs.output), 1)
         self.assertIn("cause=deadline_expired budget=expired probe_budget=expired", logs.output[0])
@@ -328,7 +328,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_response_changed_logs_fallback_not_reply(self):
-        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+        with self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING") as logs:
             await self.judge_text("NO", response_changed=True)
         self.assertEqual(len(logs.output), 1)
         self.assertIn("cause=response_changed", logs.output[0])
@@ -336,6 +336,38 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.active_response_id, "resp-next")
         self.session.reset_unanswered_user_items.assert_not_called()
         self.runner._start_response_from_committed_audio.assert_not_called()
+
+    async def test_text_fallback_reaches_vllm_console_handler(self):
+        import io
+        import logging
+        from omniduplex_native import semantic_interrupt_text as module
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setLevel(logging.INFO)
+        # Model the upstream vLLM DEFAULT_LOGGING_CONFIG: a configured
+        # vllm console handler, propagate=False, other loggers not disabled.
+        # No console handler on root. A root NullHandler also makes it
+        # impossible to pass through logging.lastResort by accident.
+        vllm = logging.getLogger("vllm")
+        root = logging.getLogger()
+        self.assertEqual(module.log.name, "vllm.omniduplex.semantic_interrupt_text")
+        with (patch.object(vllm, "handlers", [handler]),
+              patch.object(vllm, "propagate", False),
+              patch.object(vllm, "level", logging.INFO),
+              patch.object(root, "handlers", [logging.NullHandler()]),
+              patch.object(module.log, "handlers", []),
+              patch.object(module.log, "propagate", True),
+              patch.object(module.log, "level", logging.NOTSET)):
+            await self.judge_text("PRIVATE_UNRECOGNIZED_VERDICT")
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("text overlap judge fallback cause=unknown_verdict", lines[0])
+        self.assertNotIn("PRIVATE_UNRECOGNIZED_VERDICT", lines[0])
+        self.assertNotIn("下一问", lines[0])
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.runner._start_response_from_committed_audio.assert_not_called()
+        self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_pinned_create_during_playback_and_idle(self):
         import ast
