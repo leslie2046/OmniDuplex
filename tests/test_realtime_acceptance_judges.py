@@ -60,7 +60,13 @@ class Fixture:
                         old=voice_events("一二三",sid+"-old")
                         for e in old[:6]:
                             await send(e)
-                    elif text==judges.NO_PROMPT:
+                    elif text in (judges.IDLE_NO_PROMPT, judges.OVERLAP_NO_PROMPT):
+                        assert text == (judges.OVERLAP_NO_PROMPT if old else judges.IDLE_NO_PROMPT)
+                        if not old and (self.fault or "").startswith("idle_no_"):
+                            await decision("text_released",iid)
+                            for e in voice_events("PRIVATE_WRONG_REPLY",sid+"-wrong")[:4]:
+                                await send(e)
+                            continue
                         if self.fault=="fallback":
                             await decision("text_fallback",iid,rid)
                         else:
@@ -72,7 +78,7 @@ class Fixture:
                             for e in old[6:]:
                                 await send(e)
                     elif text==judges.YES_PROMPT:
-                        if self.fault=="fallback_idle_yes":
+                        if self.fault=="fallback_idle_yes" or (self.fault=="idle_no_later_fallback" and old):
                             await decision("text_fallback",iid,rid)
                             # Reproduce the deployed fallback release racing
                             # the runner's graceful session cleanup.
@@ -100,6 +106,13 @@ class Fixture:
                 elif kind=="playback.ack":
                     pass
                 elif kind=="session.close":
+                    if self.fault=="idle_no_no_close" and n==2:
+                        await ws.close()
+                        return
+                    if self.fault=="idle_no_close_error" and n==2:
+                        await send(event("error",error={"code":"internal_error"}))
+                    if self.fault=="idle_no_close_conflict" and n==2:
+                        await send(event("input_audio_buffer.speech_started"))
                     await send(event("session.closed",session_id=sid,reason="client_close"))
                     return
                 else:
@@ -122,6 +135,11 @@ class JudgesTests(unittest.IsolatedAsyncioTestCase):
             ("false_ignore","FAIL","judge_expected_reply"),
             ("wrong_cancel","FAIL","judge_old_not_semantically_cancelled"),
             ("negative_cancel","FAIL","judge_unexpected_negative_cancel"),
+            ("idle_no_mismatch","FAIL","judge_expected_ignore"),
+            ("idle_no_no_close","FAIL","judge_expected_ignore"),
+            ("idle_no_close_error","FAIL","judge_expected_ignore"),
+            ("idle_no_close_conflict","FAIL","judge_expected_ignore"),
+            ("idle_no_later_fallback","FAIL","judge_final_decision_unconfirmed"),
         ):
             with self.subTest(fault=fault):
                 fixture=Fixture(fault)
@@ -152,6 +170,28 @@ class JudgesTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(result["checks"]["cleanup_late_response_observed"])
                     self.assertTrue(all(records[key]["status"]=="NOT_RUN" for key in ("idle_no","overlap_yes","overlap_no")))
                     self.assertNotIn("PRIVATE_FALLBACK_REPLY",json.dumps(result))
+                if (fault or "").startswith("idle_no_"):
+                    records = result["checks"]["judge_controls"]
+                    self.assertEqual(records["idle_yes"]["status"],"PASS")
+                    self.assertEqual(records["idle_no"]["status"],"FAIL")
+                    self.assertEqual(records["idle_no"]["phase"],"verify_reply")
+                    self.assertEqual(records["idle_no"]["reason"],"judge_expected_ignore")
+                    self.assertEqual(records["idle_no"]["decisions"],{"text_judging":1,"text_released":1})
+                    self.assertEqual(records["idle_no"]["session_close_confirmed"],fault!="idle_no_no_close")
+                    self.assertGreater(records["idle_no"]["cleanup_response_events"],0)
+                    self.assertNotIn("PRIVATE_WRONG_REPLY",json.dumps(result))
+                    if fault=="idle_no_mismatch":
+                        self.assertEqual([r["status"] for r in records.values()],["PASS","FAIL","PASS","PASS"])
+                        self.assertEqual(fixture.creates,6)
+                        self.assertEqual(result["attempts"]["graceful_close_acks"],4)
+                    elif fault=="idle_no_later_fallback":
+                        self.assertEqual([r["status"] for r in records.values()],["PASS","FAIL","BLOCKED","NOT_RUN"])
+                        self.assertEqual(fixture.connections,3)
+                    else:
+                        self.assertEqual([r["status"] for r in records.values()],["PASS","FAIL","NOT_RUN","NOT_RUN"])
+                        self.assertEqual(fixture.creates,2)
+                        self.assertEqual(fixture.connections,2)
+                        self.assertEqual(result["attempts"]["graceful_close_acks"],1 if fault=="idle_no_no_close" else 2)
                 if fault=="unknown_reason":
                     self.assertEqual(result["checks"]["judge_controls"]["idle_yes"]["decisions"].get("other"),1)
                     self.assertNotIn("PRIVATE_ARBITRARY_REASON",json.dumps(result))

@@ -12,7 +12,10 @@ except ImportError:
     from realtime_acceptance_interrupt import OldResponse
 
 YES_PROMPT = "请只回答两个汉字：你好。"
-NO_PROMPT = "嗯嗯，我在听。"
+IDLE_NO_PROMPT = "这条是备注，不用回复。"
+OVERLAP_NO_PROMPT = "嗯，我只是附和，这条不用回复。"
+# Ambiguous former NO stimulus is a separate manual model-quality observation,
+# not a deterministic acceptance control (see REALTIME_TEST_CONFIG.md).
 OLD_PROMPT = "请朗读一到十的中文数字，逐个读，不要解释。"
 CONTROLS = ((False, True), (False, False), (True, True), (True, False))
 DECISIONS = frozenset(("text_judging", "text_released", "text_listen", "text_interrupt",
@@ -27,6 +30,10 @@ def observe(record, event, phase):
     """Bounded fixed counts only; observation never grants protocol success."""
     kind = event.get("type")
     cleanup = phase == "session_close"
+    if cleanup and (not voice.no_tool(event) or
+                    (isinstance(kind, str) and kind.startswith(
+                        ("input_audio_buffer.", "conversation.item.input_audio_transcription.")))):
+        record["cleanup_protocol_conflict"] = True
     if kind == "overlap.decision":
         reason = event.get("reason")
         label = reason if isinstance(reason, str) and reason in DECISIONS else "other"
@@ -141,7 +148,7 @@ async def run_control(session, require, *, overlap, positive, record):
         step(session, record, "seed_generation")
     else:
         step(session, record, "stimulus_submit")
-        decision = TextDecision(await send_text(session, YES_PROMPT if positive else NO_PROMPT), None, require)
+        decision = TextDecision(await send_text(session, YES_PROMPT if positive else IDLE_NO_PROMPT), None, require)
         step(session, record, "await_final_decision")
     old_pcm_at_decision = None
     while True:
@@ -177,7 +184,7 @@ async def run_control(session, require, *, overlap, positive, record):
             if await old.event(e):
                 if decision is None and old.audio_bytes and old.nonzero_audio and old.transcript and not old.done:
                     step(session, record, "stimulus_submit")
-                    decision = TextDecision(await send_text(session, YES_PROMPT if positive else NO_PROMPT),
+                    decision = TextDecision(await send_text(session, YES_PROMPT if positive else OVERLAP_NO_PROMPT),
                                             old.rid, require)
                     step(session, record, "await_final_decision")
                 if old.done:
@@ -238,18 +245,48 @@ async def run_case(runner, ev, require):
         "cleanup_decisions":{}, "cleanup_response_events":0,
     } for overlap, positive in CONTROLS}
     ev.checks["judge_controls"] = records
+    first_mismatch = None
     for overlap, positive in CONTROLS:
         record = records[control_label(overlap, positive)]
         record.update(status="RUNNING", phase="admission")
+        ready_before = ev.ready_connections
+        close_attempts_before = ev.graceful_close_attempts
+        close_acks_before = ev.graceful_close_acks
+        errors_before = len(ev.server_errors)
         try:
             async with runner.session(ev, key=key, session_config=config(), expected_modalities=["audio"]) as session:
                 await run_control(session, require, overlap=overlap, positive=positive, record=record)
                 record["phase"] = "closing"
-            record.update(status="PASS", phase="closed")
-        except BaseException as exc:
+            record.update(status="PASS", phase="closed", session_close_confirmed=True)
+        except Exception as exc:
             # Report status is observational; the original error propagates
             # unchanged to the existing case classifier.
             blocked = getattr(exc, "blocked", None)
             record["status"] = ("BLOCKED" if blocked is True else
                                 "FAIL" if blocked is False else "INCOMPLETE")
+            # Only a definitive, correctly associated verdict opposite to
+            # the expectation may permit the next independent session.
+            # The original FAIL is retained; all other failures stop.
+            code = getattr(exc, "code", None)
+            mismatch = (blocked is False and
+                        code in ("judge_expected_ignore", "judge_expected_reply"))
+            close_confirmed = (
+                ev.ready_connections == ready_before + 1
+                and ev.graceful_close_attempts == close_attempts_before + 1
+                and ev.graceful_close_acks == close_acks_before + 1
+            )
+            record["session_close_confirmed"] = close_confirmed
+            if mismatch:
+                record["reason"] = code
+                if (close_confirmed and len(ev.server_errors) == errors_before
+                        and not record["cleanup_decisions"]
+                        and not record.get("cleanup_protocol_conflict")):
+                    if first_mismatch is None:
+                        first_mismatch = exc
+                    continue
             raise
+        finally:
+            if record["status"] == "RUNNING":
+                record["status"] = "INCOMPLETE"
+    if first_mismatch is not None:
+        raise first_mismatch

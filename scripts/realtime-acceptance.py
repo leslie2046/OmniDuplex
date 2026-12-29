@@ -815,6 +815,13 @@ class Runner:
             status, reason = "FAIL", "parallel_execution_error"
         except Exception:
             status, reason = "FAIL", "runner_error"
+        # A later independent J04 control can be blocked by transport or
+        # missing evidence after an earlier confirmed verdict mismatch.
+        # Preserve that earlier failure without suppressing the stop reason.
+        if case_id == "J04" and status == "BLOCKED" and any(
+            row["status"] == "FAIL" for row in ev.checks.get("judge_controls", {}).values()
+        ):
+            status = "FAIL"
         return {
             "id": case_id, "name": name, "status": status, "reason": reason,
             "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
