@@ -334,7 +334,7 @@ export function OverrideControl({label,switchLabel,value,rule,locked=false,onCha
   const numeric=typeof current==='number'&&Number.isFinite(current)?current:undefined
   return <div className="cfgControl odOverrideControl">
     <Switch aria-label={switchLabel??'自定义'+label} checked={active} disabled={locked||fallback===undefined} onChange={on=>onChange(on?fallback:undefined)}/>
-    {rule.kind==='boolean'||rule.kind==='enum'?<Select aria-label={label} value={current==null?undefined:options.some(opt=>opt.value===current)?options.findIndex(opt=>opt.value===current):undefined} disabled={disabled}
+    {rule.kind==='boolean'||rule.kind==='enum'?<Select aria-label={label} virtual={false} value={current==null?undefined:options.some(opt=>opt.value===current)?options.findIndex(opt=>opt.value===current):undefined} disabled={disabled}
       placeholder="沿用默认" options={options.map((opt,index)=>({value:index,label:opt.label}))} onChange={index=>onChange(options[index as number]?.value)}/>:
       rule.kind==='number'?<>
         {rule.min!=null&&rule.max!=null&&rule.min<rule.max&&<Slider aria-label={label+'滑块'} min={rule.min} max={rule.max} step={rule.step??Math.max(.001,Math.round((rule.max-rule.min)*10)/1000)} disabled={disabled} value={numeric??rule.min} onChange={onChange}/>}
