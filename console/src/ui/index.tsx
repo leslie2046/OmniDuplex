@@ -180,7 +180,7 @@ export function UsagePie({browser,sdk,compact=false}:{browser:number;sdk:number;
   const current=segments.find(segment=>segment.source===selected)
   return <figure className="od-usage-pie" data-compact={compact||undefined} data-selected={selected??undefined}>
     <svg viewBox="0 0 100 100" role="img" aria-label={'按接入方式统计：浏览器 '+browser+' 次，SDK '+sdk+' 次'}>
-      {segments.map(({source,share,offset})=>share>0&&<circle key={source} data-source={source} cx="50" cy="50" r={compact?25:42}
+      {segments.map(({source,share,offset})=>share>0&&<circle key={source} data-source={source} cx="50" cy="50" r={compact?41:42}
         pathLength="100" strokeDasharray={`${share} ${100-share}`} strokeDashoffset={-offset} transform="rotate(-90 50 50)"
         onPointerEnter={event=>{if(event.pointerType==='mouse')setHovered(source)}} onPointerLeave={()=>setHovered(null)}
         onClick={()=>toggle(source)}/>)}
