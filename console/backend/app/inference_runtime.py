@@ -14,11 +14,10 @@ from .model_display import PublicModels, local_models
 PROFILES = {
     "e2e": ("omni",),
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
-    "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
 API_WORKER_FIELDS = {"llm-api": "api_llm_worker", "asr-api": "api_asr_worker", "tts-api": "api_tts_worker"}
-Profile = Literal["cascade_judge_9b", "aura", "e2e"]
-Service = Literal["cascade", "aura", "minicpm-o"]
+Profile = Literal["cascade_judge_9b", "e2e"]
+Service = Literal["cascade", "minicpm-o"]
 MAX_BYTES = 65536
 MAX_AGE = 120
 

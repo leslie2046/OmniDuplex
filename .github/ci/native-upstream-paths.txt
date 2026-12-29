@@ -24,8 +24,6 @@ engine/stage_runtime.py
 entrypoints/cli/serve.py
 entrypoints/duplex/serving.py
 errors.py
-model_executor/models/aura_omni/duplex/plugin.py
-model_executor/stage_input_processors/aura_omni.py
 protocol/duplex/events.py
 protocol/realtime/events.py
 protocol/realtime/items.py

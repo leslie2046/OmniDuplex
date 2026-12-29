@@ -17,18 +17,18 @@ PRIVATE="diagnostic fixture not stored in audit"
 
 
 def test_admin_log_preview(setup,monkeypatch):
-    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+    setup.inference_monitors={"host-a":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
     setup.stage_controls={"host-a":StageControlConnection(
         endpoint="https://control.internal/v1/control",token="c"*48)}
     now=datetime.now(timezone.utc)
-    snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="aura",sampled_at=now.isoformat(),
+    snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="cascade_judge_9b",sampled_at=now.isoformat(),
         docker_status="ok",gpu_status="unavailable",gpus=[],
         stages=[dict(service=name,replicas=[dict(id="a"*12,state="exited",health=None,
             restarts=0,started_at=now.isoformat())] if name=="asr" else [])
-            for name in ("head","asr","llm","talker","code2wav")])))
+            for name in ("head","asr","judge","llm","talker","code2wav")])))
     async def probe(*args):
-        return MonitorView(id="host-a",service="aura",profile="aura",status="ok",snapshot=snapshot)
+        return MonitorView(id="host-a",service="cascade",profile="cascade_judge_9b",status="ok",snapshot=snapshot)
     monkeypatch.setattr(stage_logs,"probe",probe)
     engine=create_engine(setup.database_url.get_secret_value())
     calls=[]

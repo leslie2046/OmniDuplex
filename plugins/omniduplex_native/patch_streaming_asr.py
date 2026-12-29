@@ -76,9 +76,7 @@ EDITS = [
     ),
 ]
 
-# AURA parity runs before this hook in Dockerfile.unified and inserts TTS
-# fields between the original two statements. Keep both exact source shapes
-# and insert before the whole block, so neither patch invalidates the other.
+# Shared session patch inserts the accepted public TTS fields before this hook.
 SESSION_FILE = "engine/duplex/session/engine_session.py"
 SESSION_MODULE = "vllm_omni.engine.duplex.session.engine_session"
 SESSION_ACK = """        # Ack the actual verified runtime route, never the client config.
@@ -112,10 +110,10 @@ LEGACY_SESSION_ACK = SESSION_ACK.replace(
 
 
 def session_ack_source(source):
-    from omniduplex_native.patch_aura_parity import EDITS as parity_edits
+    from omniduplex_native.patch_public_session import EDITS as public_edits
 
-    # Use the actual AURA patch contract, not a duplicated approximation.
-    original, with_tts = parity_edits[SESSION_FILE][0]
+    # Use the actual shared patch contract, not a duplicated approximation.
+    original, with_tts = public_edits[SESSION_FILE][0]
     anchors = (original + "\n", with_tts + "\n")
     matches = [anchor for anchor in anchors if source.count(anchor) == 1]
     if len(matches) != 1 or sum(source.count(anchor) for anchor in anchors) != 1:

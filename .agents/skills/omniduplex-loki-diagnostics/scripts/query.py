@@ -41,7 +41,7 @@ EVENTS = {
 OUTCOMES = ("success", "closed", "session_closed", "empty", "failed", "cancelled",
             "timeout", "invalid", "too_large", "rate_limited", "network_error", "protocol_error")
 STAGES = ("asr", "judge", "llm", "talker", "code2wav")
-COMPONENTS = ("cascade", "aura", "asr", "llm", "tts") + tuple("stage_" + s for s in STAGES)
+COMPONENTS = ("cascade", "asr", "llm", "tts") + tuple("stage_" + s for s in STAGES)
 LEVELS = ("INFO", "WARN", "ERROR")
 ERRORS = ("stage_nonzero_exit", "stage_uncaught_error")
 MAX_BYTES = 1024 * 1024

@@ -11,11 +11,11 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
     native_readiness:{version:1,sampled_at:now/1000,warmup_pending:false,stages:[0,1,2,3,4].map(stage_id=>({stage_id,mode:'coordinator',attached:1,routable:stage_id===3?0:1}))}}
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null},csrf:'test',auto_approve:false}}))
   await page.route("**/api/admin/inference/maintenance",r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:stamp,services:[service('cascade',20),service('aura',2)]}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:stamp,services:[service('cascade',20),service('minicpm-o',2)]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:stamp,monitors:[
     {id:'node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot},
-    {id:'node-b',service:'aura',profile:'aura',status:'stale',snapshot:null}]}}))
-  let policies=['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))
+    {id:'node-b',service:'minicpm-o',profile:'e2e',status:'stale',snapshot:null}]}}))
+  let policies=['cascade','minicpm-o'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:policies}))
   await page.route('**/api/admin/inference/alert-policies/*',async r=>{
     expect(r.request().method()).toBe('PATCH')
@@ -53,11 +53,11 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await expect(panel.getByText('node-a · GPU 0 显存水位 96.0%（阈值 95%）',{exact:true})).toBeVisible()
   await expect(panel.getByText('近 24 小时 TTFA P95 2500 ms（阈值 2,000 ms）',{exact:true})).toHaveCount(1)
   await expect(panel.getByText('近 24 小时响应失败率 10.0%（阈值 5%）',{exact:true})).toBeVisible()
-  await page.goto('/services/aura/alerts')
+  await page.goto('/services/minicpm-o/alerts')
   await expect(panel.getByText('node-b · 采集数据不可用或过期',{exact:true})).toBeVisible()
   await page.goto('/settings/alerts')
   const list=page.getByRole('region',{name:'告警规则配置'})
-  await expect(list.getByRole('button',{name:/编辑/})).toHaveCount(3)
+  await expect(list.getByRole('button',{name:/编辑/})).toHaveCount(2)
   const edit=list.getByRole('button',{name:'编辑全级联'})
   await edit.click()
   const gpu=drawer.getByRole('spinbutton',{name:'GPU 显存水位（%）'})
@@ -77,7 +77,7 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await expect(list.getByText('99%')).toBeVisible()
   await page.reload()
   await expect(list.getByText('99%')).toBeVisible()
-  await expect(list.getByText('95%')).toHaveCount(2)
+  await expect(list.getByText('95%')).toHaveCount(1)
   await page.goto('/services/cascade/alerts')
   await expect(panel.getByText('3 条异常',{exact:true})).toBeVisible()
   await expect(panel.getByText(/显存水位 96/)).toHaveCount(0)

@@ -29,7 +29,7 @@ def test_rolling_job(setup,monkeypatch,case):
     approved=release_ref(release_image)
     if is_release:
         setup.stage_controls={name:connection.model_copy(update={"allow_release":True}) for name,connection in setup.stage_controls.items()}
-        setup.rolling_releases={"aura":release_image}
+        setup.rolling_releases={"cascade":release_image}
     setup.validate_urls()
     engine=create_engine(setup.database_url.get_secret_value())
     calls=[]
@@ -47,17 +47,17 @@ def test_rolling_job(setup,monkeypatch,case):
         ref=approved
         if case=='release_drift' and name=='b' and installed['a']:
             ref='2'*64
-        return ReleaseStatus(version=1,profile='aura',release_ref=ref,image_id='sha256:'+'3'*64,
+        return ReleaseStatus(version=1,profile='cascade_judge_9b',release_ref=ref,image_id='sha256:'+'3'*64,
             replica='b'*12 if installed[name] else 'a'*12,
             started_at=upgraded_at.get(name,started),installed=installed[name] and case!='release_wrong_image')
     async def observe(name,monitor,client):
         stamp=datetime.now(timezone.utc)
-        snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="aura",
+        snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="cascade_judge_9b",
             sampled_at=stamp.isoformat(),docker_status="ok",gpu_status="unavailable",gpus=[],
             stages=[dict(service=stage,replicas=[dict(id=("c"*12 if case=="release_head_mismatch" else "b"*12) if installed[name] else "a"*12,
                 state="running",health=None,restarts=0,started_at=upgraded_at.get(name,started).isoformat())] if stage==("head" if is_release else "asr") else [])
-                for stage in ("head","asr","llm","talker","code2wav")])))
-        return MonitorView(id=name,service="aura",profile="aura",status="ok",snapshot=snapshot)
+                for stage in ("head","asr","judge","llm","talker","code2wav")])))
+        return MonitorView(id=name,service="cascade",profile="cascade_judge_9b",status="ok",snapshot=snapshot)
     async def remote(connection,method,path,body=None):
         calls.append((method,connection.endpoint))
         with Session(engine) as db:
@@ -91,7 +91,7 @@ def test_rolling_job(setup,monkeypatch,case):
     monkeypatch.setattr(native_probes,"generate",generate)
     admin=signin(setup,"owner")
     member=signin(setup,"member")
-    body=dict(id="1"*32,service="aura",stage="release" if is_release else "asr",confirm=True)
+    body=dict(id="1"*32,service="cascade",stage="release" if is_release else "asr",confirm=True)
     if is_release:
         body["expected_release_ref"]=approved
     root=rolling.ROOT
@@ -112,7 +112,7 @@ def test_rolling_job(setup,monkeypatch,case):
         assert admin.post(root,json=body,headers={"x-csrf-token":"bad"}).status_code==403
         assert admin.post(root,json=body).json()["detail"]=="rolling_all_healthy_required"
         healthy_samples(engine,setup,endpoints.values())
-        assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"]+(["release"] if is_release else []),release_image=release_image if is_release else None,release_ref=approved if is_release else None)]
+        assert admin.get(root+"/targets").json()==[dict(service="cascade",monitors=["a","b"],stages=["asr","judge","llm","talker","code2wav"]+(["release"] if is_release else []),release_image=release_image if is_release else None,release_ref=approved if is_release else None)]
         if is_release:
             assert admin.post(root,json={**body,"expected_release_ref":"0"*64}).json()["detail"]=="release_identity_changed"
         created=admin.post(root,json=body)
@@ -139,7 +139,7 @@ def test_rolling_job(setup,monkeypatch,case):
             with Session(engine) as db,db.begin():
                 job=db.scalar(select(RollingJob))
                 db.add(RealtimeSession(id="ses_drain",user_id=job.actor_id,app_id="test",
-                    app_version=1,source="browser",model="aura",
+                    app_version=1,source="browser",model="cascade",
                     lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
                 job.deadline=sample_time(engine)-timedelta(seconds=1)
             tick()

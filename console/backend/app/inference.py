@@ -16,9 +16,9 @@ from .models import Application, RealtimeSession, RealtimeResponse, User
 from .protocol import NATIVE_MODELS
 from .turn_latency import completed_turn_latency
 
-ServiceId = Literal["cascade", "minicpm-o", "aura"]
+ServiceId = Literal["cascade", "minicpm-o"]
 Health = Literal["healthy", "unreachable", "unknown", "unconfigured", "unsupported"]
-SERVICES: tuple[ServiceId, ...] = ("cascade", "minicpm-o", "aura")
+SERVICES: tuple[ServiceId, ...] = ("cascade", "minicpm-o")
 
 
 class InferenceService(BaseModel):

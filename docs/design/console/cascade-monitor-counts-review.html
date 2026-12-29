@@ -145,7 +145,6 @@ function list(sample) {
       ${[
         ['全级联', 'cascade', '健康端点正常', 'good', sample.running, sample.ready],
         ['端到端', 'minicpm-o', '网关待接入', 'off', '—', '—'],
-        ['AURA 2', 'aura', '未配置', 'off', '—', '—'],
       ].map(([label, id, health, tone, running, ready]) => `<section class="service-card" aria-label="${label}">
         <div class="between"><div class="row"><span class="ic" aria-hidden="true">${id === 'cascade' ? icons.Cpu : icons.AudioLines}</span><div><h2>${label}</h2><small>${id}</small></div></div><span class="dot ${tone}">${health}</span></div>
         <div class="facts">${metric('网关会话', '0')}${metric('运行容器', running)}${metric('推理阶段就绪', ready)}</div>

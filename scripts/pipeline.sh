@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|upgrade|restart|down|prepare-capacity|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|upgrade|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|upgrade|restart|down|prepare-capacity|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e} {config|start|stop|ps|logs [service]|pull [service]|upgrade|verify|restart service}' >&2
   exit 2
 }
 if [ "${1:-}" = cascade ] && [ "${2:-}" = smoke ]; then
@@ -31,7 +31,7 @@ fi
 profile=$1
 shift
 case "$profile" in
-  cascade|cascade_judge_9b|aura)
+  cascade|cascade_judge_9b)
     if [ "$1" = upgrade ]; then
       [ "$#" -eq 1 ] || usage
       if [ "${OMNI_CONFIRM_DRAINED:-0}" != 1 ]; then

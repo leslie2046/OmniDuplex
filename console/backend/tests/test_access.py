@@ -442,12 +442,10 @@ def test_session_defaults_access_and_validation(setup):
     assert "private-prompt-marker" not in owner.get("/api/admin/audit-events").text
     changed = member.patch(root, json={"name": app["name"], "description": "", "enabled": True,
                                       "model": "aura", "version": saved["version"]})
-    assert changed.status_code == 200
+    assert changed.status_code == 422
     current = member.get(url).json()
-    assert current["defaults"]["presence_penalty"] is None
+    assert current["defaults"]["presence_penalty"] == 0.3
     assert current["defaults"]["instructions"] == "private-prompt-marker"
-    assert member.patch(url, json={"version": current["version"], "defaults": {
-        "presence_penalty": 1}}).status_code == 422
     reset = member.patch(url, json={"version": current["version"], "defaults": {}})
     assert reset.status_code == 200
     assert reset.json()["defaults"]["instructions"] is None

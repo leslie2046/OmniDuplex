@@ -17,19 +17,19 @@ from app.config import InferenceMonitor
 from app.gateway_routing import choose, health_status, persist_samples, probe_member, sample_time
 from app.main import create_app
 from app.route_identity import monitor_leases
-from tests.test_access import setup, signin
+from tests.test_access import setup, signin, legacy_app
 from tests.test_gateway import verify_stream
 
 
 def configure(cfg,endpoints):
     cfg.inference_monitors={
-        name:InferenceMonitor(service="aura",profile="aura",
+        name:InferenceMonitor(service="cascade",profile="cascade_judge_9b",
             endpoint=f"https://monitor-{name}.internal/v1/monitor/snapshot",
             token="m"*48,gateway_upstream=endpoint)
         for name,endpoint in endpoints.items()
     }
-    cfg.gateway_route_pools={"aura":list(endpoints)}
-    cfg.aura_upstream=None
+    cfg.gateway_route_pools={"cascade":list(endpoints)}
+    cfg.cascade_upstream=None
     cfg.validate_urls()
 
 
@@ -43,16 +43,18 @@ def healthy_samples(engine,cfg,endpoints):
 def test_pool_configuration(setup):
     endpoints={"a":"ws://a.internal:8090/v1/realtime","b":"ws://b.internal:8090/v1/realtime"}
     configure(setup,endpoints)
-    assert setup.upstreams_for("aura")==tuple(endpoints.values())
+    assert setup.upstreams_for("cascade")==tuple(endpoints.values())
     for names in ([],["missing"],["a","a"]):
-        setup.gateway_route_pools={"aura":names}
+        setup.gateway_route_pools={"cascade":names}
         with pytest.raises(ValueError):
             setup.validate_urls()
     setup.gateway_route_pools={"cascade":["a"]}
+    setup.inference_monitors["a"]=setup.inference_monitors["a"].model_copy(update={"service":"minicpm-o","profile":"e2e"})
     with pytest.raises(ValueError):
         setup.validate_urls()
-    setup.gateway_route_pools={"aura":["a","b"]}
-    setup.aura_upstream="ws://unmapped.internal:8090/v1/realtime"
+    setup.inference_monitors["a"]=setup.inference_monitors["a"].model_copy(update={"service":"cascade","profile":"cascade_judge_9b"})
+    setup.gateway_route_pools={"cascade":["a","b"]}
+    setup.cascade_upstream="ws://unmapped.internal:8090/v1/realtime"
     with pytest.raises(ValueError):
         setup.validate_urls()
 
@@ -67,7 +69,7 @@ def test_health_expiry_and_ordering(setup):
             return health_status(db,setup,endpoint,stamp)
     try:
         with Session(engine) as db:
-            assert choose(db,setup,"aura")== (None,"no_healthy_instance")
+            assert choose(db,setup,"cascade")== (None,"no_healthy_instance")
         stamp=sample_time(engine)-timedelta(seconds=7)
         persist_samples(engine,setup,stamp,{a:True,b:False})
         assert status(a)=="warming"
@@ -79,7 +81,7 @@ def test_health_expiry_and_ordering(setup):
         assert status(a)=="healthy"
         assert status(b)=="unavailable"
         with Session(engine) as db:
-            assert choose(db,setup,"aura")== (a,None)
+            assert choose(db,setup,"cascade")== (a,None)
         assert status(a,stamp+timedelta(seconds=27))=="unknown"
         # Repointing a monitor must not reuse a healthy observation.
         setup.inference_monitors["a"]=setup.inference_monitors["a"].model_copy(
@@ -92,11 +94,11 @@ def test_health_expiry_and_ordering(setup):
 @pytest.mark.parametrize("case",["ok","http_fail","redirect","monitor_fail","no_native","warming","unroutable","stopped","stale"])
 def test_pool_member_requires_http_and_native_readiness(case):
     endpoint="wss://head.internal:8090/v1/realtime"
-    monitor=InferenceMonitor(service="aura",profile="aura",
+    monitor=InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,gateway_upstream=endpoint)
     stamp=datetime.now(timezone.utc)-timedelta(seconds=180 if case=="stale" else 0)
-    stages=["head","asr","llm","talker","code2wav"]
-    snapshot=dict(version=1,profile="aura",sampled_at=stamp.isoformat(),
+    stages=["head","asr","judge","llm","talker","code2wav"]
+    snapshot=dict(version=1,profile="cascade_judge_9b",sampled_at=stamp.isoformat(),
         docker_status="ok",gpu_status="unavailable",gpus=[],
         stages=[dict(service=name,replicas=[dict(id=f"{i+1:012x}",
             state="exited" if case=="stopped" and i==1 else "running",health=None,
@@ -104,7 +106,7 @@ def test_pool_member_requires_http_and_native_readiness(case):
         native_readiness=None if case=="no_native" else dict(version=1,sampled_at=stamp.timestamp(),
             warmup_pending=case=="warming",
             stages=[dict(stage_id=i,mode="coordinator",attached=1,
-                routable=0 if case=="unroutable" and i==0 else 1) for i in range(4)]))
+                routable=0 if case=="unroutable" and i==0 else 1) for i in range(5)]))
     seen=[]
     async def handler(request):
         seen.append(str(request.url))
@@ -145,7 +147,7 @@ def test_pool_gateway_routes_and_drains(setup):
         engine=create_engine(setup.database_url.get_secret_value())
         stack.callback(engine.dispose)
         admin=signin(setup,"owner")
-        app=admin.post("/api/me/apps",json={"name":"pool","model":"aura"}).json()
+        app=legacy_app(setup, admin, {"name":"pool","model":"cascade"}).json()
         key=admin.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()
         sdk={"authorization":"Bearer "+key["secret"]}
         root="/api/admin/inference/maintenance/instances"
@@ -163,13 +165,13 @@ def test_pool_gateway_routes_and_drains(setup):
             with Session(engine) as db:
                 return {name:monitor_leases(db,setup,m) for name,m in setup.inference_monitors.items()}
         with proxy.websocket_connect("/v1/realtime",headers=sdk) as first:
-            verify_stream(first,"aura")
+            verify_stream(first,"cascade")
             counts=leases()
             first_name=next(n for n,v in counts.items() if v==1)
             second_name=next(n for n in counts if n!=first_name)
             assert counts=={first_name:1,second_name:0}
             with proxy.websocket_connect("/v1/realtime",headers=sdk) as second:
-                verify_stream(second,"aura")
+                verify_stream(second,"cascade")
                 assert leases()=={"a":1,"b":1}
                 result=admin.patch(root+"/"+first_name,json={"paused":True,"version":0,"confirm":True})
                 assert result.status_code==200,result.text
@@ -177,7 +179,7 @@ def test_pool_gateway_routes_and_drains(setup):
                 assert result.json()["route_health"]=="healthy"
                 # Admission must avoid the paused route even with lower load.
                 with proxy.websocket_connect("/v1/realtime",headers=sdk) as third:
-                    verify_stream(third,"aura")
+                    verify_stream(third,"cascade")
                     assert leases()=={first_name:1,second_name:2}
                     third.close(code=1000)
                     with pytest.raises(WebSocketDisconnect):

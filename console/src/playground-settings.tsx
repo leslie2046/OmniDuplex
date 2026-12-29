@@ -30,7 +30,6 @@ export function turnPreview(view?: View,baseline?:Defaults,override?:TurnOverrid
     return {mode:'语义VAD',preset:names[override.preset??'custom'],detail:'首次静音 '+p.candidate_silence_ms+' ms / 最大静音 '+p.max_silence_ms+' ms / 完成概率 '+p.completion_threshold}
   }
   if(!baseline||!view)return {mode:'服务默认'}
-  if(view.model==='aura')return {mode:'由推理服务决定'}
   const mode=baseline.vad_mode==='server_vad'?'VAD':baseline.vad_mode==='semantic_vad'?'语义VAD':'服务默认'
   if(baseline.vad_mode==='server_vad')return {mode,preset:baseline.silence_ms!=null?baseline.silence_ms+' ms':undefined,detail:baseline.silence_ms!=null?'结束静音时长：'+baseline.silence_ms+' ms':'由推理服务决定'}
   if(baseline.vad_mode!=='semantic_vad')return {mode}

@@ -1,8 +1,10 @@
 # 构建、部署与运维
 
+> **Native 推理模式配置。** 当前仅支持 `cascade`（`cascade_judge_9b` 配置）与 `e2e`（MiniCPM-o）。旧模式的部署入口、专属上游环境变量、代理和配置项已删除。升级前清理旧模式的应用、监控、路由池、滚动升级和 Stage 控制配置；不需要重建其他服务或删除数据库。数据库升级发现不支持的应用或旧模式会话时会明确阻止迁移，不会隐式删除数据或切换到其他模式。已有容器、数据目录和 Git 历史不由本次清理自动移除。
+
 ## 管理控制台 Docker 构建与部署
 
-[控制台脚本](../scripts/console.py)使用独立的 Compose 项目 `omniduplex-console`，启动 Nginx 静态站点、FastAPI 实时网关和 PostgreSQL 17。控制台本身无需 GPU。部署和停服都不会操作推理容器。仅部署控制台即可管理用户、应用和密钥，Playground 和 SDK 还需要接入 Native Cascade。
+[控制台脚本](../scripts/console.py)使用独立的 Compose 项目 `omniduplex-console`，启动 Nginx 静态站点、FastAPI 实时网关和 PostgreSQL 17。控制台本身无需 GPU。部署和停服都不会操作推理容器。仅部署控制台即可管理用户、应用和密钥，Playground 和 SDK 还需要接入 Native Cascade 或 [MiniCPM-o 端到端](END_TO_END.md)。
 
 ### 首次部署
 
@@ -57,7 +59,6 @@ sh scripts/stop-all.sh --drained
 sh scripts/upgrade-all.sh --drained
 
 # 其他正式 profile 或 Node Agent 中已有的明确项目
-sh scripts/start-all.sh aura
 sh scripts/upgrade-all.sh --instance my-project --drained
 ```
 
@@ -79,7 +80,6 @@ CONSOLE_REGISTRY=testdify.njueai.cn:6000/leslie2046
 CONSOLE_TAG=v1
 CONSOLE_OMNI_NETWORK=omniduplex-node-agent_default
 CONSOLE_PROVIDER_RESOLVER_HOST=true
-CONSOLE_AURA_HOST=false
 
 # .env.pipeline
 OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native
@@ -104,17 +104,6 @@ sh scripts/console.sh stop
 
 Console、备份与推理服务启动均不构建镜像。Console API、Web 和备份使用同一仓库与标签，备份复用 API 镜像。`upgrade` 拉取 API 和 Web 镜像。拉取成功且镜像 ID 与现有容器不同时，执行 `stop` 再执行 `start`。首次部署和单独修改配置后使用 `start`。备份服务独立执行 `backup-start`。首次指定管理员仍可传 `--admin-subject`。
 
-### 接入同机 AURA 2
-
-如果 AURA 2 已通过 `sh scripts/pipeline.sh aura start` 运行，在 .env.console 设置 CONSOLE_AURA_HOST=true。脚本会迁移数据库并启用私有 Unix 套接字转发，访问仍监听宿主机回环地址的 AURA Head。若 AURA Head 的 `OMNI_PORT` 与默认的 8090 不同，在 `.env.console` 设置相同的 `OD_AURA_STAGE_PORT`。
-
-```sh
-sh scripts/console.sh pull
-sh scripts/console.sh start
-```
-
-AURA 运行在其他服务器时，关闭 CONSOLE_AURA_HOST，在 `.env.console` 设置 `OD_AURA_UPSTREAM=ws://aura.internal:8090/v1/realtime`，使用控制台 API 可达的内部地址。打开「我的应用」并创建「AURA 2」应用，再从「快速接入」进入 Playground，选择「开始通话」或「文本对话」。文本需要 AURA runtime 支持独立文本轮次。
-
 ### 生产入口与日常维护
 
 默认仅发布宿主机回环端口，数据库与 API 不发布端口。公网入口由同机 HTTPS 反向代理转发到 `http://127.0.0.1:18082`，将 `OD_ORIGIN` 改成外部 HTTPS 地址，设置 `OD_ALLOW_LOCAL_HTTP=false` 并同步修改回调。转发所有路径，保留 Host、Origin、Cookie、Authorization 和 WebSocket Upgrade 头，避免记录回调查询串、凭据和消息体。不要公开推理端口。
@@ -126,13 +115,13 @@ python3 scripts/console.py stop
 python3 scripts/console.py deploy
 ```
 
-`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接在 .env.console 恢复旧标签并重新 start 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
+`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括既有 Compose 项目内代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接在 .env.console 恢复旧标签并重新 start 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
 
 ## 推理运维与高可用
 
-控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库按 Alembic head 迁移；数据库版本以仓库迁移链为准。详见[控制台部署与运维](CONSOLE.md)。真实多 GPU 环境待验证。
+控制台已实现实例归属、独立排空、可选 Cascade 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库按 Alembic head 迁移；数据库版本以仓库迁移链为准。详见[控制台部署与运维](CONSOLE.md)。真实多 GPU 环境待验证。
 
-镜像升级使用部署者固定的 digest，暂停并排空目标实例后，在该宿主机执行 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh aura upgrade`（或 cascade_judge_9b）。先拉取镜像，再整组重建 Head/Stage，保留数据卷，核验 image ID 和新 Head 路由就绪。完成实际文本+音频探测后手动恢复接入，再处理下一台。也支持可选 Console 自动滚动版本发布：部署者预拉取同一固定 digest、启用各 Agent 的受限发布能力并设置 OD_ROLLING_RELEASES 后，在服务详情发起整实例发布；失败保持暂停，不自动回滚。详见 [发布配置与安全边界](CONSOLE.md)。
+镜像升级使用部署者固定的 digest，暂停并排空目标实例后，在该宿主机执行 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh cascade_judge_9b upgrade`。先拉取镜像，再整组重建 Head/Stage，保留数据卷，核验 image ID 和新 Head 路由就绪。完成实际文本+音频探测后手动恢复接入，再处理下一台。也支持可选 Console 自动滚动版本发布：部署者预拉取同一固定 digest、启用各 Agent 的受限发布能力并设置 OD_ROLLING_RELEASES 后，在服务详情发起整实例发布；失败保持暂停，不自动回滚。详见 [发布配置与安全边界](CONSOLE.md)。
 
 <a id="原生-stage-解耦部署实验性"></a>
 
@@ -257,7 +246,7 @@ OMNI_LOCAL_ASR_MODEL=Qwen/Qwen3-ASR-0.6B
 OMNI_LOCAL_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
 ```
 
-也可分别选择 `Qwen/Qwen3-ASR-1.7B` 和 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，无须另改 YAML；Talker 和 Code2Wav 强制选用同一 TTS 模型。0.6B CustomVoice 支持预置音色和语言，但不支持风格提示词；历史应用显式设置的风格参数不自动删除，升级前请核对，保留该能力时选择 1.7B，否则明确清除应用（及服务默认）的风格设置。未安装权重时先在维护窗口预下载。切换须排空会话、更新 Native 与 Console API/Web 镜像、整组 stop/start，不允许独立重启某个模型 Stage 混用新旧选型。AURA、独立实验与 API 供应商绑定不变。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
+也可分别选择 `Qwen/Qwen3-ASR-1.7B` 和 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，无须另改 YAML；Talker 和 Code2Wav 强制选用同一 TTS 模型。0.6B CustomVoice 支持预置音色和语言，但不支持风格提示词；历史应用显式设置的风格参数不自动删除，升级前请核对，保留该能力时选择 1.7B，否则明确清除应用（及服务默认）的风格设置。未安装权重时先在维护窗口预下载。切换须排空会话、更新 Native 与 Console API/Web 镜像、整组 stop/start，不允许独立重启某个模型 Stage 混用新旧选型。端到端、独立实验与 API 供应商绑定不变。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
 
 ### 4. 启动 Pipeline
 
@@ -268,9 +257,8 @@ OMNI_LOCAL_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
 | `cascade_judge_9b` | Qwen3-ASR-0.6B + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
 | `cascade` | 全级联共享部署（本地与 API 来源） |
 | `e2e` | MiniCPM-o 4.5 原生端到端 |
-| `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
 
-四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage。重启单个模型可用 `sh scripts/pipeline.sh aura restart llm`（或 asr/talker/code2wav）；详见 [AURA 部署](NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](END_TO_END.md)。
+统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade|e2e> start`。全级联的独立 Stage 控制见上文；端到端不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](END_TO_END.md)。
 
 日常升级执行 `sh scripts/pipeline.sh <profile> upgrade`。实例和 Node Agent 分别使用 `sh scripts/pipeline.sh instance <project> upgrade` 和 `sh scripts/pipeline.sh agent upgrade`。命令拉取当前部署配置的镜像，拉取成功且镜像 ID 与现有容器不同时才执行 `stop` 和 `start`。
 
@@ -290,7 +278,7 @@ nvidia-smi
 
 ### 5. 增量 TTS（默认开启）
 
-全级联和 AURA 共用 `OMNI_INCREMENTAL_TTS`。在 `.env.pipeline` 设置，更新后端镜像并重建所选流水线容器后生效。
+全级联使用 `OMNI_INCREMENTAL_TTS`。在 `.env.pipeline` 设置，更新后端镜像并重建所选流水线容器后生效。
 
 - `1`（默认）让 Qwen3-TTS CustomVoice 在收到可朗读文本时启动一次 Talker，后续追加文本，标点不重置提示词。最后一次追加携带结束标记。
 - `0` 等完整回复后一次合成。两种模式都可流式返回音频。
@@ -365,12 +353,12 @@ flowchart LR
 ```
 
 1. 构建端使用 `sh scripts/build-all.sh`；部署端使用 `sh scripts/pipeline.sh init`，配置 .env.pipeline。
-2. 编辑 `deploy/native/node-agent.yaml`（JSON 是 YAML 1.2 的子集），键是实际 Compose project，值是正式 profile（也可使用包含 profile 和 environment 的对象）。实例级 GPU、端口等非敏感参数可写入 environment；通过 pipeline.sh instance PROJECT start/stop/ps 读取。默认示例包含 cascade_judge_9b 和 e2e；仅列出实际部署的项目，AURA 或全级联共享部署需修改为对应的物理 profile。
+2. 编辑 `deploy/native/node-agent.yaml`（JSON 是 YAML 1.2 的子集），键是实际 Compose project，值是正式 profile（也可使用包含 profile 和 environment 的对象）。实例级 GPU、端口等非敏感参数可写入 environment；通过 pipeline.sh instance PROJECT start/stop/ps 读取。默认示例包含 cascade_judge_9b 和 e2e；仅列出实际部署的项目，全级联共享部署需修改为对应的物理 profile。
 3. 对多流水线使用不同的 `OMNI_PROJECT`、GPU、OMNI_PORT、OMNI_MASTER_PORT、WEB_PORT；显式设置 OMNI_ALLOW_CONCURRENT=1 仅在已确认资源不冲突时使用。同一宿主机所有项目共享维护锁。每个项目仍需独立的原生 stage YAML 和足够 GPU 显存。
 4. `sh scripts/pipeline.sh agent pull` 后执行 `sh scripts/pipeline.sh agent start`。停止流水线不会停止 Agent。服务默认仅绑定 127.0.0.1:8187。
 5. 分别通过 `sh scripts/pipeline.sh agent token omniduplex-stages monitor` 和 `sh scripts/pipeline.sh agent token omniduplex-stages control` 取得凭据，私下填入 .env.console 中现有 OD_INFERENCE_MONITORS / OD_STAGE_CONTROLS 的对应实例。路径分别为 `/projects/omniduplex-stages/v1/monitor/snapshot` 和 `/projects/omniduplex-stages/v1/control`（HTTPS 可信反代，限制来源）。每个项目 token 和 journal 独立。E2E 支持监控连接，不提供独立 Stage 控制；Console E2E UI 展示未验证。
 
-Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 HTTP scope 与不同 token，不是容器或 OS 级安全隔离；不得部署在公网。远程整组发布仍只支持默认 omniduplex-stages 项目的原有两种 profile，且必须显式 opt-in（CONTROL_RELEASE_ENABLED=1）。
+Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 HTTP scope 与不同 token，不是容器或 OS 级安全隔离；不得部署在公网。远程整组发布仍只支持默认 omniduplex-stages 项目的本地级联 profile，且必须显式 opt-in（CONTROL_RELEASE_ENABLED=1）。
 
 共享级联的 Node Agent 会分别采集 API ASR、LLM、TTS 容器。Head 就绪快照中的 API TTS 本地适配 Stage 由采集器单独校验，GPU Stage 就绪快照仍对应 ASR、Judge、LLM、Talker、Code2Wav。升级时先更新 Console API 和 Web，再执行 `sh scripts/pipeline.sh agent pull` 和 `sh scripts/pipeline.sh agent start`。可用 `sh scripts/pipeline.sh cascade verify` 检查 Head 和各个 Worker 的实际就绪情况。
 
@@ -401,7 +389,7 @@ Agent Compose 挂载宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mou
 ```json
 {
   "omni-a": {"profile":"cascade_judge_9b","environment":{"GPU_ID":"0","OMNI_PORT":"8090","OMNI_MASTER_PORT":"29580","WEB_PORT":"18081","OMNI_ALLOW_CONCURRENT":"1"}},
-  "omni-b": {"profile":"aura","environment":{"GPU_ID":"1","OMNI_PORT":"8091","OMNI_MASTER_PORT":"29680","WEB_PORT":"18082","OMNI_ALLOW_CONCURRENT":"1"}}
+  "omni-b": {"profile":"cascade_judge_9b","environment":{"GPU_ID":"1","OMNI_PORT":"8091","OMNI_MASTER_PORT":"29680","WEB_PORT":"18082","OMNI_ALLOW_CONCURRENT":"1"}}
 }
 ```
 

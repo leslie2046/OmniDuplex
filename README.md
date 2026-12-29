@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工语音交互平台，支持全级联（ASR、LLM、TTS 支持按应用选本地或 API）、MiniCPM-o 端到端及 AURA 2，并提供独立管理控制台。
+基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工语音交互平台，支持全级联（ASR、LLM、TTS 支持按应用选本地或 API）、MiniCPM-o 端到端，并提供独立管理控制台。
 
 [![说话的时候，也在听。观看 OmniDuplex 1.0 中文发布片](docs/media/omniduplex-1.0-zh.jpg)](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-zh.mp4)
 
@@ -38,7 +38,7 @@ sh scripts/console.sh pull
 sh scripts/console.sh start
 ```
 
-`cascade` 为本地与 API 模型共享级联部署；其他流水线包括纯本地 `cascade_judge_9b`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
+`cascade` 为本地与 API 模型共享级联部署；其他流水线包括纯本地 `cascade_judge_9b`、`e2e`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 文档导航
 

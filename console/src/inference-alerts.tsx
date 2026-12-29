@@ -32,7 +32,7 @@ export function detectFindings(services:Service[],monitors:Monitor[],sampledAt:s
     }
     if(snap.docker_status!=='ok')emit('docker','warning','Docker 采集不可用或部署不匹配')
     else for(const stage of snap.stages){
-      const name=stage.service==='llm'&&m.profile==='aura'?'AURA':stage.service
+      const name=stage.service
       if(!stage.replicas.length)emit('missing:'+stage.service,'warning',name+' 未发现容器')
       else if(stage.replicas.some(r=>['exited','dead'].includes(r.state)||r.health==='unhealthy'))
         emit('container:'+stage.service,'warning',name+' 存在异常容器')
@@ -41,7 +41,7 @@ export function detectFindings(services:Service[],monitors:Monitor[],sampledAt:s
     if(native&&fresh(native.sampled_at*1000,now,45000)&&!native.warmup_pending){
       for(const s of native.stages)if(s.routable===0){
         const name=snap.stages[s.stage_id+1]?.service??String(s.stage_id)
-        emit('routing:'+s.stage_id,'critical',(name==='llm'&&m.profile==='aura'?'AURA':name)+' 无可路由副本')
+        emit('routing:'+s.stage_id,'critical',name+' 无可路由副本')
       }
     }
     const p=rule(m.service)

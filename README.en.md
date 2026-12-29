@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex Runtime and Realtime API. Supports full cascade with per-app local or hosted ASR, LLM and TTS, MiniCPM-o end-to-end and AURA 2, with an independent management console.
+Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex Runtime and Realtime API. Supports full cascade with per-app local or hosted ASR, LLM and TTS, MiniCPM-o end-to-end, with an independent management console.
 
 [![Speaking. Still listening. Watch the OmniDuplex 1.0 launch film in English](docs/media/omniduplex-1.0-en.jpg)](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4)
 
@@ -32,7 +32,7 @@ sh scripts/console.sh pull
 sh scripts/console.sh start --skip-build
 ```
 
-`cascade` is the shared deployment for local and API models. Other pipelines: local-only `cascade_judge_9b`, `e2e`, `aura`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
+`cascade` is the shared deployment for local and API models. Other pipelines: local-only `cascade_judge_9b`, and `e2e`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
 
 ## Documentation
 

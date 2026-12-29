@@ -110,20 +110,17 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
             local_path = APPS+"/"+local.json()["id"]
             defaults = member.get(local_path+"/defaults").json()
             # Both the local and standard API ASR routes qualify for the new
-            # default. Switching to AURA requires explicitly changing it.
+            # default. Switching to end-to-end must clear unsupported settings.
             assert defaults["defaults"]["overlap_policy"] == "semantic_interrupt"
             requested = {"name": local.json()["name"], "version": defaults["version"],
-                         "model": "aura", "enabled": True}
-            rejected = member.patch(local_path, json=requested)
-            assert rejected.status_code == 422
-            assert rejected.json()["detail"] == "semantic_interrupt_route_unsupported"
-            saved = member.patch(local_path+"/configuration", json={"version": defaults["version"],
-                                  "defaults":{"overlap_policy":"barge_in_on_speech"}})
-            assert saved.is_success, saved.text
-            requested["version"] = member.get(local_path+"/defaults").json()["version"]
+                         "model": "minicpm-o", "enabled": True}
             changed = member.patch(local_path, json=requested)
             assert changed.is_success, changed.text
             assert changed.json()["asr_model_id"] is None
+            assert changed.json()["provider_model_id"] is None
+            e2e_defaults = member.get(local_path+"/defaults").json()
+            assert e2e_defaults["defaults"]["overlap_policy"] is None
+            assert e2e_defaults["semantic_interrupt_supported"] is False
         split = member.post(APPS,json={**spec, "name": "local LLM remote ASR", "provider_model_id": None})
         assert split.is_success, split.text
         assert split.json()["provider_model_id"] is None and split.json()["asr_model_id"] == asr["id"]

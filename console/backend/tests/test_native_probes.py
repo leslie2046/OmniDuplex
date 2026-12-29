@@ -26,7 +26,7 @@ def test_actual_generation_protocol(mode,case,expected):
         assert "cookie" not in ws.request.headers
         initial=json.loads(ws.recv())
         assert initial["type"]=="session.update"
-        assert initial["session"]["model"]==NATIVE_MODELS["aura"]
+        assert initial["session"]["model"]==NATIVE_MODELS["cascade"]
         assert initial["session"]["tools"]==[]
         assert initial["session"]["extra_body"]["auto_response"] is False
         ws.send(json.dumps({"type":"session.created"}))
@@ -49,7 +49,7 @@ def test_actual_generation_protocol(mode,case,expected):
         thread.start()
         try:
             port=server.socket.getsockname()[1]
-            result=asyncio.run(probes.generate(f"ws://127.0.0.1:{port}/v1/realtime",NATIVE_MODELS["aura"],mode))
+            result=asyncio.run(probes.generate(f"ws://127.0.0.1:{port}/v1/realtime",NATIVE_MODELS["cascade"],mode))
             assert result.code==expected
             if expected=="ok":
                 assert result.ttft_ms is not None and result.total_ms>=result.ttft_ms
@@ -61,8 +61,8 @@ def test_actual_generation_protocol(mode,case,expected):
 
 def test_probe_maintenance_and_durable_guard(setup,monkeypatch):
     endpoint="ws://head.internal:8090/v1/realtime"
-    setup.aura_upstream=endpoint
-    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+    setup.cascade_upstream=endpoint
+    setup.inference_monitors={"host-a":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,gateway_upstream=endpoint)}
     setup.stage_controls={"host-a":StageControlConnection(endpoint="https://control.internal/v1/control",token="c"*48)}
     admin=signin(setup,"owner")

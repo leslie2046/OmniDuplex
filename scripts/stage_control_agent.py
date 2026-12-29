@@ -166,7 +166,7 @@ def validate(body, profile, release_enabled=False):
     fields={"id", "service", "replica", "started_at", "confirm"}
     release=isinstance(body,dict) and body.get("service")=="release"
     if release:
-        if not release_enabled or profile not in ("aura","cascade_judge_9b"):
+        if not release_enabled or profile != "cascade_judge_9b":
             raise control.Rejected("release_disabled")
         fields.add("release_ref")
     if not isinstance(body, dict) or set(body) != fields:
@@ -306,7 +306,7 @@ def main():
         print(credential)
         return
     project = os.environ.get("CONTROL_PROJECT", "omniduplex-stages")
-    profile = os.environ.get("CONTROL_PROFILE", "aura")
+    profile = os.environ.get("CONTROL_PROFILE", "cascade_judge_9b")
     if profile not in control.PROFILES or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", project):
         raise ValueError("Invalid control profile/project")
     # One process per state volume. Startup recovery cannot invalidate

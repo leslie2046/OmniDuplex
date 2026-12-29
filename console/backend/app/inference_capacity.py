@@ -46,7 +46,7 @@ class CapacityRow(BaseModel):
 class CapacityView(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     project: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')
-    profile: Literal['aura', 'cascade_judge_9b', 'cascade_shared']
+    profile: Literal['cascade_judge_9b', 'cascade_shared']
     revision: int = Field(ge=0, lt=2**53)
     rows: list[CapacityRow] = Field(max_length=9)
 

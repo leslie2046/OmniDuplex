@@ -10,7 +10,7 @@ import numpy as np
 
 from omniduplex_native.tts_text import SpeechText, spoken_text
 from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
-from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, route_native_append, submit_append
+from omniduplex_native.tts_stream import Append, TextStream, api_prompt, condition, plan, plan_api, route_native_append, submit_append
 
 
 class OmniClientError(ValueError):
@@ -23,7 +23,6 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.router = NS(stage_pools={3: self.pool}, _stage_receives_async_chunks=lambda _: False)
         self.req = NS(request_id="turn", session_id="session", session_owned=True, final_stage_id=4,
                       streaming=NS(bridge_states={}), prompt={})
-        self.plugin = NS(stages=NS(aura=2), data_plane=NS(_requests={"turn": NS(audio_output=True)}))
         self.modules = patch.dict(sys.modules, {
             "vllm.tokenizers": NS(cached_tokenizer_from_config=lambda _: NS(
                 encode=lambda s, add_special_tokens: list(s.encode()))),
@@ -32,20 +31,12 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             "vllm_omni.engine.duplex.plugin": NS(PartialStageForward=NS),
             "vllm_omni.engine.duplex.sentence_tts": NS(
                 SentenceTtsOutput=lambda rid, text: NS(request_id=rid, text=text)),
-            "vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts": NS(
-                stage1_tts_text=lambda _, out, **kw: out.text, _note_talker_handoff=lambda *_: None),
-            "vllm_omni.model_executor.stage_input_processors.aura_omni": NS(
-                _speech_text=lambda s, *, incremental: s.removeprefix("<|respond|>"),
-                is_control_text_prefix=lambda s: "<|respond|>".startswith(s),
-                is_effectively_silent=lambda s: s == "<|silent|>"),
         })
         self.modules.start()
         self.addCleanup(self.modules.stop)
 
-    def feed(self, text, final=False, aura=False):
+    def feed(self, text, final=False):
         out = NS(text=text, finished=final)
-        if aura:
-            return aura_plan(self.plugin, self.router, 2, out, self.req)
         return plan(self.router, 2, out, self.req, llm=2)
 
     async def test_single_prompt_across_punctuation(self):
@@ -66,31 +57,29 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(ids).decode(), "你好。 第二句")
 
     def test_native_markup_and_emoji_do_not_start_or_revise_talker(self):
-        for aura in (False, True):
-            self.req.streaming.bridge_states.clear()
-            self.assertIsNone(self.feed("🌳**", aura=aura))
-            first = self.feed("🌳**你", aura=aura)
-            self.assertEqual(first.output.text, "你")
-            self.assertEqual(bytes(first.output.omniduplex_input_ids).decode(), "你")
-            second = self.feed("🌳**你好**。", aura=aura)
-            self.assertEqual(bytes(second.token_ids).decode(), "好。")
-            self.assertIsNone(self.feed("🌳**你好**。👩", aura=aura))
-            self.assertEqual(self.feed("🌳**你好**。👩‍💻", True, aura=aura), Append([], True))
+        self.req.streaming.bridge_states.clear()
+        self.assertIsNone(self.feed("🌳**"))
+        first = self.feed("🌳**你")
+        self.assertEqual(first.output.text, "你")
+        self.assertEqual(bytes(first.output.omniduplex_input_ids).decode(), "你")
+        second = self.feed("🌳**你好**。")
+        self.assertEqual(bytes(second.token_ids).decode(), "好。")
+        self.assertIsNone(self.feed("🌳**你好**。👩"))
+        self.assertEqual(self.feed("🌳**你好**。👩‍💻", True), Append([], True))
 
     def test_initial_indented_code_is_not_spoken(self):
         self.assertIsNone(self.feed("    print(1)"))
         self.assertEqual(self.feed("    print(1)\n\n正文").output.text, "正文")
 
     def test_table_and_fenced_code_never_reach_native_tokens(self):
-        for aura in (False, True):
-            self.req.streaming.bridge_states.clear()
-            source = "## 提醒\n|名称|价格|\n|---|---|\n|水|3|\n```py\nprint(1)\n```\n记得带伞。"
-            tokens = []
-            for n in range(1, len(source) + 1):
-                plan = self.feed(source[:n], final=n == len(source), aura=aura)
-                if plan is not None:
-                    tokens.extend(plan.token_ids if isinstance(plan, Append) else plan.output.omniduplex_input_ids)
-            self.assertEqual(bytes(tokens).decode(), "提醒\n记得带伞。")
+        self.req.streaming.bridge_states.clear()
+        source = "## 提醒\n|名称|价格|\n|---|---|\n|水|3|\n```py\nprint(1)\n```\n记得带伞。"
+        tokens = []
+        for n in range(1, len(source) + 1):
+            plan = self.feed(source[:n], final=n == len(source))
+            if plan is not None:
+                tokens.extend(plan.token_ids if isinstance(plan, Append) else plan.output.omniduplex_input_ids)
+        self.assertEqual(bytes(tokens).decode(), "提醒\n记得带伞。")
 
     def test_no_speech_and_emoji_only_final(self):
         def api(text, final):
@@ -366,15 +355,6 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         for tail in ["<to", "<tool_call>", "<tool_call>{}"]:
             self.assertIsNone(self.feed("查询" + tail))
         self.assertEqual(self.feed("查询<tool_call>{}</tool_call>", True), Append([], True))
-
-    def test_aura(self):
-        with patch.dict(os.environ, OMNI_INCREMENTAL_TTS="0"):
-            self.assertIsNone(self.feed("你好", aura=True))
-        with patch.dict(os.environ, OMNI_INCREMENTAL_TTS="1"):
-            self.assertIsNone(self.feed("<|sil", aura=True))
-            self.assertIsNone(self.feed("<|silent|>", True, True))
-            self.assertEqual(self.feed("<|respond|>早", aura=True).output.text, "早")
-            self.assertEqual(self.feed("<|respond|>早。好", True, True), Append(list("。好".encode()), True))
 
     async def test_cancel_propagates(self):
         self.pool.append_text.side_effect = asyncio.CancelledError

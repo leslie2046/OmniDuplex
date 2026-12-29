@@ -35,26 +35,26 @@ def ready_snapshot(raw, old_start, services):
 def test_stage_operations(setup, monkeypatch,scope):
     endpoint='ws://head.internal:8090/v1/realtime'
     if scope in ('instance','pool'):
-        setup.aura_upstream=endpoint
-    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+        setup.cascade_upstream=endpoint
+    setup.inference_monitors={"host-a":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
         gateway_upstream=endpoint if scope in ("instance","pool") else None)}
     peer="ws://peer.internal:8090/v1/realtime"
     if scope=="pool":
-        setup.inference_monitors["host-b"]=InferenceMonitor(service="aura",profile="aura",
+        setup.inference_monitors["host-b"]=InferenceMonitor(service="cascade",profile="cascade_judge_9b",
             endpoint="https://peer-monitor.internal/v1/monitor/snapshot",token="m"*48,gateway_upstream=peer)
-        setup.gateway_route_pools={"aura":["host-a","host-b"]}
+        setup.gateway_route_pools={"cascade":["host-a","host-b"]}
         setup.validate_urls()
     setup.stage_controls={"host-a":StageControlConnection(
         endpoint="https://control.internal/v1/control",token="c"*48)}
     started=datetime.now(timezone.utc)-timedelta(minutes=2)
-    raw=dict(version=1,profile="aura",sampled_at=datetime.now(timezone.utc).isoformat(),
+    raw=dict(version=1,profile="cascade_judge_9b",sampled_at=datetime.now(timezone.utc).isoformat(),
         docker_status="ok",gpu_status="unavailable",gpus=[],
         stages=[dict(service=name,replicas=[dict(id="a"*12,state="running",health=None,
             restarts=0,started_at=started.isoformat())] if name=="asr" else [])
-            for name in ("head","asr","llm","talker","code2wav")])
+            for name in ("head","asr","judge","llm","talker","code2wav")])
     async def probe(*args):
-        return MonitorView(id="host-a",service="aura",profile="aura",status="ok",
+        return MonitorView(id="host-a",service="cascade",profile="cascade_judge_9b",status="ok",
             snapshot=Snapshot.model_validate_json(json.dumps(raw)))
     monkeypatch.setattr(operations,"probe",probe)
     monkeypatch.setattr(maintenance_api,"probe",probe)
@@ -85,13 +85,13 @@ def test_stage_operations(setup, monkeypatch,scope):
         assert admin.get(root+"/targets").json()==["host-a"]
         assert admin.post(root,json={**body,"confirm":False}).status_code==422
         assert admin.post(root,json={**body,"service":"head"}).status_code==422
-        maintenance="/api/admin/inference/maintenance/"+("aura" if scope=="service" else "instances/host-a")
+        maintenance="/api/admin/inference/maintenance/"+("cascade" if scope=="service" else "instances/host-a")
         assert admin.post(root,json=body).json()["detail"]=="maintenance_required"
         assert admin.patch(maintenance,json={"paused":True,"version":0,"confirm":True}).status_code==200
         uid=admin.get("/api/me").json()["user"]["id"]
         with Session(engine) as db, db.begin():
             db.add(RealtimeSession(id="ses_drain",user_id=uid,
-                app_id="test",app_version=1,source="browser",model="aura",
+                app_id="test",app_version=1,source="browser",model="cascade",
                 lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
         if scope in ("instance","pool"):
             row=admin.get("/api/admin/inference/maintenance/instances/list").json()[0]
@@ -171,11 +171,11 @@ def test_stage_operations(setup, monkeypatch,scope):
 
 
 def test_manual_recovery(setup):
-    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+    setup.inference_monitors={"host-a":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
     setup.stage_controls={"host-a":StageControlConnection(
         endpoint="https://control.internal/v1/control",token="c"*48)}
-    setup.inference_monitors["host-b"]=InferenceMonitor(service="aura",profile="aura",
+    setup.inference_monitors["host-b"]=InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://other-monitor.internal/v1/monitor/snapshot",token="m"*48)
     setup.stage_controls["host-b"]=StageControlConnection(
         endpoint="https://control.internal/projects/other/v1/control",token="c"*48)
@@ -185,7 +185,7 @@ def test_manual_recovery(setup):
     stamp=datetime.now(timezone.utc)-timedelta(minutes=30)
     op_id="9"*32
     root=operations.ROOT+"/"+op_id+"/resolve"
-    maintenance="/api/admin/inference/maintenance/aura"
+    maintenance="/api/admin/inference/maintenance/cascade"
     body=dict(confirm=True,expected_updated_at=stamp.isoformat(),reason="agent_stopped_and_host_verified")
     try:
         with Session(engine) as db,db.begin():
@@ -309,13 +309,13 @@ def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_invento
 
 
 def test_capacity_rejection_reconciliation_requires_exact_result(setup, monkeypatch):
-    setup.inference_monitors = {"host-a": InferenceMonitor(service="aura", profile="aura",
+    setup.inference_monitors = {"host-a": InferenceMonitor(service="cascade", profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot", token="m"*48)}
     setup.stage_controls = {"host-a": StageControlConnection(
         endpoint="https://control.internal/v1/control", token="c"*48)}
     admin = signin(setup, "owner")
     actor = admin.get("/api/me").json()["user"]["id"]
-    maintenance = "/api/admin/inference/maintenance/aura"
+    maintenance = "/api/admin/inference/maintenance/cascade"
     assert admin.patch(maintenance, json={"paused": True, "version": 0, "confirm": True}).is_success
     engine = create_engine(setup.database_url.get_secret_value())
     stamp = datetime.now(timezone.utc)
@@ -477,13 +477,13 @@ def test_parallel_remote_worker_and_native(setup, monkeypatch, worker, field):
 
 def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
     from app.inference_runtime import PROFILES
-    setup.aura_upstream="ws://head-a.internal:8090/v1/realtime"
+    setup.cascade_upstream="ws://head-a.internal:8090/v1/realtime"
     setup.inference_monitors={
-        name:InferenceMonitor(service="aura",profile="aura",
+        name:InferenceMonitor(service="cascade",profile="cascade_judge_9b",
             endpoint=f"https://{name}-monitor.internal/v1/monitor/snapshot",token="m"*48,
             gateway_upstream=f"ws://head-{suffix}.internal:8090/v1/realtime")
         for name,suffix in (("host-a","a"),("host-b","b"))}
-    setup.gateway_route_pools={"aura":["host-a","host-b"]}
+    setup.gateway_route_pools={"cascade":["host-a","host-b"]}
     setup.stage_controls={name:StageControlConnection(endpoint=f"https://{name}-control.internal/v1/control",token="c"*48)
                           for name in setup.inference_monitors}
     setup.validate_urls()
@@ -491,12 +491,12 @@ def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
     calls=[]
     async def probe(name,monitor,client):
         values={"asr":"a","llm":"b"} if name=="host-a" else {"asr":"c","llm":"d"}
-        raw=dict(version=1,profile="aura",sampled_at=datetime.now(timezone.utc).isoformat(),
+        raw=dict(version=1,profile="cascade_judge_9b",sampled_at=datetime.now(timezone.utc).isoformat(),
             docker_status="ok",gpu_status="unavailable",gpus=[],
             stages=[dict(service=service,replicas=[dict(id=values[service]*12,state="running",health=None,
                 restarts=0,started_at=stamp.isoformat())] if service in values else [])
-                for service in PROFILES["aura"]])
-        return MonitorView(id=name,service="aura",profile="aura",status="ok",snapshot=Snapshot.model_validate_json(json.dumps(raw)))
+                for service in PROFILES["cascade_judge_9b"]])
+        return MonitorView(id=name,service="cascade",profile="cascade_judge_9b",status="ok",snapshot=Snapshot.model_validate_json(json.dumps(raw)))
     async def remote(connection,method,path,body=None):
         calls.append((connection.endpoint,body))
         return operations.AgentResult(id=body["id"],service=body["service"],replica=body["replica"],
@@ -512,7 +512,7 @@ def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
     monkeypatch.setattr(operations,"control_capabilities",capabilities)
     admin=signin(setup,"owner")
     root=operations.ROOT
-    assert admin.patch("/api/admin/inference/maintenance/aura",json={"paused":True,"version":0,"confirm":True}).is_success
+    assert admin.patch("/api/admin/inference/maintenance/cascade",json={"paused":True,"version":0,"confirm":True}).is_success
     body=dict(id="1"*32,monitor_id="host-a",service="asr",replica="a"*12,started_at=stamp.isoformat(),confirm=True)
     assert admin.post(root,json=body).is_success
     # Another model Stage in the same instance, and the same service name on
@@ -547,9 +547,9 @@ def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
 
 
 def test_history_real_server_pagination_and_old_unknown_lock(setup):
-    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+    setup.inference_monitors={"host-a":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48),
-        "host-b":InferenceMonitor(service="aura",profile="aura",
+        "host-b":InferenceMonitor(service="cascade",profile="cascade_judge_9b",
         endpoint="https://other-monitor.internal/v1/monitor/snapshot",token="m"*48)}
     setup.stage_controls={name:StageControlConnection(endpoint=f"https://{name}-control.internal/v1/control",token="c"*48)
                           for name in setup.inference_monitors}
@@ -592,7 +592,7 @@ def test_history_real_server_pagination_and_old_unknown_lock(setup):
         assert peer["total"]==1 and peer["items"][0]["monitor_id"]=="host-b"
         assert admin.get(root+"/active",params={"monitor_id":"host-b"}).json()=={"items":[],"blocked":True}
         assert admin.get(root+"/page",params={**q,"page":0}).status_code==422
-        maintenance="/api/admin/inference/maintenance/aura"
+        maintenance="/api/admin/inference/maintenance/cascade"
         assert admin.patch(maintenance,json={"paused":True,"version":0,"confirm":True}).is_success
         assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["detail"]=="maintenance_operation_unresolved"
     finally:
@@ -611,7 +611,7 @@ def test_authenticated_control_health_capabilities_parsing(monkeypatch):
         (200,old,old),
         (200,upgraded,upgraded),
         (200,{**upgraded,"version":True},None),
-        (200,{**upgraded,"profile":"aura"},None),
+        (200,{**upgraded,"profile":"e2e"},None),
         (401,upgraded,None),
         (200,{**upgraded,"padding":"x"*2048},None),
     ]

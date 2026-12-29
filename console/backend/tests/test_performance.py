@@ -107,7 +107,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
     member = signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
     app = member.post("/api/me/apps", json={"name": "voice", "model": "cascade"}).json()
-    own = admin.post("/api/me/apps", json={"name": "admin", "model": "aura"}).json()
+    own = admin.post("/api/me/apps", json={"name": "admin", "model": "minicpm-o"}).json()
     uid = profile(member)["id"]
     stamp = now()
     engine = create_engine(setup.database_url.get_secret_value())

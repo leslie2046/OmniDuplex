@@ -20,7 +20,7 @@ const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
 const stageNames:Record<string,string>={omni:'原生端到端',head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM',talker:'Talker',code2wav:'Code2Wav'}
-const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],aura:['asr','llm','talker','code2wav'],e2e:['omni']}
+const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],e2e:['omni']}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
 const gib=(n:number|null|undefined)=>n==null?'—':(n/1024).toFixed(2)+' GiB'
@@ -73,7 +73,7 @@ export function runtimeCounts(monitors:Monitor[],sharedCascade=false):{running:s
     note:partial?'部分 API Worker 未上报，汇总按已采集范围展示。':undefined}
 }
 export function stageLabel(name:string,profile:string){
-  return apiWorkerLabel(name)??(name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name)
+  return apiWorkerLabel(name)??(stageNames[name]||name)
 }
 function readyLabel(r?:NativeStage){
   return r?<span className={r.routable>0?'active':'pending'}>{r.routable}/{r.attached}</span>:'—'

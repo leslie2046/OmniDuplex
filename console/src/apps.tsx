@@ -295,7 +295,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
         <label>应用名称<Input required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:model==='aura'?null:<Notice>端到端模式使用固定部署的原生语音模型，无需绑定独立 ASR、LLM 或 TTS。</Notice>}
+        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:<Notice>端到端模式使用固定部署的原生语音模型，无需绑定独立 ASR、LLM 或 TTS。</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div></section></div></>:

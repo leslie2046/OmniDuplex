@@ -18,7 +18,7 @@ const reasons:Record<string,string> = {
   invalid_frame:'消息格式或参数不受支持',upstream_error:'推理服务异常',authorization_error:'权限复核异常'
 }
 const source=(d:Detail)=>d.source==='browser'?'浏览器':'SDK'
-const mode=(d:Detail)=>d.model==='cascade'?'全级联':d.model==='aura'?'AURA 2':d.model||'未记录'
+const mode=(d:Detail)=>d.model==='cascade'?'全级联':d.model==='minicpm-o'?'端到端':d.model||'未记录'
 const stamp=(s:string|null)=>s?formatTime(s):'未记录'
 function duration(d:Detail){
   const n=d.duration_seconds

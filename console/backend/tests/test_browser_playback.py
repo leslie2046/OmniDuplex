@@ -48,7 +48,7 @@ def test_browser_sample_requires_audio_and_explicit_input_anchor():
         to_native(json.dumps(report))
 
 
-@pytest.mark.parametrize("model",["cascade","aura"])
+@pytest.mark.parametrize("model",["cascade"])
 def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model):
     forwarded = []
     def worker(ws):
@@ -76,10 +76,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                 return  # Let the gateway flush and close before history assertions.
     with serve(worker,"127.0.0.1",0) as server:
         upstream=f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
-        if model=="aura":
-            setup.aura_upstream=upstream
-        else:
-            setup.cascade_upstream=upstream
+        setup.cascade_upstream=upstream
         thread=Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:

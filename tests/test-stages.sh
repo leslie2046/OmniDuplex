@@ -182,7 +182,7 @@ if grep -F ' down' "$DOCKER_LOG"; then exit 1; fi
 if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
 # The regular upgrade compares the pulled image to the deployed container.
-for profile in cascade cascade_judge_9b aura e2e agent; do
+for profile in cascade cascade_judge_9b e2e agent; do
   : > "$DOCKER_LOG"
   run "$profile" upgrade
   grep -E ' pull( --ignore-buildable)?$' "$DOCKER_LOG"

@@ -142,7 +142,9 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
         model_change = client.patch(root, json={"name":"semantic-app","model":"aura","enabled":True,
             "version":view["version"]})
         assert model_change.status_code == 422
-        assert model_change.json()["detail"] == "semantic_interrupt_route_unsupported"
+        unchanged = client.get(root+"/defaults").json()
+        assert unchanged["version"] == view["version"]
+        assert unchanged["defaults"]["overlap_policy"] == APP_POLICY
 
         for forbidden in ({"input_modalities": ["text"]}, {"overlap_policy": APP_POLICY}):
             count = len(received)
@@ -278,7 +280,7 @@ def test_browser_semantic_override_requires_negotiated_text_and_permission(text,
 
 def test_unsupported_apps_cannot_save_semantic_interruption(setup):
     client = signin(setup, "owner")
-    for model in ("aura","cascade"):
+    for model in ("minicpm-o","cascade"):
         app = client.post("/api/me/apps", json={"name":"unsupported-"+model,"model":model}).json()
         root = "/api/me/apps/"+app["id"]
         view = client.get(root+"/defaults").json()
@@ -288,7 +290,7 @@ def test_unsupported_apps_cannot_save_semantic_interruption(setup):
             "overlap_policy":APP_POLICY,
         }})
         assert rejected.status_code == 422
-        assert rejected.json()["detail"] == "semantic_interrupt_route_unsupported"
+        assert rejected.json()["detail"] == ("unsupported_session_defaults" if model == "minicpm-o" else "semantic_interrupt_route_unsupported")
 
 @pytest.mark.parametrize("policy", [None, "barge_in_on_speech", "listen_only"])
 def test_existing_app_policy_is_preserved_on_edit_and_reset(setup, policy):

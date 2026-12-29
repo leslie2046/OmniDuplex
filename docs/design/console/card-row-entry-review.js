@@ -7,12 +7,10 @@ const itemId = params.get('item')
 let theme = params.get('theme') === 'dark' ? 'dark' : 'light'
 const apps = [
   { id: 'demo-cascade', name: 'API 级联应用', kind: '全级联', mode: 'cascade', tools: 3, keys: 3, enabled: true },
-  { id: 'demo-aura', name: 'AURA 模式', kind: 'AURA 2', mode: 'aura', tools: 0, keys: 0, enabled: true },
 ]
 const services = [
   { id: 'cascade', name: '全级联', icon: 'Cpu', state: '健康端点正常', values: ['0', '9 / 9', '8 / 8'], performance: ['246 ms', '338 ms', '0.9%'], apps: 1 },
   { id: 'minicpm-o', name: '端到端', icon: 'AudioLines', state: '网关待接入', values: ['0', '—', '—'], performance: ['—', '—', '—'], apps: 0 },
-  { id: 'aura', name: 'AURA 2', icon: 'AudioLines', state: '未配置', values: ['—', '—', '—'], performance: ['—', '—', '—'], apps: 1 },
 ]
 const users = [
   { id: 'admin', name: 'admin', email: '未提供邮箱', role: '超级管理员', time: '2026/12/20 15:56:37', auth: '本地密码' },
@@ -46,7 +44,7 @@ function renderApps() {
   </section>`
   return heading('应用','所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。') + `
     <div class="row entry-filters"><input type="search" aria-label="搜索应用" placeholder="搜索应用名称或 App ID">
-    ${filter('推理模式筛选',['全部模式', '全级联', 'AURA 2'])}</div>
+    ${filter('推理模式筛选',['全部模式', '全级联', '端到端'])}</div>
     <div class="entry-grid">${apps.map(app => `<article class="panel entry-card" data-app-card="${app.id}">
       <div class="between"><div class="ident"><i>${icons.Blocks}</i><h2><a class="entry-link" href="${href('apps',app.id)}">${app.name}</a></h2></div>
         <button type="button" class="ghost entry-secondary" data-action="manage" data-id="${app.id}" aria-label="管理应用 ${app.name}">${icons.Ellipsis}</button>

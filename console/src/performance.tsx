@@ -28,10 +28,9 @@ const cascadeStageLabels=new Map([['1','响应判定（Judge）'],['2','LLM'],['
 export function responseStages(stages:Record<string,Stage>,model?:string|null){
   return Object.entries(stages).sort(([a],[b])=>Number(a)-Number(b)).map(([id,s])=>{
     // Keep the existing observation-field selection independent of display names.
-    const timingRole=model==='aura'?(['ASR','AURA · LLM','Talker','Code2Wav'][Number(id)]||'Stage '+id):
-      id==='0'?(s.omni_api_asr_completed===true?'API ASR':'ASR'):valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
+    const timingRole=id==='0'?(s.omni_api_asr_completed===true?'API ASR':'ASR'):valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
       valid(s.omni_llm_output_tokens)?'LLM':'Stage '+id
-    // These IDs describe the registered Cascade topology only, not AURA or unknown history.
+    // These IDs describe the registered Cascade topology only, not unknown history.
     // See plugins/omniduplex_native/topology.py and api_tts_profile.py.
     const label=(model==='cascade'?cascadeStageLabels.get(id):undefined)??timingRole
     const codec=timingRole==='Code2Wav',talker=timingRole==='Talker'

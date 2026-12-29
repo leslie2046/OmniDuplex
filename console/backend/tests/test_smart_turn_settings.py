@@ -35,8 +35,6 @@ def test_unchanged_legacy_and_server_vad_do_not_get_new_fields():
                       "candidate_silence_ms": 700, "max_silence_ms": 3000}
     vad = forwarded({"vad_mode": "server_vad", "silence_ms": 700, "smart_turn": {"preset": "fast"}}, {})
     assert vad["turn_detection"] == {"type": "server_vad", "create_response": True, "silence_duration_ms": 700}
-    aura = forwarded({"smart_turn": {"preset": "fast"}}, {}, model="aura")
-    assert "turn_detection" not in aura
 
 
 def test_client_lock_and_override_follow_existing_mode_and_text_policy():

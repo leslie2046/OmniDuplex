@@ -45,7 +45,7 @@ def test_policy_edit_and_evaluation(setup):
         assert admin.patch(path,json=body).status_code==409
         with Session(engine) as db:
             policies=load_policies(db,issuer)
-            assert policies["aura"].gpu_percent==95
+            assert policies["minicpm-o"].gpu_percent==95
             assert policies["cascade"].gpu_percent==60
             assert db.get(InferenceAlertState,(issuer,first.key)).streak==0
             assert db.scalar(select(Audit).where(Audit.action=="inference.alert_policy.update"))

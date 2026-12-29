@@ -14,12 +14,11 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 SCOPE = "omniduplex.native.operational"
-SERVICES = {"cascade": "omniduplex-head", "aura": "omniduplex-head",
+SERVICES = {"cascade": "omniduplex-head",
             "asr": "omniduplex-asr-api", "llm": "omniduplex-llm-api",
             "tts": "omniduplex-tts-api"}
 WORKERS = ("asr", "llm", "tts")
-NATIVE_STAGES = {"cascade": ("asr", "judge", "llm", "talker", "code2wav"),
-                 "aura": ("asr", "llm", "talker", "code2wav")}
+NATIVE_STAGES = {"cascade": ("asr", "judge", "llm", "talker", "code2wav")}
 STAGE_ROLES = NATIVE_STAGES["cascade"]
 STAGE_COMPONENTS = tuple("stage_" + role for role in STAGE_ROLES)
 SERVICES.update({key: "omniduplex-" + key.replace("_", "-") for key in STAGE_COMPONENTS})

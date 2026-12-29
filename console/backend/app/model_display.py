@@ -16,7 +16,6 @@ class ModelRoutes(BaseModel):
 
 class LocalModelInventory(BaseModel):
     cascade: ModelRoutes = Field(default_factory=ModelRoutes)
-    aura: ModelRoutes = Field(default_factory=ModelRoutes)
 
 
 def local_models(value):

@@ -47,7 +47,6 @@ class SettingsView(SettingsEdit):
     session_hours: int
     secure: bool
     cascade_configured: bool
-    aura_configured: bool
     mcp_executor_enabled: bool
     provider_connections: int  # Legacy response field for deployment-supplied connections.
     mcp_connections: int
@@ -88,7 +87,7 @@ def platform_router(cfg, database, admin):
             time_zone=configured_zone(db, cfg.oidc_issuer), time_zones=zone_options(db),
             max_sessions=maximum, retention_days=retention, active_sessions=active_count(db, cfg),
             session_hours=cfg.session_hours, secure=cfg.secure,
-            cascade_configured=bool(cfg.upstreams_for('cascade')), aura_configured=bool(cfg.upstreams_for('aura')),
+            cascade_configured=bool(cfg.upstreams_for('cascade')),
             mcp_executor_enabled=cfg.mcp_executor_enabled,
             provider_connections=0, mcp_connections=db.scalar(select(func.count()).select_from(McpServer).where(
                 McpServer.issuer == cfg.oidc_issuer, McpServer.connection_ciphertext.is_not(None))))

@@ -5,7 +5,10 @@ cd "$(dirname "$0")/.."
 pc() { docker compose --env-file .env.pipeline -p omniduplex-pipecat -f docker-compose.pipecat.yml "$@"; }
 guard() {
   [ "${PIPECAT_ALLOW_CONCURRENT:-0}" = 1 ] && return
-  for p in omniduplex-stages:head omniduplex-unified:omni omniduplex-v2:aura omniduplex-e2e:minicpm; do
+  if [ -n "$(docker ps -q --filter label=com.docker.compose.project=omniduplex-v2)" ]; then
+    echo "Stop the retired omniduplex-v2 project or use separate GPUs." >&2; exit 1
+  fi
+  for p in omniduplex-stages:head omniduplex-unified:omni omniduplex-e2e:minicpm; do
     if [ -n "$(docker ps -q --filter label=com.docker.compose.project=${p%:*} --filter label=com.docker.compose.service=${p#*:})" ]; then
       echo "Stop ${p#*:} manually or use separate GPUs with PIPECAT_ALLOW_CONCURRENT=1." >&2; exit 1
     fi

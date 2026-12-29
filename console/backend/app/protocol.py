@@ -31,9 +31,10 @@ def validate_local_tts_style(value):
         from omniduplex_native.api_tts_profile import local_tts_supports_instructions
         if not local_tts_supports_instructions(NATIVE_TTS_MODEL):
             raise ValueError("unsupported_local_tts_instructions")
-AURA_MODEL = "aura"
+
+
 from .e2e_session import MODEL as E2E_MODEL, NATIVE_MODEL as E2E_NATIVE_MODEL
-NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2", E2E_MODEL: E2E_NATIVE_MODEL}
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, E2E_MODEL: E2E_NATIVE_MODEL}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
@@ -85,11 +86,11 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
         raise ValueError("unsupported_event")
     if kind == "session.update":
         session = event.get("session")
-        fields = SESSION_FIELDS | ({"max_response_output_tokens"} if model == AURA_MODEL else set())
+        fields = SESSION_FIELDS
         sdk_options = model == PUBLIC_MODEL and policy is not None and policy.sdk_options
         if sdk_options:
             fields = fields | {"input_modalities"}
-        extra_fields = EXTRA_FIELDS | ({"aura_history_turns", "aura_max_tool_rounds"} if model == AURA_MODEL else set())
+        extra_fields = EXTRA_FIELDS
         if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")

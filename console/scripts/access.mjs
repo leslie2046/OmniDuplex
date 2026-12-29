@@ -252,7 +252,7 @@ try {
   const inventoryResponse=await admin.request.get(origin+'/api/admin/inference/services')
   expect(inventoryResponse.status()).toBe(200)
   const inventory=await inventoryResponse.json()
-  expect(inventory.services.map(s=>s.id)).toEqual(['cascade','minicpm-o','aura'])
+  expect(inventory.services.map(s=>s.id)).toEqual(['cascade','minicpm-o'])
   const local=inventory.services.find(s=>s.id==='cascade')
   expect(local.configured).toBe(true)
   expect(local.gateway_supported).toBe(true)
@@ -261,11 +261,11 @@ try {
   await admin.goto(origin+'/services')
   await expect(admin.getByRole('heading',{name:'推理服务',exact:true})).toBeVisible()
   const cards=admin.locator('.inferenceGrid section')
-  await expect(cards.getByRole('heading',{level:2})).toHaveText(['全级联','端到端','AURA 2'])
+  await expect(cards.getByRole('heading',{level:2})).toHaveText(['全级联','端到端'])
   const details=cards.getByRole('link',{name:/服务详情$/})
-  await expect(details).toHaveCount(3)
-  await expect(details).toHaveText(['全级联','端到端','AURA 2'])
-  for(const [index,id] of ['cascade','minicpm-o','aura'].entries()){
+  await expect(details).toHaveCount(2)
+  await expect(details).toHaveText(['全级联','端到端'])
+  for(const [index,id] of ['cascade','minicpm-o'].entries()){
     await expect(details.nth(index)).toHaveAttribute('href','/services/'+id)
   }
   await details.first().click()

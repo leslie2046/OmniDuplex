@@ -57,12 +57,12 @@ class NodeAgentTests(unittest.TestCase):
                     token = node_agent.credential(root, project, scope)
                     self.assertEqual(token, node_agent.credential(root, project, scope))
                     if scope == "monitor":
-                        sampler = node_agent.monitor["Sampler"](project, "aura", 15)
+                        sampler = node_agent.monitor["Sampler"](project, "cascade_judge_9b", 15)
                         sampler.payload = json.dumps({"project": project, "native_readiness": {
                             "local_models": {"llm":"Qwen/Model-"+project}, "stages":[]}}).encode()
                         handler = node_agent.monitor["handler_for"](sampler, token)
                     else:
-                        journal = node_agent.control.Journal(root / project / scope, project, "aura")
+                        journal = node_agent.control.Journal(root / project / scope, project, "cascade_judge_9b")
                         handler = node_agent.control.handler(journal, token)
                     routes[project, scope] = handler
             tokens = {node_agent.credential(root, project, scope) for project, scope in routes}
@@ -91,7 +91,7 @@ class NodeAgentTests(unittest.TestCase):
                     self.assertEqual(request("two", "monitor/snapshot", reader)[0], 401)
                     self.assertEqual(request("one", "monitor/snapshot", writer)[0], 401)
                     self.assertEqual(request("one", "control/health", writer),
-                        (200,{"version":1,"profile":"aura","parallel_restart":False,"api_worker_restart":False}))
+                        (200,{"version":1,"profile":"cascade_judge_9b","parallel_restart":False,"api_worker_restart":False}))
                     self.assertEqual(request("one", "control/restart", reader, "POST")[0], 401)
                     self.assertEqual(request("two", "control/health", writer)[0], 401)
                     self.assertEqual(request("unknown", "monitor/snapshot", reader)[0], 404)
@@ -102,12 +102,12 @@ class NodeAgentTests(unittest.TestCase):
     def test_config_rejects_duplicate_unknown_and_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "config.yaml"
-            for raw in ('{"a":"cascade_judge_api"}', '{"a":"aura","a":"e2e"}', '{"../a":"aura"}', '{"a":"unknown"}', '[]'):
+            for raw in ('{"a":"cascade_judge_api"}', '{"a":"cascade_judge_9b","a":"e2e"}', '{"../a":"cascade_judge_9b"}', '{"a":"unknown"}', '[]'):
                 p.write_text(raw)
                 with self.assertRaises(ValueError):
                     node_agent.load_config(p)
-            p.write_text('{"a":"aura","b":"e2e"}')
-            self.assertEqual(node_agent.load_config(p), {"a": "aura", "b": "e2e"})
+            p.write_text('{"a":"cascade_judge_9b","b":"e2e"}')
+            self.assertEqual(node_agent.load_config(p), {"a": "cascade_judge_9b", "b": "e2e"})
 
     def test_shared_config(self):
         path = Path(__file__).resolve().parents[1] / "deploy/native/node-agent.shared.yaml"
@@ -117,9 +117,9 @@ class NodeAgentTests(unittest.TestCase):
         from pipeline_config import load_instances
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "instances.yaml"
-            path.write_text('{"local":{"profile":"aura","environment":{"GPU_ID":"1","OMNI_PORT":"8091"}}}')
+            path.write_text('{"local":{"profile":"cascade_judge_9b","environment":{"GPU_ID":"1","OMNI_PORT":"8091"}}}')
             self.assertEqual(load_instances(path)["local"]["environment"]["GPU_ID"], "1")
-            path.write_text('{"local":{"profile":"aura","environment":{"OMNI_LLM_API_RESOLVE_TOKEN":"secret"}}}')
+            path.write_text('{"local":{"profile":"cascade_judge_9b","environment":{"OMNI_LLM_API_RESOLVE_TOKEN":"secret"}}}')
             with self.assertRaises(ValueError):
                 load_instances(path)
 
@@ -198,7 +198,7 @@ class CapacityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);lock=root/'lock';lock.touch()
             token=node_agent.credential(root,'one','control')
-            journal=node_agent.control.Journal(root/'one'/'control','one','aura')
+            journal=node_agent.control.Journal(root/'one'/'control','one','cascade_judge_9b')
             fake=Mock()
             handler=node_agent.control.handler(journal,token,fake)
             with patch.object(node_agent.control,'MAINTENANCE_LOCK',lock),ThreadingHTTPServer(('127.0.0.1',0),handler) as server:

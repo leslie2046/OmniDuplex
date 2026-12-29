@@ -6,8 +6,8 @@ test('唯一新版 Gateway 路径与 Playground 显式诊断订阅',()=>{
     'wss://console.test/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp')
   expect(realtimeGatewayUrl('https://console.test','cascade',['performance','mcp','reasoning']).toString()).toBe(
     'wss://console.test/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning')
-  expect(realtimeGatewayUrl('http://localhost:8145','aura').toString()).toBe(
-    'ws://localhost:8145/v1/realtime?model=aura&protocol=od-v2')
+  expect(realtimeGatewayUrl('http://localhost:8145','minicpm-o').toString()).toBe(
+    'ws://localhost:8145/v1/realtime?model=minicpm-o&protocol=od-v2')
 })
 
 for(const textOnly of [true,false])for(const audio of [true,false])

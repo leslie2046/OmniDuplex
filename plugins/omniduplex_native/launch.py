@@ -13,7 +13,7 @@ def main():
     pipeline = config.get("pipeline") if isinstance(config, dict) else None
     # Internal identity inherited by Native engine core children. Explicitly
     # overwrite inherited values; no new operator-facing environment settings.
-    os.environ["_OD_OTEL_LOG_PIPELINE"] = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}.get(pipeline, "")
+    os.environ["_OD_OTEL_LOG_PIPELINE"] = {"omniduplex_cascade_judged": "cascade"}.get(pipeline, "")
     os.environ["_OD_OTEL_LOG_STAGE"] = stage_for(pipeline, sys.argv) or ""
     with stage_process_logs(pipeline, sys.argv):
         run_config(config)
@@ -40,14 +40,14 @@ def run_config(config):
         verify_startup()
         from omniduplex_native.cascade import register
         register()
-    elif pipeline not in ("minicpmo_4_5", "aura_omni"):
+    elif pipeline != "minicpmo_4_5":
         raise SystemExit("Unsupported unified profile: " + str(pipeline))
     if "--headless" in sys.argv and os.environ.get("OMNI_HEADLESS_PHASE_LOCK") == "1":
         from omniduplex_native.patch_headless_init import verify as verify_headless_init
         verify_headless_init()
     from vllm_omni.entrypoints.cli.main import main as upstream_main
     from omniduplex_native import otel_logs
-    component = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}.get(pipeline)
+    component = {"omniduplex_cascade_judged": "cascade"}.get(pipeline)
     logs = bool(component and "--headless" not in sys.argv and otel_logs.configure(component))
     if logs:
         otel_logs.emit(component, "runtime.started")

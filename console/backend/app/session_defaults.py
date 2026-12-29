@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 
-SUPPORTED_MODELS = {"cascade", "aura"}
+SUPPORTED_MODELS = {"cascade"}
 SEMANTIC_APP_POLICY = "semantic_interrupt"
 TEXT_POLICY = "omniduplex_text_overlap"
 SEMANTIC_WIRE_FIELD = "omniduplex_semantic_interrupt"
@@ -70,7 +70,7 @@ class ServiceSessionDefaults(BaseModel):
     def supported_for(self, model):
         if model not in SUPPORTED_MODELS:
             return False
-        return model != "aura" or (self.presence_penalty is None and self.repetition_penalty is None)
+        return True
 
 
 class SmartTurnParameters(BaseModel):
@@ -164,17 +164,13 @@ class DefaultsView(DefaultsEdit):
     semantic_interrupt_supported: bool = False
     local_asr_options_supported: bool | None = None
 
-    model: Literal["cascade", 'minicpm-o', 'aura']
+    model: Literal["cascade", 'minicpm-o']
 
 
 def native_fields(model):
-    prefix = "aura" if model == "aura" else "cascade"
-    top = {**TOP, "max_tokens": "max_response_output_tokens" if model == "aura" else "max_tokens"}
-    extra = {**EXTRA, "history_turns": prefix + "_history_turns",
-             "max_tool_rounds": prefix + "_max_tool_rounds"}
-    if model == "aura":
-        extra.pop("presence_penalty")
-        extra.pop("repetition_penalty")
+    top = {**TOP, "max_tokens": "max_tokens"}
+    extra = {**EXTRA, "history_turns": "cascade_history_turns",
+             "max_tool_rounds": "cascade_max_tool_rounds"}
     return top, extra
 
 
@@ -294,19 +290,6 @@ class SessionPolicy:
             # overlap override cannot suppress its semantic policy.
             if first and locked:
                 session.pop("overlap_policy", None)
-
-        # Normalize AURA public aliases before merging. Conflicting aliases are rejected.
-        if self.model == "aura":
-            extra = session.get("extra_body", {})
-            for obj, old, new in (
-                (session, "max_tokens", "max_response_output_tokens"),
-                (extra, "cascade_history_turns", "aura_history_turns"),
-                (extra, "cascade_max_tool_rounds", "aura_max_tool_rounds"),
-            ):
-                if old in obj:
-                    if new in obj:
-                        raise ValueError("conflicting_session_alias")
-                    obj[new] = obj.pop(old)
 
         def apply_fields(obj, mapping):
             for key, target in mapping.items():

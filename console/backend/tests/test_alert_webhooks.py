@@ -95,7 +95,7 @@ def test_robot_formats():
     import base64
     import json
     from app.alert_webhooks import prepare_request
-    payload={"version":1,"event_id":"42","service":"aura","subject":"node:talker","rule":"no_routable_replica","severity":"critical","transition":"resolved","created_at":"2026-12-14T00:00:00+00:00"}
+    payload={"version":1,"event_id":"42","service":"minicpm-o","subject":"node:talker","rule":"no_routable_replica","severity":"critical","transition":"resolved","created_at":"2026-12-14T00:00:00+00:00"}
     secret="robot-secret"
     endpoints={"wecom":"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
                "dingtalk":"https://oapi.dingtalk.com/robot/send?access_token=test",
@@ -135,11 +135,11 @@ def test_channel_controls(setup):
     engine=create_engine(setup.database_url.get_secret_value())
     start=now()-timedelta(minutes=20)
     path="/api/admin/inference/webhook-channels/ops"
-    body={"version":0,"enabled":False,"services":["aura"],"critical_only":True}
+    body={"version":0,"enabled":False,"services":["minicpm-o"],"critical_only":True}
     try:
         for i in range(2):
             at=start+timedelta(minutes=i)
-            persist(engine,setup,[],at,[observe("fixture","aura","node","container_abnormal","warning",True,at)])
+            persist(engine,setup,[],at,[observe("fixture","minicpm-o","node","container_abnormal","warning",True,at)])
         assert member.patch(path,json=body).status_code==403
         assert admin.patch(path,json={**body,"endpoint":"https://other.test"}).status_code==422
         assert admin.patch(path,json=body,headers={"x-csrf-token":"bad"}).status_code==403
@@ -152,7 +152,7 @@ def test_channel_controls(setup):
             assert db.scalar(select(InferenceAlertDelivery)).error_code=="channel_disabled"
         for i in range(2,4):
             at=start+timedelta(minutes=i)
-            persist(engine,setup,[],at,[observe("fixture","aura","node","container_abnormal","warning",False,at)])
+            persist(engine,setup,[],at,[observe("fixture","minicpm-o","node","container_abnormal","warning",False,at)])
         with Session(engine) as db:
             assert len(db.scalars(select(InferenceAlertDelivery)).all())==1
         setup.alert_webhooks={"ops":AlertWebhook(endpoint="https://other.test/alerts",signing_secret="a"*40)}

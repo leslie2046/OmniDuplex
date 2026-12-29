@@ -122,7 +122,7 @@ def deployment_settings():
     # Only these simple, single-line settings belong to the launcher.
     # Compose handles all other entries, including credentials and JSON.
     keys = {"CONSOLE_TAG", "CONSOLE_REGISTRY", "CONSOLE_OMNI_NETWORK",
-            "CONSOLE_AURA_HOST", "CONSOLE_PROVIDER_RESOLVER_HOST", "CONSOLE_E2E_NETWORK"}
+            "CONSOLE_PROVIDER_RESOLVER_HOST", "CONSOLE_E2E_NETWORK"}
     settings = {}
     if not ENV.is_file():
         return settings
@@ -232,8 +232,6 @@ def main():
             parser.error("Invalid or duplicate CONSOLE_E2E_NETWORK")
         env["CONSOLE_E2E_NETWORK"] = e2e_network
         base.extend(["-f", "deploy/console/e2e-network.yml"])
-    if enabled(settings, "CONSOLE_AURA_HOST"):
-        base.extend(["-f", "deploy/console/aura-host.yml"])
     if enabled(settings, "CONSOLE_PROVIDER_RESOLVER_HOST"):
         base.extend(["-f", "deploy/console/provider-resolver-host.yml"])
 

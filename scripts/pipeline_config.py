@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-PROFILES = {"cascade_judge_9b", "cascade_shared", "aura", "e2e"}
+PROFILES = {"cascade_judge_9b", "cascade_shared", "e2e"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 INSTANCE_KEYS = {
     "GPU_ID", "ASR_GPU_ID", "JUDGE_GPU_ID", "LLM_GPU_ID", "TALKER_GPU_ID",
@@ -40,6 +40,8 @@ def load_instances(path):
             if key not in INSTANCE_KEYS or not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_.:,/-]{1,128}", item):
                 raise ValueError("Invalid instance environment")
         instances[project] = {"profile": profile, "environment": env}
+    if not instances:
+        raise ValueError("No supported inference instances")
     return instances
 
 

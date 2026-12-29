@@ -10,7 +10,7 @@ import time
 from pipeline_config import load_instances
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = ("cascade", "cascade_judge_9b", "aura", "e2e")
+PROFILES = ("cascade", "cascade_judge_9b", "e2e")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MONITOR_LABEL = "io.omniduplex.stage-profile"
 PROJECT_LABEL = "com.docker.compose.project"

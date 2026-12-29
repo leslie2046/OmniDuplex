@@ -31,10 +31,9 @@ def sdk(client, model, name):
 
 def test_shared_capacity_and_lease_recovery(setup):
     setup.cascade_upstream = "ws://127.0.0.1:8090/v1/realtime"
-    setup.aura_upstream = "ws://127.0.0.1:8091/v1/realtime"
     admin = signin(setup, "owner")
     assert settings(admin, max_sessions=1).is_success
-    sockets = [sdk(admin, "cascade", "cascade"), sdk(admin, "aura", "aura")]
+    sockets = [sdk(admin, "cascade", "cascade"), sdk(admin, "cascade", "peer")]
     engines = [create_engine(setup.database_url.get_secret_value()) for _ in sockets]
     barrier = Barrier(2)
 
@@ -60,7 +59,7 @@ def test_shared_capacity_and_lease_recovery(setup):
                        .values(lease_until=now()-timedelta(seconds=1)))
         assert not renew(engines[0], winner)
         replacement = authorize(engines[other], setup, sockets[other])
-        assert replacement is not None and replacement.model != winner.model
+        assert replacement is not None and replacement.app_id != winner.app_id
         assert maintenance(engines[0], setup) == (1,0)
         finish(engines[0], winner, "client_closed")
         with Session(engines[0]) as db:

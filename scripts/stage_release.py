@@ -14,7 +14,7 @@ import stage_control as control
 
 RELEASE=re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}")
 IMAGE_ID=re.compile(r"sha256:[0-9a-f]{64}")
-PROFILES=("aura","cascade_judge_9b")
+PROFILES=("cascade_judge_9b",)
 TIMEOUT=2100
 
 

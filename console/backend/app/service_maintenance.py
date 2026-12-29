@@ -26,7 +26,7 @@ from .rolling_guard import require_no_rolling
 from .inference_runtime import API_WORKER_FIELDS, PROFILES, probe, service_replicas
 
 ROOT = "/api/admin/inference/maintenance"
-Service = Literal["cascade","aura","minicpm-o"]
+Service = Literal["cascade","minicpm-o"]
 
 
 def paused(db, cfg, service):

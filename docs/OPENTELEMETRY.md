@@ -35,7 +35,7 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
 
 ## 安全日志范围
 
-覆盖 Cascade/AURA Head、ASR/Judge/LLM/Talker/Code2Wav 原生 GPU Stage（AURA 无独立 Judge），以及已启用的 ASR、LLM、TTS API Worker。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，也不采集 GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
+覆盖 Cascade Head、ASR/Judge/LLM/Talker/Code2Wav 原生 GPU Stage，以及已启用的 ASR、LLM、TTS API Worker。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，也不采集 GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
 
 - 发送固定生命周期（启动入口、开始退出）、请求结束、Worker 满载，以及 Provider 请求、连接、返回结果及错误事件和 Native Stage/Head 已观测到的错误。正文始终是固定事件描述；细节在白名单结构化字段中。Provider 请求开始/结束是实际 HTTP 或 WebSocket 合成/识别/生成请求的生命周期，不代表每次都新建 TCP/WebSocket。适配器只有实际观测到 WebSocket 打开、复用、关闭或失败时才记相应连接事件。
 - `provider.error` / `provider.connection.failed` 提供实际供应商、模型、协议、阶段、HTTP 状态（仅收到时）、供应商错误码、错误类型及有界脱敏信息（仅已有且可安全公开时）。缺字段不是成功或失败的推断。GPU Stage 记录启动、同容器重启、退出，原固定失败码 `stage_nonzero_exit` / `stage_uncaught_error` 仍保留；`stage.error` / `runtime.error` 表示实际观测到的异常而非原始 traceback。进程启动不代表就绪，SIGKILL / 主机掉电无法补报。服务名保持固定。
@@ -174,7 +174,7 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
 | --- | --- |
 | `service_name` | index label：固定 Head、三个 API Worker、五个 GPU Stage 服务名 |
 | `severity_text` | structured metadata：INFO / WARN / ERROR |
-| `omniduplex_component` | structured metadata：区分 Head cascade/aura 及各组件 |
+| `omniduplex_component` | structured metadata：区分 Cascade Head 及各组件 |
 | `omniduplex_event`、`omniduplex_outcome` | 固定事件、终态结果 |
 | `omniduplex_stage`、`omniduplex_duration_ms`、`omniduplex_error_code` | 仅相应事件上有真实值；不是每条都包含 |
 | `omniduplex_provider`、`omniduplex_model`、`omniduplex_transport`、`omniduplex_phase` | structured metadata：实际供应商、模型、传输协议及阶段（可省略） |

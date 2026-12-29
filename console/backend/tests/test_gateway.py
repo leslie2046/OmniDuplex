@@ -38,10 +38,7 @@ def gateway(setup, monkeypatch, request):
     with serve(upstream, "127.0.0.1", 0) as server:
         port = server.socket.getsockname()[1]
         target = f"ws://127.0.0.1:{port}/v1/realtime"
-        if model == "aura":
-            setup.aura_upstream = target
-        else:
-            setup.cascade_upstream = target
+        setup.cascade_upstream = target
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -97,7 +94,7 @@ def assert_record(cfg, app_id, source, key_id=None, *, user_id=None):
         engine.dispose()
 
 
-@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_browser_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -110,7 +107,7 @@ def test_browser_stream(setup, gateway):
     with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
             url, headers=dict(headers, origin="https://other.test")):
         pytest.fail("foreign origin accepted")
-    other = "aura" if model == "cascade" else "cascade"
+    other = "minicpm-o"
     with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
             url + "?model=" + other, headers=headers.copy()):
         pytest.fail("ticket accepted for a model other than its owner's application")
@@ -123,7 +120,7 @@ def test_browser_stream(setup, gateway):
     assert_record(setup, app["id"], "browser", user_id=user_id)
 
 
-@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_sdk_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -134,8 +131,8 @@ def test_sdk_stream(setup, gateway):
     assert client.get(keys).json()[0]["last_used_at"] is None
     headers = {"authorization": "Bearer " + issued["secret"]}
     url = "/v1/realtime"
-    other = "aura" if model == "cascade" else "cascade"
-    for query in ("?model=cascade-local", "?model=cascade-api", f"?model={other}", f"?model={model}&model={model}", "?url=other"):
+    other = "minicpm-o"
+    for query in ("?model=cascade-local", "?model=cascade-api", "?model=aura", f"?model={other}", f"?model={model}&model={model}", "?url=other"):
         with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url + query, headers=headers.copy()):
             pytest.fail("invalid query accepted")
     with proxy.websocket_connect(url + "?model=" + model, headers=headers.copy()) as ws:
@@ -172,13 +169,10 @@ def test_session_restrictions(session):
         to_native(json.dumps({"type": "session.update", "session": session}))
 
 
-def test_aura_ticket_requires_its_own_upstream(setup):
+def test_removed_pipeline_cannot_create_app(setup):
     setup.cascade_upstream = "ws://127.0.0.1:8090/v1/realtime"
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "AURA", "model": "aura"}).json()
-    result = client.post("/v1/realtime/tickets", json={"app_id": app["id"]})
-    assert result.status_code == 503
-    assert result.json() == {"detail": "aura_unavailable"}
+    assert client.post("/api/me/apps", json={"name": "retired", "model": "aura"}).status_code == 422
 
 
 def test_session_log_scope_and_filters(setup):
@@ -220,7 +214,7 @@ def test_session_log_scope_and_filters(setup):
         engine.dispose()
 
 
-@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_application_defaults_relay_and_revocation(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -236,8 +230,8 @@ def test_application_defaults_relay_and_revocation(setup, gateway):
     assert version == app["version"] + 1
     issued = client.post(root + "/keys", json={"name": "sdk"}).json()
     headers = {"authorization": "Bearer " + issued["secret"]}
-    top_key = "max_response_output_tokens" if model == "aura" else "max_tokens"
-    prefix = "aura" if model == "aura" else "cascade"
+    top_key = "max_tokens"
+    prefix = "cascade"
 
     with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
         ws.send_json({"type": "session.update", "session": {
@@ -284,7 +278,7 @@ def test_application_defaults_relay_and_revocation(setup, gateway):
         assert_closed(ws)
 
 
-@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -313,12 +307,12 @@ def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
 
 
 @pytest.mark.parametrize("scope", ["service","instance"])
-@pytest.mark.parametrize("gateway", ["cascade","aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup,gateway,scope):
     proxy,model=gateway
     if scope=="instance":
         setup.inference_monitors={"node-a":InferenceMonitor(service=model,
-            profile="aura" if model=="aura" else "cascade_judge_9b",
+            profile="cascade_judge_9b",
             endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
             gateway_upstream=setup.upstream_for(model))}
     admin=signin(setup,"owner")
@@ -472,17 +466,16 @@ def test_app_smart_turn_save_relay_lock_and_legacy_roundtrip(setup, gateway):
         assert t["candidate_silence_ms"] == 700 and "completion_threshold" not in t
 
 
-@pytest.mark.parametrize("gateway", ["aura"], indirect=True)
-def test_new_smart_turn_options_are_not_offered_or_accepted_on_aura(setup, gateway):
+def test_new_smart_turn_options_are_not_offered_or_accepted_on_e2e(setup):
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "不确定能力", "model": "aura"}).json()
+    app = client.post("/api/me/apps", json={"name": "不确定能力", "model": "minicpm-o"}).json()
     root = "/api/me/apps/" + app["id"]
     initial = client.get(root + "/defaults").json()
     assert initial["smart_turn_presets"] is None
     assert initial["defaults"]["smart_turn"] is None
     response = client.patch(root + "/configuration", json={"version": initial["version"],
         "defaults": {"smart_turn": {"preset": "fast"}}})
-    assert response.status_code == 422 and response.json()["detail"] == "smart_turn_route_unsupported"
+    assert response.status_code == 422 and response.json()["detail"] == "unsupported_session_defaults"
 
 
 @pytest.mark.parametrize("gateway", ["cascade"], indirect=True)

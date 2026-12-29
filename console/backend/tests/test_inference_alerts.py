@@ -39,7 +39,7 @@ def test_alert_transitions(setup):
         assert step(8,False)==["firing","resolved"]
         with Session(engine) as db,db.begin():
             db.add(InferenceAlertEvent(issuer_ref=digest("other"),alert_key="a"*64,
-                service="aura",subject="foreign",rule="gpu_memory_high",severity="warning",
+                service="minicpm-o",subject="foreign",rule="gpu_memory_high",severity="warning",
                 transition="firing",created_at=now()))
         path="/api/admin/inference/alerts"
         assert member.get(path).status_code==403

@@ -45,7 +45,7 @@ class DirectSpeechTests(IsolatedAsyncioTestCase):
             self.grant.tts_binding = Box(model_id=model)
             self.grant.tts_profile = (Box(model_id=model), "xfyun_clone")
             self.assertEqual(capability(self.grant), mode)
-        self.grant.model = "aura"
+        self.grant.model = "minicpm-o"
         self.assertEqual(capability(self.grant), "disabled")
         with self.assertRaises(ValueError):
             native_event({"type":"turn.signal","event":"omniduplex.speech"})

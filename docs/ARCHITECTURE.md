@@ -23,7 +23,7 @@ Smart Turn、Overlap、Cancellation 和播放状态属于 Runtime 会话控制�
 
 - 原生优先：复用 vLLM-Omni Duplex Runtime、Orchestrator、Stage 调度、Plugin、Connector 和 Realtime API，不另建推理调度器。
 - 模型模块化：ASR、Judge、LLM、TTS 独立配置，按实际模型能力处理参数、模板、工具与流式边界。
-- 独立部署：共享级联、MiniCPM-o 端到端和 AURA 2 分别声明能力；不将不同 Pipeline 的模型、容量或隔离结果混为一谈。Native Master 整代重启仍需协调排空，不能视为无损热重启。
+- 独立部署：共享级联与 MiniCPM-o 端到端 分别声明能力；不将不同 Pipeline 的模型、容量或隔离结果混为一谈。Native Master 整代重启仍需协调排空，不能视为无损热重启。
 - 当前公共接入仍为 Console Gateway，Envoy 网关迁移不是现行架构；未来设计和开发、验收状态由 [Issue / Project](ROADMAP.md) 管理。
 
 架构图描述当前已实现功能，不代表所有模型、GPU、Provider 或并发条件均已验收；实际放行证据见 [验证规范](VALIDATION.md)。

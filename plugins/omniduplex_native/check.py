@@ -14,7 +14,6 @@ def main():
     assert [s.input_sources for s in stages] == [()] + [(i,) for i in range(len(stages)-1)]
     assert stages[1].model_arch == "Qwen3_5ForConditionalGeneration"
     assert stages[2].model_arch == "Qwen3ForCausalLM"
-    assert all("aura" not in str(s).lower() for s in stages)
     api_tts = build_pipeline(api_tts=True)
     assert not api_tts.get_validation_errors()
     assert [s.model_stage for s in api_tts.stages] == [*(s.model_stage for s in stages), "api_tts"]
@@ -25,17 +24,11 @@ def main():
     pcm = TTSOutputProcessor.materialize("check", StageEvent("check", PCMOutput(b"\x00\x40")))
     assert pcm.multimodal_output["audio"].tolist() == [0.5]
     register()
-    for key in ("minicpmo_4_5", "aura_omni", "omniduplex_cascade_judged"):
+    for key in ("minicpmo_4_5", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)
         assert p is not None and p.duplex_plugin, key
         assert not p.get_validation_errors(), key
         print(key, [(s.stage_id, s.model_stage, s.model_arch) for s in p.stages])
-    from vllm_omni.model_executor.models.aura_omni.duplex.plugin import AuraDuplexPlugin
-    from vllm_omni.model_executor.models.aura_omni.two_token_logits import AuraTwoTokenLogitsProcessor
-    aura = resolve_pipeline_config("aura_omni")
-    assert [s.model_stage for s in aura.stages] == ["asr", "aura", "qwen3_tts", "code2wav"]
-    assert not AuraDuplexPlugin.__abstractmethods__
-    assert callable(AuraTwoTokenLogitsProcessor)
     from omniduplex_native.cascade import CascadeDuplexPlugin
     assert not CascadeDuplexPlugin.__abstractmethods__, CascadeDuplexPlugin.__abstractmethods__
     from vllm.tool_parsers import ToolParserManager

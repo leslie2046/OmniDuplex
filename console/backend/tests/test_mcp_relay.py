@@ -19,7 +19,7 @@ from app.mcp_relay import McpRelay
 from tests.test_access import setup, signin, legacy_app
 
 
-@pytest.mark.parametrize("model", ["cascade", "aura"])
+@pytest.mark.parametrize("model", ["cascade"])
 def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     setup.mcp_executor_enabled = True
     async def discovery(connection, label):
@@ -108,10 +108,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
 
     with serve(upstream, "127.0.0.1", 0) as server:
         target = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
-        if model == "aura":
-            setup.aura_upstream = target
-        else:
-            setup.cascade_upstream = target
+        setup.cascade_upstream = target
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

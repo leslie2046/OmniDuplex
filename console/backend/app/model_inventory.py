@@ -26,9 +26,9 @@ class LocalInventoryReader:
         async with self.lock:
             cfg = self.cfg
             monitors = [(name, monitor) for name, monitor in cfg.inference_monitors.items()
-                        if monitor.gateway_upstream and monitor.service in ("cascade", "aura")]
-            cascade, managed, aura = cfg.upstreams_for("cascade"), cfg.api_upstreams(), cfg.upstreams_for("aura")
-            key = (cascade, managed, aura, tuple((name,m.gateway_upstream,m.endpoint,m.profile) for name,m in monitors))
+                        if monitor.gateway_upstream and monitor.service == "cascade"]
+            cascade, managed = cfg.upstreams_for("cascade"), cfg.api_upstreams()
+            key = (cascade, managed, tuple((name,m.gateway_upstream,m.endpoint,m.profile) for name,m in monitors))
             if key == self.key and monotonic() < self.expires:
                 return self.value
             async with httpx.AsyncClient(timeout=2, follow_redirects=False, trust_env=False) as client:
@@ -41,7 +41,6 @@ class LocalInventoryReader:
             self.value = LocalModelInventory(
                 cascade=ModelRoutes(local=common_models(cascade, found),
                                     managed=common_models(managed, found)),
-                aura=ModelRoutes(local=common_models(aura, found)),
             )
             self.key = key
             self.expires = monotonic() + 15

@@ -82,7 +82,7 @@ class HostLifecycleTests(unittest.TestCase):
             return "\n".join(s+"|False" for s in sorted(self.agent))
         if label.endswith("=" + self.project):
             if self.profile_mismatch:
-                return f"{self.project}|aura|0"
+                return f"{self.project}|unknown|0"
             return f"{self.project}|{mode}|{shared}" if self.running else ""
         raise AssertionError(args)
 

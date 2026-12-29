@@ -1,6 +1,6 @@
 # Pipecat Cascade (experimental)
 
-Independent deployment. The CPU gateway image is built on the separate pipecat branch of leslie2046/vllm-omni; no changes to the inference runtime or AURA/E2E branches. See https://github.com/leslie2046/vllm-omni/blob/pipecat/PIPECAT_BUILD.md. The
+Independent deployment. The CPU gateway image is built on the separate pipecat branch of leslie2046/vllm-omni; no changes to the inference runtime or native E2E branches. See https://github.com/leslie2046/vllm-omni/blob/pipecat/PIPECAT_BUILD.md. The
 gateway uses Pipecat 1.18.0's Silero VAD and local Smart Turn v3 analyzer APIs
 with a custom JSON WebSocket orchestration layer (not Pipecat's stock Pipeline).
 ASR is turn-based; LLM and TTS stream, TTS segments by punctuation or length.
@@ -10,7 +10,7 @@ No visual input. Tool execution reuses the existing WebUI Function/MCP registry.
 sh scripts/pipeline.sh init
 # edit cache, image, GPU and ROUTER URL as needed
 sh scripts/_pipecat.sh prepare
-# manually stop AURA/MiniCPM if sharing GPU
+# manually stop other GPU workloads if sharing GPU
 sh scripts/_pipecat.sh start
 sh scripts/_pipecat.sh smoke
 ```
