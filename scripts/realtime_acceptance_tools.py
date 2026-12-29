@@ -16,6 +16,8 @@ TOOL_NAME = "od_acceptance_probe"
 MAX_ARGUMENTS = 4096
 NEUTRAL_EVENTS = frozenset({"session.stats", "turn.event", "rate_limits.updated",
                             "duplex.session.stats", "duplex.turn.event", "input_audio_buffer.processed"})
+TEXT_DECISIONS = frozenset(("text_judging", "text_released", "text_listen",
+                            "text_cancelled", "text_fallback", "text_interrupt", "text_queued"))
 KEY = "challenge"
 TOOL_SCHEMA = {
     "type": "function",
@@ -85,7 +87,7 @@ class Round:
     function-call ledger. Only the final continuation may contain text.
     """
 
-    def __init__(self, api, session, runner, user, challenge, *, proof=None):
+    def __init__(self, api, session, runner, user, challenge, *, proof=None, decisions=None):
         self.api, self.s, self.runner = api, session, runner
         self.user, self.challenge, self.proof = user, challenge, proof
         self.rid = None
@@ -95,6 +97,51 @@ class Round:
         self.user_done = False
         self.complete = False
         self.call_id = None
+        self.text_decisions = decisions if decisions is not None else {}
+        self.text_judging = False
+        self.text_released = False
+        self.semantic = api.obj(session.session_readback).get("overlap_policy") == "semantic_interrupt"
+
+    def _text_decision(self, event):
+        """Fresh manual user turn may have the final RJ gate before tool output.
+
+        A function_call_output continuation is not a fresh user turn. Never
+        classify a real negative, fallback, cancellation or foreign event as
+        harmless statistics, and accept only the unambiguous idle YES path.
+        """
+        a = self.api
+        reason = event.get("reason")
+        label = reason if isinstance(reason, str) and reason in TEXT_DECISIONS else "other"
+        self.text_decisions[label] = self.text_decisions.get(label, 0) + 1
+        a.require(self.proof is None and self.rid is None and not self.complete,
+                  "unexpected_tool_text_decision_phase")
+        meta = a.obj(event.get("metadata"))
+        a.require(event.get("session_id") == self.s.session_id
+                  and meta.get("session_id", self.s.session_id) == self.s.session_id
+                  and meta.get("input_item_id") == self.user
+                  and event.get("input_item_id", self.user) == self.user
+                  and "response_id" in meta and meta["response_id"] is None
+                  and event.get("response_id") is None
+                  and "ignored_input_item_ids" not in meta,
+                  "foreign_tool_text_decision")
+        a.require(self.semantic and event.get("policy") == "semantic_interrupt"
+                  and event.get("action") == "listen"
+                  and all(key not in meta or meta[key] == event.get(key)
+                          for key in ("policy", "epoch", "action", "reason")),
+                  "tool_text_decision_contract")
+        if reason == "text_judging":
+            a.require(not self.text_judging and not self.text_released,
+                      "tool_text_decision_order")
+            self.text_judging = True
+        else:
+            a.require(self.text_judging and not self.text_released,
+                      "tool_text_decision_order")
+            a.require(reason != "text_listen", "tool_input_ignored")
+            a.require(reason != "text_cancelled", "tool_input_cancelled")
+            a.require(reason != "text_fallback", "tool_judge_unconfirmed", blocked=True)
+            a.require(reason == "text_released", "unexpected_tool_text_decision")
+            self.text_released = True
+        return False
 
     def _scope(self, event):
         api = self.api
@@ -173,6 +220,8 @@ class Round:
     def accept(self, event):
         a = self.api
         kind = event["type"]
+        if kind == "overlap.decision":
+            return self._text_decision(event)
         self._scope(event)
         a.require(kind not in a.AUDIO_EVENTS and not kind.startswith("console.mcp."),
                   "unexpected_audio" if kind in a.AUDIO_EVENTS else "unexpected_tool")
@@ -198,6 +247,9 @@ class Round:
             return False
         found = a.response_id(event)
         if kind == "response.created":
+            if self.proof is None and (self.semantic or self.text_judging):
+                a.require(self.text_judging and self.text_released,
+                          "tool_text_decision_order")
             a.require(self.rid is None and found is not None and found not in self.runner.responses,
                       "duplicate_or_invalid_tool_response")
             value = a.obj(event.get("response"))
@@ -345,7 +397,8 @@ async def run_function_call(runner, ev, api):
         while True:
             event = await s.receive()
             kind = event["type"]
-            api.require(api.no_tool(event) and kind not in api.AUDIO_EVENTS and not kind.startswith("response."),
+            api.require(api.no_tool(event) and kind not in api.AUDIO_EVENTS
+                        and not kind.startswith("response.") and kind != "overlap.decision",
                         "response_before_input_ack")
             if kind in ("conversation.item.added", "conversation.item.done"):
                 item = api.obj(event.get("item"))
@@ -358,7 +411,9 @@ async def run_function_call(runner, ev, api):
         s.phase = "tool_response"
         runner.budget.response_create()
         await s.send("response.create")
-        first = Round(api, s, runner, user, challenge)
+        decisions = {"initial": {}, "continuation": {}}
+        ev.checks["tool_text_decisions"] = decisions
+        first = Round(api, s, runner, user, challenge, decisions=decisions["initial"])
         while not first.accept(await s.receive()):
             pass
         ev.turns.append({"session_ref": runner.anonymous(s.session_id),
@@ -410,7 +465,8 @@ async def run_function_call(runner, ev, api):
         s.phase = "tool_continuation"
         runner.budget.response_create()
         await s.send("response.create")
-        final = Round(api, s, runner, user, challenge, proof=proof)
+        final = Round(api, s, runner, user, challenge, proof=proof,
+                      decisions=decisions["continuation"])
         final.user_done = first.user_done
         while not final.accept(await s.receive()):
             pass

@@ -24,8 +24,12 @@ from realtime_acceptance_tools import TOOL_NAME, TOOL_SCHEMA, run_function_call
 
 class Fixture:
     """One session with phase-driven typed fixture, no inference or transport."""
-    def __init__(self, *, fault=None, pinned=None):
+    def __init__(self, *, fault=None, pinned=None, semantic=False):
         self.fault, self.pinned = fault, pinned
+        self.semantic = semantic or (fault or "").startswith("judge_")
+        self.session_readback = {"overlap_policy":"semantic_interrupt" if self.semantic else "barge_in_on_speech"}
+        if fault == "judge_wrong_policy":
+            self.session_readback["overlap_policy"] = "listen_only"
         self.key = "ordinary-test-key"
         self.tool_key = "dedicated-tool-key"
         self.budget = api.Budget(2, 1)
@@ -82,6 +86,25 @@ class Fixture:
             wire = frame.to_realtime()
             self.emit(wire.pop("type"), **wire)
 
+    def decision(self, reason, *, user=None, sid=None, old=None, action="listen", policy="semantic_interrupt"):
+        sid = self.session_id if sid is None else sid
+        meta = {"type":"overlap.decision","session_id":sid,"epoch":0,"policy":policy,
+                "action":action,"reason":reason,"input_item_id":self.user if user is None else user,
+                "response_id":old}
+        if self.fault == "judge_conflicting_meta" and reason == "text_judging":
+            meta["reason"] = "text_listen"
+        if self.fault == "judge_ignored_group" and reason == "text_judging":
+            meta["ignored_input_item_ids"] = ["foreign-private-input"]
+        if self.pinned is not None:
+            # Actual pinned wire type preserves the same public metadata and
+            # session fields as Native's overlap producer.
+            wire = self.pinned.OverlapDecision(session_id=sid,epoch=0,policy=policy,
+                    action=action,reason=reason,details=meta).to_realtime()
+            self.emit(wire.pop("type"),**wire)
+        else:
+            self.emit("overlap.decision",session_id=sid,epoch=0,policy=policy,
+                      action=action,reason=reason,metadata=meta)
+
     async def send(self, kind, **fields):
         self.uploads.append({"type": kind, **fields})
         if self.pinned is not None:
@@ -100,6 +123,13 @@ class Fixture:
                 else:
                     self.emit("conversation.item.added", item=item)
                     self.emit("conversation.item.done", item={**item, "status":"completed"})
+                if self.fault == "judge_before_create":
+                    # Emit before the item acknowledgement so it cannot be
+                    # accidentally consumed as the manual response preface.
+                    queued = [self.queue.get_nowait() for _ in range(self.queue.qsize())]
+                    self.decision("text_judging")
+                    for event in queued:
+                        self.queue.put_nowait(event)
             else:
                 self.output_attempts += 1
                 self.result = item
@@ -129,6 +159,34 @@ class Fixture:
                 self.emit_final()
 
     def emit_call(self):
+        if self.semantic:
+            fault = self.fault
+            if fault == "judge_missing_judging":
+                self.decision("text_released")
+            elif fault == "judge_no_decisions":
+                pass
+            else:
+                self.decision("text_judging",
+                    user="foreign-private-input" if fault=="judge_foreign" else None,
+                    sid="foreign-private-session" if fault=="judge_foreign_session" else None,
+                    old="foreign-private-response" if fault=="judge_old" else None,
+                    action="barge_in" if fault=="judge_action" else "listen")
+                if fault == "judge_duplicate":
+                    self.decision("text_judging")
+                if fault == "judge_ignore":
+                    self.decision("text_listen")
+                    return
+                if fault == "judge_cancel":
+                    self.decision("text_cancelled")
+                    return
+                if fault == "judge_fallback":
+                    self.decision("text_fallback")
+                if fault == "judge_unknown":
+                    self.decision("PRIVATE_UNRECOGNIZED_REASON")
+                if fault != "judge_missing_release":
+                    self.decision("text_released")
+                if fault == "judge_duplicate_release":
+                    self.decision("text_released")
         args = json.dumps({"challenge": self.challenge}, separators=(",", ":"))
         if self.fault == "wrong_arguments":
             args = '{"challenge":"invalid"}'
@@ -147,6 +205,8 @@ class Fixture:
         item = dict(id=self.tool_item, type="function_call", call_id=self.call,
                     name=name, arguments=args, status="completed")
         self.emit("response.created", response={"id": rid, "status": "in_progress", "output": []})
+        if self.fault == "judge_late":
+            self.decision("text_judging")
         self.emit("conversation.item.added", item=item)
         self.emit("response.output_item.added", response_id=rid, item=item, output_index=0)
         self.emit("response.function_call_arguments.delta", response_id=rid, item_id=self.tool_item,
@@ -170,6 +230,8 @@ class Fixture:
                       call_id=self.call, delta="late")
 
     def emit_final(self):
+        if self.fault == "judge_continuation":
+            self.decision("text_judging")
         rid = "fixture-tool-response" if self.fault == "reused_response" else "fixture-final-response"
         text = "wrong" if self.fault == "wrong_answer" else self.proof
         if self.pinned is not None:
@@ -246,11 +308,11 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((f.output_attempts, f.n), (1, generations))
                 self.assertEqual(f.budget.turns, 2)  # reserved before result send
 
-    async def _run_real_runner(self, *, fault=None, readback=True):
+    async def _run_real_runner(self, *, fault=None, readback=True, semantic=False):
         from websockets.asyncio.server import serve
         from websockets.exceptions import ConnectionClosed
 
-        fixture = Fixture(fault=fault)
+        fixture = Fixture(fault=fault,semantic=semantic)
         closed = []
 
         async def receive_client(ws):
@@ -271,7 +333,7 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                         session = event["session"]
                         if session["tools"] != [TOOL_SCHEMA] or session["output_modalities"] != ["text"]:
                             raise AssertionError("invalid_tool_configuration")
-                        ack = {**session, "id": fixture.session_id}
+                        ack = {**session, **fixture.session_readback, "id": fixture.session_id}
                         if not readback:
                             ack["tools"] = []
                         fixture.emit("session.created", session=ack)
@@ -325,6 +387,52 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(report["actual_turn_send_attempts"], 2)
                 self.assertEqual(report["actual_response_create_attempts"], 1)
 
+    async def test_actual_loopback_semantic_preface_and_strict_negative_cases(self):
+        code, report, f, closed = await self._run_real_runner(semantic=True)
+        self.assertEqual((code,report["status"],f.n,f.output_attempts,closed),(0,"PASS",2,1,[True]),report)
+        self.assertEqual(report["cases"][0]["checks"]["tool_text_decisions"],
+                         {"initial":{"text_judging":1,"text_released":1},"continuation":{}})
+        for fault, verdict, reason, creates, outputs in (
+            ("judge_foreign","FAIL","foreign_tool_text_decision",1,0),
+            ("judge_foreign_session","FAIL","foreign_tool_text_decision",1,0),
+            ("judge_old","FAIL","foreign_tool_text_decision",1,0),
+            ("judge_action","FAIL","tool_text_decision_contract",1,0),
+            ("judge_wrong_policy","FAIL","tool_text_decision_contract",1,0),
+            ("judge_conflicting_meta","FAIL","tool_text_decision_contract",1,0),
+            ("judge_ignored_group","FAIL","foreign_tool_text_decision",1,0),
+            ("judge_duplicate","FAIL","tool_text_decision_order",1,0),
+            ("judge_duplicate_release","FAIL","tool_text_decision_order",1,0),
+            ("judge_missing_judging","FAIL","tool_text_decision_order",1,0),
+            ("judge_missing_release","FAIL","tool_text_decision_order",1,0),
+            ("judge_no_decisions","FAIL","tool_text_decision_order",1,0),
+            ("judge_ignore","FAIL","tool_input_ignored",1,0),
+            ("judge_cancel","FAIL","tool_input_cancelled",1,0),
+            ("judge_fallback","BLOCKED","tool_judge_unconfirmed",1,0),
+            ("judge_unknown","FAIL","unexpected_tool_text_decision",1,0),
+            ("judge_late","FAIL","unexpected_tool_text_decision_phase",1,0),
+            ("judge_before_create","FAIL","response_before_input_ack",0,0),
+            ("judge_continuation","FAIL","unexpected_tool_text_decision_phase",2,1),
+        ):
+            with self.subTest(fault=fault):
+                code, report, f, closed = await self._run_real_runner(fault=fault)
+                c = report["cases"][0]
+                self.assertEqual((code,report["status"],c["reason"],f.n,f.output_attempts,closed),
+                                 (2 if verdict=="BLOCKED" else 1,verdict,reason,creates,outputs,[True]),report)
+                self.assertEqual(c["attempts"]["response_creates"],creates)
+                self.assertEqual(c["attempts"]["graceful_close_acks"],1)
+                if fault in ("judge_ignore","judge_cancel","judge_fallback","judge_unknown"):
+                    category={"judge_ignore":"text_listen","judge_cancel":"text_cancelled",
+                              "judge_fallback":"text_fallback","judge_unknown":"other"}[fault]
+                    self.assertEqual(c["checks"]["tool_text_decisions"]["initial"],
+                                     {"text_judging":1,category:1})
+                for private in ("PRIVATE_UNRECOGNIZED_REASON","foreign-private-input","foreign-private-session","foreign-private-response",f.challenge,f.user):
+                    if private:
+                        self.assertNotIn(private,json.dumps(report))
+        # A valid RJ gate must not make an actual bad function call pass.
+        code, report, f, _ = await self._run_real_runner(semantic=True,fault="wrong_arguments")
+        self.assertEqual((code,report["cases"][0]["reason"],f.output_attempts),
+                         (1,"tool_arguments_mismatch",0))
+
     async def test_actual_pinned_producer_to_gateway_policy_to_parser(self):
         root = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
         if not root:
@@ -342,11 +450,12 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             RealtimeInputDefaults=lambda: Box(input_audio_format="pcm16",input_sample_rate_hz=16000,
                                                output_audio_format="pcm16",output_sample_rate_hz=24000))
         for fault in (None, "placeholder"):
-            with self.subTest(fault=fault):
-                f, ev = Fixture(fault=fault, pinned=projector), api.Evidence()
-                await asyncio.wait_for(run_function_call(f, ev, api), 3)
-                self.assertTrue(ev.checks["continuation_exact_code"])
-                self.assertEqual((f.output_attempts, f.n), (1,2))
+            for semantic in (False,True):
+                with self.subTest(fault=fault,semantic=semantic):
+                    f, ev = Fixture(fault=fault,pinned=projector,semantic=semantic), api.Evidence()
+                    await asyncio.wait_for(run_function_call(f, ev, api), 3)
+                    self.assertTrue(ev.checks["continuation_exact_code"])
+                    self.assertEqual((f.output_attempts, f.n), (1,2))
 
 
 if __name__ == "__main__":
