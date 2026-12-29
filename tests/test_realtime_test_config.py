@@ -35,7 +35,8 @@ def install_copy(root):
     for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py",
                      "realtime_acceptance_voice.py", "realtime_acceptance_tools.py",
                      "realtime_acceptance_interrupt.py", "realtime_acceptance_recovery.py",
-                     "realtime_acceptance_playback.py","realtime_acceptance_aggregate.py", "realtime_acceptance_cancel.py",
+                     "realtime_acceptance_playback.py","realtime_acceptance_aggregate.py",
+                     "realtime_acceptance_judges.py","realtime_acceptance_judge_offline.py", "realtime_acceptance_cancel.py",
                      "realtime_acceptance_fixture.py","realtime_paced_tts_fixture.py",
                      "realtime_acceptance_r01.py","realtime_r01_provider_fixture.py","realtime_acceptance_faults.py"):
         shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
@@ -367,8 +368,8 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(code,0,err)
                 report=json.loads(out)
                 self.assertEqual(report["status"],"PLANNED")
-                self.assertEqual((report["planned_turns"],report["max_turns"]),(27,27))
-                self.assertEqual((report["planned_connections"],report["max_connections"]),(43,43))
+                self.assertEqual((report["planned_turns"],report["max_turns"]),(33,33))
+                self.assertEqual((report["planned_connections"],report["max_connections"]),(47,47))
                 self.assertEqual(report["actual_connection_attempts"],0)
                 self.assertEqual(fixture.connections,0)
                 self.assertNotIn(KEY,out+err)
@@ -384,7 +385,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 common=(f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
                         "OD_ACCEPTANCE_SUITE=all\nOD_ACCEPTANCE_MAX_TURNS=auto\n"
                         "OD_ACCEPTANCE_MAX_CONNECTIONS=auto\n")
-                for capacity,expected in ((10,53),(17,None)):
+                for capacity,expected in ((10,57),(17,None)):
                     write_env(root,common+f"OD_ACCEPTANCE_EXPECT_CAPACITY={capacity}\n")
                     code,out,err=await self.child(root,"realtime-acceptance.py")
                     report=json.loads(out)
@@ -394,7 +395,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(code,0,(out,err))
                         self.assertEqual(report["status"],"PLANNED")
-                        self.assertEqual((report["planned_turns"],report["max_turns"]),(27,27))
+                        self.assertEqual((report["planned_turns"],report["max_turns"]),(33,33))
                         self.assertEqual((report["planned_connections"],report["max_connections"]),(expected,expected))
                     self.assertNotIn(KEY,out+err)
                 self.assertEqual(fixture.connections,0)
@@ -416,9 +417,10 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             cases={c["id"]:c for c in report["cases"]}
             for cid in ("P01","P03","C02","R02","T01","T02","C01","C03","P02"):
                 self.assertEqual(cases[cid]["status"],"PASS",cases[cid])
-            for cid in ("V04","R01"):
+            for cid in ("V04","R01","J04"):
                 self.assertEqual(cases[cid]["status"],"BLOCKED")
             self.assertEqual(report["status"],"BLOCKED")
+            self.assertEqual([r["status"] for r in report["offline_cases"] if r["id"].startswith("J")],["BLOCKED"]*3)
             self.assertEqual(fixture.requests,10)
             self.assertEqual(fixture.audio_frames,0)
             self.assertNotIn(KEY,json.dumps(report)+out+err)

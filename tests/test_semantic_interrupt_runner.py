@@ -229,6 +229,9 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         kind, data = await asyncio.wait_for(self.ready.get(), 2)
         self.assertEqual(kind, "semantic_text_verdict")
         self.stage.submit.assert_awaited_once()
+        self.assertIsNone(self.bridge.early_port)
+        self.assertIsNone(self.bridge.early)
+        self.assertIn("auxiliary-semantic-text-", self.stage.submit.await_args.args[0].context.request_id)
         self.runner.plugin.semantic_judge_prompt.assert_called_once_with(
             "下一问😊", ({"role": "user", "content": "下一问😊"},))
         if drained:
@@ -548,6 +551,9 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, ["input.committed", ("cancel", "resp-old"), "input.transcribed",
                                        ("llm", {"type": "semantic_interrupt", "realtime_item_id": "speech-1"})])
         self.assertEqual(self.stage.submit.await_count, 2)
+        self.assertEqual([call.args[0].context.stage_id for call in self.stage.submit.await_args_list], [0,1])
+        self.assertIsNone(self.bridge.early_port)
+        self.assertIsNone(self.bridge.early)
         self.assertEqual(len(self.preflight_events),1)
         event=self.preflight_events[0]
         self.assertEqual(event["input_item_id"],"speech-1")
@@ -565,6 +571,8 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, ["input.committed", {"action": "listen", "reason": "semantic_interrupt_restore",
                                                            "input_item_id": "speech-1", "response_id": "resp-old"}])
         self.helper.commit_audio_input.assert_not_called()
+        self.assertEqual([call.args[0].context.stage_id for call in self.stage.submit.await_args_list], [0,1])
+        self.assertIsNone(self.bridge.early_port)
         self.runner._start_append.assert_not_called()
         self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)

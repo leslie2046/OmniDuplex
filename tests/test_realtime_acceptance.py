@@ -385,8 +385,8 @@ class ContractTests(unittest.TestCase):
         args=args_for("--suite","all","--expect-capacity","5","--max-turns","auto",
                       "--max-connections","auto","--timeout","60","--global-timeout","300")
         cases,turns,conns=runner.prepare(args)
-        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(27,43,27,43))
-        self.assertEqual(cases[-3:],("R01","V04","P02"))
+        self.assertEqual((turns,conns,args.max_turns,args.max_connections),(33,47,33,47))
+        self.assertEqual(cases[-4:],("R01","J04","V04","P02"))
         self.assertEqual(runner.report_base(args,cases,turns,conns)["profile"],"cascade-unified")
         with self.assertRaises(runner.PlanOverBudget):
             runner.prepare(args_for("--suite","all","--expect-capacity","5",
@@ -398,7 +398,7 @@ class ContractTests(unittest.TestCase):
             runner.prepare(args_for("--suite","smoke","--max-turns","auto"))
 
     def test_unified_capacity_ten_and_hard_bounds(self):
-        for n,parallel,turns,connections in ((8,2,27,49),(10,2,27,53),(16,8,33,71)):
+        for n,parallel,turns,connections in ((8,2,33,53),(10,2,33,57),(16,8,39,75)):
             with self.subTest(n=n,parallel=parallel):
                 args=args_for("--suite","all","--expect-capacity",str(n),"--parallel",str(parallel),
                               "--max-turns","auto","--max-connections","auto")
@@ -414,7 +414,7 @@ class ContractTests(unittest.TestCase):
                 runner.prepare(args)
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","all","--expect-capacity","16","--max-turns","auto",
-                                    "--max-connections","72"))
+                                    "--max-connections","76"))
         with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
             runner.prepare(args_for("--suite","smoke","--max-connections","65"))
 
@@ -687,11 +687,12 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(row["reason"],"c03_cancel_ack_not_observed")
 
     async def test_c03_unified_evidence_gap_cleanly_continues_but_not_pass(self):
-        from scripts import realtime_acceptance_aggregate as aggregate
+        from scripts import realtime_acceptance_aggregate as aggregate, realtime_acceptance_judge_offline as judges
         f=Fixture(full_protocol=True,capacity=3,fault="c03_serialized")
         offline={"id":"R01","status":"PASS","tests_run":3,"real_provider_verified":False,
                  "reason":"isolated_fixture_assertions_passed"}
-        with patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)):
+        with (patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)),
+              patch.object(judges,"run_judges",AsyncMock(return_value=[]))):
             code,report=await self.run_fixture(f,"--suite","all","--expect-capacity","3",
                 "--timeout","60","--global-timeout","120","--max-turns","auto","--max-connections","auto",
                 voice_keys={"voice":"","streaming":"","batch":"","interrupt":""})
@@ -705,11 +706,12 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.requests,9)
 
     async def test_unified_aggregate_capacity_and_pending_are_not_false_pass(self):
-        from scripts import realtime_acceptance_aggregate as aggregate
+        from scripts import realtime_acceptance_aggregate as aggregate, realtime_acceptance_judge_offline as judges
         f=Fixture(full_protocol=True,capacity=3)
         offline={"id":"R01","status":"PASS","tests_run":3,"real_provider_verified":False,
                  "reason":"isolated_fixture_assertions_passed"}
-        with patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)):
+        with (patch.object(aggregate,"run_r01_offline",AsyncMock(return_value=offline)),
+              patch.object(judges,"run_judges",AsyncMock(return_value=[]))):
             code,report=await self.run_fixture(f,"--suite","all","--expect-capacity","3",
                 "--timeout","60","--global-timeout","120","--max-turns","auto","--max-connections","auto",
                 voice_keys={"voice":"","streaming":"","batch":"","interrupt":""})
