@@ -45,16 +45,17 @@ class PlaybackWatch:
     pending_since: float | None
     last_progress: float | None = None
     acked_played: int = 0
+    terminal_completed: bool = False
 
     def deadline(self, input_deadline, *, generating):
-        if self.sent <= self.played and not generating:
+        if self.sent <= self.acked_played and not generating:
             return input_deadline
         if self.last_progress is not None:
             # Catching up with the currently sent chunk while generation is
             # still active is not a final playback ACK. Real progress still
             # protects this same response across its next audio packet.
             return max(input_deadline, self.last_progress + PROTECTION_SECONDS)
-        if self.sent <= self.played:
+        if self.sent <= self.acked_played:
             return input_deadline
         # Only a validated advancing ACK can break the original absolute
         # grace. New output, repeated ACKs and zero-played snapshots cannot.
@@ -73,6 +74,7 @@ class InputIdle:
     playback: dict[str, PlaybackWatch] = field(default_factory=dict)
     cleared: deque = field(default_factory=lambda: deque(maxlen=64))
     epoch: int | None = None
+    last_playback_end: float | None = None
 
     def touch(self, now):
         self.last_input = now
@@ -81,15 +83,18 @@ class InputIdle:
         if self.timeout == 0:
             return None
         input_deadline = self.last_input + self.timeout
-        if now < input_deadline:
-            return input_deadline - now
-        # Generation alone still has the old absolute bounded grace.
-        deadline = input_deadline + PROTECTION_SECONDS if self.active else input_deadline
+        idle_deadline = max(input_deadline, self.last_playback_end + self.timeout
+                            if self.last_playback_end is not None else input_deadline)
+        if now < idle_deadline:
+            return idle_deadline - now
+        # Completion of an independent response does not expand another
+        # response's generation/no-progress budget.
+        deadline = max(idle_deadline, input_deadline + PROTECTION_SECONDS if self.active else input_deadline)
         for rid, watch in self.playback.items():
             deadline = max(deadline, watch.deadline(input_deadline, generating=rid in self.active))
         # Recheck changing server-side generation/playback state promptly.
         remaining = max(0.0, deadline - now)
-        return min(1.0, remaining) if deadline > input_deadline else remaining
+        return min(1.0, remaining) if deadline > idle_deadline else remaining
 
     def _advance_epoch(self, epoch):
         if epoch is None:
@@ -108,16 +113,32 @@ class InputIdle:
         self.epoch = epoch
         return True
 
-    def response(self, event_type, response_id, epoch=None):
+    def response(self, event_type, response_id, epoch=None, *, now=None, completed=False):
         if not isinstance(response_id, str) or not response_id or not self._advance_epoch(epoch):
             return
         if event_type == "response.created" and response_id not in self.cleared:
             self.active.setdefault(response_id, epoch)
         elif event_type == "response.done":
-            self.active.pop(response_id, None)
             watch = self.playback.get(response_id)
-            if watch is not None and watch.sent <= watch.played:
-                self.playback.pop(response_id, None)
+            if response_id in self.active and watch is not None:
+                watch.terminal_completed = completed
+                if watch.acked_played >= watch.sent:
+                    self._finish_playback(response_id, watch, now)
+            self.active.pop(response_id, None)
+
+    def _finish_playback(self, response_id, watch, now, *, alive=None):
+        # Only a naturally completed response and its validated full ACK
+        # establish a new idle origin, at the later of the two observations.
+        # Never let a late ACK or terminal resurrect an expired session.
+        if (watch.terminal_completed and watch.sent > 0 and now is not None
+                and watch.last_progress is not None
+                and now < watch.last_progress + PROTECTION_SECONDS
+                and (self.remaining(now) != 0 if alive is None else alive)):
+            self.last_playback_end = (now if self.last_playback_end is None
+                                      else max(self.last_playback_end, now))
+        self.playback.pop(response_id, None)
+        if response_id not in self.cleared:
+            self.cleared.append(response_id)
 
     def _clear(self, response_id):
         if isinstance(response_id, str) and (response_id in self.active or response_id in self.playback):
@@ -145,7 +166,7 @@ class InputIdle:
         if watch is None:
             if not sent:
                 return
-            watch = PlaybackWatch(epoch, sent, played, committed, now if sent > played else None)
+            watch = PlaybackWatch(epoch, sent, played, committed, now if sent else None)
             self.playback[response_id] = watch
             if response_id in self.active:
                 self.active[response_id] = epoch
@@ -153,12 +174,10 @@ class InputIdle:
         if sent < watch.sent or played < watch.played or committed < watch.committed:
             return
         watch.sent, watch.played, watch.committed = cursor
-        if watch.pending_since is None and sent > played:
+        if watch.pending_since is None and sent > watch.acked_played:
             watch.pending_since = now
         # Output/terminal snapshots reflect ledger state, never renew progress
         # or restart the initial no-ACK window even across PCM chunks.
-        if sent <= played and response_id not in self.active:
-            self.playback.pop(response_id, None)
 
     def _ack(self, details, now):
         if not self.ack_only or not isinstance(details, Mapping):
@@ -190,15 +209,20 @@ class InputIdle:
         if (raw_played != played or raw_committed != committed
                 or played < watch.played or committed < watch.committed):
             return
+        alive_before_ack = self.remaining(now) != 0
+        progress_origin = watch.last_progress if watch.last_progress is not None else watch.pending_since
+        # An independent response or later input can keep this session
+        # alive, but cannot revive an expired playback owner's protection.
+        if (not alive_before_ack or (progress_origin is not None
+                and now >= progress_origin + PROTECTION_SECONDS)):
+            if played >= watch.sent:
+                self._clear(response_id)
+            return
         if played > watch.acked_played:
             # A ledger snapshot may precede the ACK event. Credit each actual
             # advancing ACK exactly once, including a fully played chunk
             # while that same response is still generating further audio.
-            if self.remaining(now) == 0:
-                if played < watch.sent:
-                    return
-            else:
-                watch.last_progress = now
+            watch.last_progress = now
             watch.acked_played = played
         # A final ACK removes playback protection; a new audio chunk while
         # generation is active may still need the last real progress time.
@@ -206,7 +230,7 @@ class InputIdle:
         if played >= watch.sent:
             watch.pending_since = None
             if response_id not in self.active:
-                self.playback.pop(response_id, None)
+                self._finish_playback(response_id, watch, now, alive=alive_before_ack)
 
     def observe(self, event, now):
         kind = event.type
@@ -229,7 +253,7 @@ class InputIdle:
                         self._clear(response_id)
                 elif response_id in self.active:
                     self._sent_snapshot(response_id, metadata, now)
-            self.response(kind, response_id, epoch)
+            self.response(kind, response_id, epoch, now=now, completed=response.get("status") == "completed")
         elif kind == "response.output_audio.delta":
             if isinstance(event.response_id, str) and event.response_id in self.active:
                 self._sent_snapshot(event.response_id, event.metadata, now)

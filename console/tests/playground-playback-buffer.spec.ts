@@ -1,5 +1,6 @@
 import {expect,test,type Page} from '@playwright/test'
 import {modelSchema} from './config-fixture'
+import {PlaybackCursor} from '../src/playback-cursor'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
 const sentType='playback.ack'
@@ -227,3 +228,38 @@ for(const width of [1440,390,320])for(const theme of ['light','dark'])test(`播�
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 })
 import {playgroundOpened} from './playground-mode-fixture'
+
+test('PCM ACK floors cumulative frames exactly across fragments and rates',()=>{
+  const c=new PlaybackCursor()
+  expect([c.append(31,24000),c.append(31,24000),c.append(31,24000)]).toEqual([1,2,3])
+  expect([c.advanceAck(2),c.advanceAck(1),c.advanceAck(2),c.advanceAck(3)]).toEqual([true,false,false,true])
+  const field=new PlaybackCursor()
+  expect(field.append(297277,24000)).toBe(12386)
+  const mixed=new PlaybackCursor()
+  expect(mixed.append(1,24000)).toBe(0)
+  expect(mixed.append(23,24000)).toBe(1)
+  expect(mixed.append(44,44100)).toBe(1)
+  expect(mixed.append(1,44100)).toBe(2)
+})
+
+test('Playground ACK uses cumulative whole milliseconds for actual fractional PCM playback',async({page})=>{
+  const w=await wire(page)
+  await page.goto('/playground')
+  await start(page)
+  w.emit(create('fractional'))
+  for(let i=0;i<3;i++)
+    w.emit({type:'response.output_audio.delta',response_id:'fractional',item_id:'item_fractional',
+      sample_rate_hz:24000,delta:Buffer.alloc(31*2,11).toString('base64')})
+  w.emit(done('fractional'))
+  await expect.poll(()=>w.acks().filter(e=>e.response_id==='fractional').at(-1)?.played_ms).toBe(3)
+  const values=w.acks().filter(e=>e.response_id==='fractional').map(e=>e.played_ms!)
+  expect(values.every((value,i)=>value<=3&&(i===0||value>values[i-1]))).toBe(true)
+  // Larger chunks make distinct cumulative ACKs observable in real WebAudio.
+  w.emit(create('fractional-separated'))
+  for(let i=0;i<3;i++)
+    w.emit({type:'response.output_audio.delta',response_id:'fractional-separated',item_id:'item_fractional-separated',
+      sample_rate_hz:24000,delta:Buffer.alloc(2431*2,11).toString('base64')})
+  w.emit(done('fractional-separated'))
+  await expect.poll(()=>w.acks().filter(e=>e.response_id==='fractional-separated').map(e=>e.played_ms)).toEqual([101,202,303])
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
+})

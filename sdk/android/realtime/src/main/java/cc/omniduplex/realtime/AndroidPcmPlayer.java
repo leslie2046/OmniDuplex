@@ -127,8 +127,7 @@ public final class AndroidPcmPlayer implements PcmPlayback {
                     }
                     String item = at != null ? at.itemId : group.lastItem;
                     if (item != null && observed > 0) {
-                        long cursor = at != null && at.endFrame == observed
-                                ? group.cursor.roundedMs(observed) : group.cursor.floorMs(observed);
+                        long cursor = group.cursor.floorMs(observed);
                         progress = new PlaybackProgress(group.responseId, item,
                                 Math.max(group.lastCursorMs, cursor));
                     }
@@ -223,7 +222,7 @@ public final class AndroidPcmPlayer implements PcmPlayback {
                         outstandingBytes -= head.bytes.length;
                         segmentCount--;
                         group.lastItem = head.itemId;
-                        group.lastCursorMs = group.cursor.roundedMs(head.endFrame);
+                        group.lastCursorMs = group.cursor.floorMs(head.endFrame);
                         callbacks.add(new PlaybackProgress(group.responseId, head.itemId, group.lastCursorMs));
                     }
                     if (group.segments.isEmpty() && (group.generationDone || groups.size() > 1)) {

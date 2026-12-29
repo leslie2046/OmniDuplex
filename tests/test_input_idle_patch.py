@@ -71,7 +71,9 @@ class InputIdlePatchTest(unittest.IsolatedAsyncioTestCase):
                 events = [(4 + played / 1000, played) for played in range(16400, stop, 400)]
                 events.append((4 + stop / 1000, stop))
                 expected_close = events[-1][0]
-                if not complete:
+                if complete:
+                    expected_close += 60
+                else:
                     # Heartbeat traffic and same-cursor ACKs arrive, but do
                     # not renew the protection after the last actual progress.
                     events += [(expected_close + dt, stop) for dt in (30, 60, 90, 119)]

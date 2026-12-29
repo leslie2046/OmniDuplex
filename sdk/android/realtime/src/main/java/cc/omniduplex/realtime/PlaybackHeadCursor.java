@@ -25,6 +25,5 @@ final class PlaybackHeadCursor {
         return frames;
     }
 
-    long roundedMs(long frames) { return (frames * 1000L + rate / 2L) / rate; }
     long floorMs(long frames) { return frames * 1000L / rate; }
 }

@@ -6,6 +6,7 @@ import type { RealtimeModel } from './app-modes'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
 import {recordResponseLink,type ResponseLinks,type LiveTrace,type RealtimeResponseLink} from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
+import {PlaybackCursor} from './playback-cursor'
 import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 import {realtimeGatewayUrl,realtimeSessionFields} from './realtime-wire'
@@ -91,7 +92,7 @@ export class Call {
   private playback=new Map<AudioBufferSourceNode,string>()
   private duck?:SemanticPlayback
   private duckSources=new Map<AudioBufferSourceNode,{gain:GainNode;start:number;end:number}>()
-  private cursor=new Map<string,number>()
+  private cursor=new Map<string,PlaybackCursor>()
   private nextStart=0
   private inputMs=0
   private muted=false
@@ -255,7 +256,7 @@ export class Call {
   }
 
   private speechEnabled=false
-  private speech?:{key:string;text:string;rid?:string;item?:string;ms:number;acked:number;done:boolean;committed?:boolean;cancelling?:boolean}
+  private speech?:{key:string;text:string;rid?:string;item?:string;ms:number;receivedCursor:PlaybackCursor;acked:number;done:boolean;committed?:boolean;cancelling?:boolean}
   private speechIds=new Set<string>()
 
   private speechStatus(status:string,active=true){
@@ -270,7 +271,7 @@ export class Call {
     if(this.speech||!this.ready||!this.speechEnabled||!this.outputState?.audio||this.outputChange||
       this.outputState.unknown||!value.trim()||value.length>500||this.socket?.readyState!==WebSocket.OPEN)return false
     const key=this.modeId()
-    this.speech={key,text:value,ms:0,acked:0,done:false}
+    this.speech={key,text:value,ms:0,receivedCursor:new PlaybackCursor(),acked:0,done:false}
     this.speechStatus('提交中')
     this.send({type:'speech_text_buffer.append',request_id:key,text:value,seq:0,busy:'reject'})
     return true
@@ -389,6 +390,8 @@ export class Call {
 
   private clearOutput(id?:string) {
     this.buffer.discard(id)
+    if(id)this.cursor.delete(id)
+    else this.cursor.clear()
     this.timing.cancel(id)
     if(id)this.duck?.finished(id)
     else this.duck?.reset(false)
@@ -508,7 +511,7 @@ export class Call {
     }
     if(type==='playback.acknowledged'&&task?.item&&e.event?.item_id===task.item){
       task.acked=Math.max(task.acked,e.event.committed_ms??0)
-      if(!task.cancelling&&task.done&&task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
+      if(!task.cancelling&&task.done&&task.ms>0&&task.acked>=task.ms)this.speechStatus('已播完',false)
     }
     this.timing.observe(e,received)
     // A verdict may arrive after the next submission. Annotate its original
@@ -580,7 +583,7 @@ export class Call {
       if(type==='response.done'&&e.response?.status==='completed'){
         task.done=true
         if(task.cancelling)this.speechStatus('已取消',false)
-        else if(task.ms>0&&task.acked>=Math.floor(task.ms))this.speechStatus('已播完',false)
+        else if(task.ms>0&&task.acked>=task.ms)this.speechStatus('已播完',false)
         else this.speechStatus('等待播放确认')
       }else if(type==='response.done'||type==='output_audio_buffer.cleared'){
         this.speechStatus(e.response?.status==='failed'?'合成失败':'已取消',false)
@@ -640,7 +643,10 @@ export class Call {
         this.events.waiting(true)
       }
       if(e.console_mcp_pending&&e.response?.status==='completed'&&!this.interrupted.has(id))this.managedResponse=id
-      if(e.response?.status==='completed'&&!this.interrupted.has(id))this.buffer.done(id)
+      if(e.response?.status==='completed'&&!this.interrupted.has(id)){
+        this.buffer.done(id)
+        if(![...this.playback.values()].includes(id))this.cursor.delete(id)
+      }
       else if(recoverableFailed){
         this.interrupted.add(id)
         if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
@@ -775,7 +781,7 @@ export class Call {
     const buffer=ctx.createBuffer(1,pcm.length,rate)
     const channel=buffer.getChannelData(0)
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768
-    if(this.speech?.rid===id)this.speech.ms+=buffer.duration*1000
+    if(this.speech?.rid===id)this.speech.ms=this.speech.receivedCursor.append(buffer.length,buffer.sampleRate)
     this.buffer.append(id,{buffer,id,received,item},buffer.duration*1000,received)
     this.syncInterrupt()
   }
@@ -793,16 +799,20 @@ export class Call {
     }else source.connect(ctx.destination)
     this.playback.set(source,id)
     this.syncInterrupt()
-    const end=(this.cursor.get(id)??0)+buffer.duration*1000
-    this.cursor.set(id,end)
+    const cursor=this.cursor.get(id)??new PlaybackCursor()
+    const end=cursor.append(buffer.length,buffer.sampleRate)
+    this.cursor.set(id,cursor)
     source.onended=()=>{
       this.duckSources.get(source)?.gain.disconnect()
       this.duckSources.delete(source)
       if(!this.playback.delete(source))return
-      if(id&&!this.buffer.isOpen(id)&&![...this.playback.values()].includes(id))this.duck?.finished(id)
+      if(id&&!this.buffer.isOpen(id)&&![...this.playback.values()].includes(id)){
+        this.duck?.finished(id)
+        if(this.finishedResponses.has(id))this.cursor.delete(id)
+      }
       this.syncInterrupt()
-      if(!id||!this.ready)return
-      this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:Math.round(end),committed_ms:Math.round(end)})
+      if(!id||!this.ready||!cursor.advanceAck(end))return
+      this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:end,committed_ms:end})
     }
     source.start(this.nextStart)
     if(this.speech?.rid===id&&!this.speech.done&&!this.speech.cancelling)this.speechStatus('播放中')

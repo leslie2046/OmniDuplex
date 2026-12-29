@@ -2,7 +2,7 @@ import {nativeTtsUpdate,nativeTtsConfirmed} from "./native-session.js?v=ttsHot2"
 import {renderTtsSettings} from "./tts-settings.js";
 let apiTtsValues=null;
 import {serverMcpDeclarations,redactMcpDeclarations} from "./server-mcp-config.js?v=1";
-import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
+import {completedPlaybackCursor,PlaybackCursor} from "./playback-cursor.js?v=2";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import { requiresVideoInput, videoFields, microphoneOptions, audioProcessingStatus } from "./audio-input.js?v=audio3a1";
 import { interruptionConfig } from "./interruption-config.js?v=5";
@@ -14,7 +14,7 @@ import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=direct1";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=sharedNative1";
 const $=id=>document.getElementById(id);
-let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
+let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map(), playbackFrames=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession,nativeUiCapabilities} from "./backend-adapter.js?v=auraParity2";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade","aura"].includes(p.backend)&&p.model)deployment=p;}}catch{}
@@ -505,6 +505,11 @@ function releaseOutputGain(id){
  if(duckedResponse===id)duckPlayback();
 }
 
+function playedFrameCursor(id,frames,rate){
+ const clock=playbackFrames.get(id)||new PlaybackCursor();
+ playbackFrames.set(id,clock);
+ return clock.append(frames,rate);
+}
 function playAudio(e){
  const id=eventId(e);
  const data=e.delta||e.audio;
@@ -533,7 +538,7 @@ function playAudio(e){
  const now=ctx.currentTime;
  const start=bufferedPlayback() ? (nextPlay<=now+.005 ? now+.015 : nextPlay) : Math.max(now+.02,nextPlay);
  nextPlay=start+buf.duration;
- const meta={source,id,start,duration:buf.duration,item:e.item_id,generation:sessionGeneration};
+ const meta={source,id,start,duration:buf.duration,frames:buf.length,rate:buf.sampleRate,item:e.item_id,generation:sessionGeneration};
  sources.add(meta);
  source.onended=()=>{
    sources.delete(meta);
@@ -543,7 +548,8 @@ function playAudio(e){
    const ms=(playback.get(id)||0)+buf.duration*1000;
    playback.set(id,ms);
    recordPlayedAudio(id,ms);
-   const cursor=nativeMetrics()?completedPlaybackCursor(e,ms,playbackAck.get(id)||0):Math.round(ms);
+   const local=playedFrameCursor(id,buf.length,buf.sampleRate);
+   const cursor=nativeMetrics()?completedPlaybackCursor(e,local,playbackAck.get(id)||0):local;
    playbackAck.set(id,cursor);
    send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:cursor,committed_ms:cursor},nativeMetrics());
    releaseOutputGain(id);
@@ -744,8 +750,10 @@ function stopLocal(ids){
    if(ids&&!ids.has(m.id))continue;
    const played=Math.max(0,Math.min(m.duration,now-m.start))*1000;
    if(played>0){
-     const prev=partial.get(m.id)||{ms:0,item:m.item};
+     const prev=partial.get(m.id)||{ms:0,cursor:playbackAck.get(m.id)||0,item:m.item};
      prev.ms+=played;
+     const frames=now>=m.start+m.duration?m.frames:Math.min(m.frames,Math.floor(played*m.rate/1000));
+     prev.cursor=playedFrameCursor(m.id,frames,m.rate);
      partial.set(m.id,prev);
    }
    m.source.onended=null;
@@ -757,7 +765,7 @@ function stopLocal(ids){
    const ms=(playback.get(id)||0)+p.ms;
    playback.set(id,ms);
    recordPlayedAudio(id,ms);
-   const cursor=Math.max(playbackAck.get(id)||0,Math.round(ms));
+   const cursor=Math.max(playbackAck.get(id)||0,p.cursor);
    playbackAck.set(id,cursor);
    send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:cursor,committed_ms:cursor},nativeMetrics());
  }
@@ -850,7 +858,7 @@ async function connect(){
    endMs=lastFrame=nextPlay=0;
    responsePending=false;
    pending=[];
-   retired.clear();playback.clear();playbackAck.clear();responseAudio.clear();jitter.clear();
+   retired.clear();playback.clear();playbackAck.clear();playbackFrames.clear();responseAudio.clear();jitter.clear();
    responseId=null;
    interruptionMode=native()?"native":mode;
    sessionGeneration++;
