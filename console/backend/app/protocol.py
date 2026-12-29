@@ -14,7 +14,8 @@ SEMANTIC_INTERRUPT = "omniduplex_semantic_interrupt"
 PUBLIC_MODEL = "cascade"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
-NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
+from .e2e_session import MODEL as E2E_MODEL, NATIVE_MODEL as E2E_NATIVE_MODEL
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2", E2E_MODEL: E2E_NATIVE_MODEL}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
@@ -60,6 +61,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
 
 def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False, llm_profile=None, hotpath=None) -> str:
     kind = event["type"]
+    if model == E2E_MODEL:
+        raise ValueError("e2e_voice_session_required")
     if kind not in CLIENT_EVENTS or has_private(event):
         raise ValueError("unsupported_event")
     if kind == "session.update":

@@ -26,7 +26,7 @@ from .rolling_guard import require_no_rolling
 from .inference_runtime import API_WORKER_FIELDS, PROFILES, probe, service_replicas
 
 ROOT = "/api/admin/inference/maintenance"
-Service = Literal["cascade","aura"]
+Service = Literal["cascade","aura","minicpm-o"]
 
 
 def paused(db, cfg, service):
@@ -257,7 +257,8 @@ def maintenance_router(cfg,database,admin):
 
     @api.get(ROOT)
     def inventory(actor: User=Depends(admin),db: Session=Depends(database)) -> list[MaintenanceView]:
-        return [view(db,cfg,service) for service in NATIVE_MODELS]
+        return [view(db,cfg,service) for service in NATIVE_MODELS
+                if service != "minicpm-o" or cfg.upstreams_for(service)]
 
     @api.patch(ROOT+"/{service}")
     async def change(service: Service,value: MaintenanceEdit,actor: User=Depends(admin),

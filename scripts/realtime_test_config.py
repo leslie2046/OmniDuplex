@@ -17,6 +17,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE = 32 * 1024
 KEYS = ("OD_REALTIME_TEST_API_KEY", "OD_PERF_LOCAL_KEY", "OD_PERF_API_KEY")
+E2E_KEY = "OD_E2E_TEST_API_KEY"
 INTERRUPT_KEY = "OD_ACCEPTANCE_INTERRUPT_API_KEY"
 V04_FIXTURE_TOKEN = "OD_ACCEPTANCE_V04_FIXTURE_TOKEN"
 FAULT_KEY = "OD_ACCEPTANCE_FAULT_API_KEY"
@@ -68,7 +69,7 @@ def check_legacy_keys(values, names):
 
 
 COMMON = ("OD_TEST_ENDPOINT", "OD_TEST_RUN", "OD_TEST_CONFIRM_TARGET",
-          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS, INTERRUPT_KEY, V04_FIXTURE_TOKEN, FAULT_KEY, R01_FIXTURE_TOKEN, *LEGACY_KEYS)
+          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS, E2E_KEY, INTERRUPT_KEY, V04_FIXTURE_TOKEN, FAULT_KEY, R01_FIXTURE_TOKEN, *LEGACY_KEYS)
 ACCEPTANCE = {
     "OD_ACCEPTANCE_SUITE": "--suite",
     "OD_ACCEPTANCE_PARALLEL": "--parallel",
@@ -165,7 +166,7 @@ def read_literal_file(path: Path):
         values[name] = value
     # Restrict persisted credentials on POSIX. Windows ACLs aren't expressed
     # reliably by the POSIX mode bits, so document protecting that file there.
-    if os.name == "posix" and any(values.get(key) for key in (*KEYS, INTERRUPT_KEY, V04_FIXTURE_TOKEN, FAULT_KEY, R01_FIXTURE_TOKEN, *LEGACY_KEYS)):
+    if os.name == "posix" and any(values.get(key) for key in (*KEYS, E2E_KEY, INTERRUPT_KEY, V04_FIXTURE_TOKEN, FAULT_KEY, R01_FIXTURE_TOKEN, *LEGACY_KEYS)):
         require(not (info.st_mode & 0o077), "env_test_permissions_use_chmod_600")
     return values
 

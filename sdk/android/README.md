@@ -1,5 +1,7 @@
 # OmniDuplex Android SDK（Java）
 
+> 当前 Android AAR 固定使用全级联 `cascade`。Console MiniCPM-o 端到端路由可通过 [OD-v2 WebSocket 协议](../../docs/REALTIME_WIRE.md#端到端语音) 独立访问，不代表本 AAR 已实现端到端音频设备适配。
+
 Android library，面向机器人及普通 Android App，**Java 8 源码，minSdk 21（Android 5.0）**。
 接入现行唯一 OD-v2 公共 Gateway，不访问 Native Head 或任何 Provider 私有接口。
 此处仅描述 SDK 接口；WebSocket 字段和模型能力以 [Realtime API 正文](../../console/src/realtime-api.md)、

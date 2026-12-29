@@ -20,7 +20,7 @@ type Service=Inventory['services'][number]
 type Tab='overview'|'performance'|'resources'|'alerts'|'operations'
 const healthNames={healthy:'健康',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const maintenanceNames={accepting:'正常接入',draining:'会话排空中',gateway_drained:'网关已排空'}
-const profiles={cascade:'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
+const profiles={cascade:'cascade_judge_9b',aura:'aura','minicpm-o':'e2e'}
 const route=(service:string,tab:Tab='overview')=>'/services/'+service+(tab==='overview'?'':'/'+tab)
 const ms=(value:number|null|undefined)=>value==null?'—':value+' ms'
 const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1):'—'
@@ -29,7 +29,7 @@ function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   const {running,ready}=runtimeCounts(monitor?[monitor]:[])
   const cascade=service.id==='cascade'
   const data=[
-    ['运行容器',running,cascade?null:'当前实例 · 含 Head'],
+    ['运行容器',running,cascade?null:service.id==='minicpm-o'?'当前端到端容器':'当前实例 · 含 Head'],
     ['推理阶段就绪',ready,cascade?null:'当前实例 · Native Stage'],
     ['有效网关会话',String(service.active_sessions??'—'),'服务级 · 当前'],
     ['平均首音',ms(service.avg_ttfa_ms),'服务级 · 近 24 小时 · '+(service.ttfa_samples??0)+' 样本'],
@@ -48,7 +48,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
-  const operationGuards=useStageOperationGuards(session,monitors.map(m=>m.id),tab==='operations')
+  const operationGuards=useStageOperationGuards(session,monitors.map(m=>m.id),tab==='operations'&&service.id!=='minicpm-o')
   const selectMonitor=(id:string)=>{setChosen(id);setGpu(previous=>previous?.monitorId===id?previous:undefined)}
   const snap=fresh(monitor)
   const profile=monitor?.profile??profiles[service.id]
@@ -65,8 +65,8 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const go=(next:Tab)=>navigate(route(service.id,next))
   const refreshAll=()=>{refresh();void history.refetch();void maintenance.refetch()}
   return <div className="inferenceDetail">
-    <div className="title inferenceDetailHeading"><div><div className="tools"><h1>{appModes[service.id]}</h1><span className={'state '+(service.health==='healthy'?'active':service.health==='unreachable'?'pending':'')}>{healthNames[service.health]}</span></div>
-      <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:service.id==='minicpm-o'?'维护未接入':'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
+    <div className="title inferenceDetailHeading"><div><div className="tools"><h1>{appModes[service.id]}</h1><span className={'state '+(service.health==='healthy'?'active':service.health==='unreachable'?'pending':'')}>{service.id==='minicpm-o'&&'Gateway · '}{healthNames[service.health]}</span></div>
+      <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
       <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
     </div>
     {tab!=='performance'&&!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
@@ -98,7 +98,8 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
       <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>
     </section>}
-    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id} restartBlocked={operationGuards.service}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session} restartBlocked={operationGuards.instance(monitor.id)}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
+    {tab==='operations'&&service.id==='minicpm-o'&&<><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel"><h2>原生端到端运维</h2><Notice>仅支持网关接入维护。此部署暂不开放独立 Stage 容量修改、重启或滚动升级。</Notice></section></>}
+    {tab==='operations'&&service.id!=='minicpm-o'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id} restartBlocked={operationGuards.service}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session} restartBlocked={operationGuards.instance(monitor.id)}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
       {<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
       <RollingJobs key={'rolling-'+service.id} session={session} service={service.id} restartBlocked={operationGuards.service}/></>}
     <Drawer open={showDeployment} title="部署信息" onClose={()=>setShowDeployment(false)}><div className="appForm">

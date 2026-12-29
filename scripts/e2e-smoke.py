@@ -8,12 +8,18 @@ import argparse
 import asyncio
 import base64
 import json
+import os
+import re
+import math
+from fractions import Fraction
 import time
 import uuid
 import wave
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
-import websockets
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+from realtime_test_config import ROOT, read_literal_file, E2E_KEY, TestConfigError
 
 MODEL = "openbmb/MiniCPM-o-4_5"
 RATE = 16000
@@ -25,22 +31,54 @@ def load(path):
     with wave.open(path, "rb") as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, RATE):
             raise ValueError("Use mono PCM16 WAV at 16 kHz: " + path)
+        if not 0 < wav.getnframes() <= RATE*60:
+            raise ValueError("WAV must contain up to 60 seconds")
         pcm = wav.readframes(wav.getnframes())
     if not pcm:
         raise ValueError("Empty WAV: " + path)
     return pcm
 
 
+class FixedTarget(connect):
+    def process_redirect(self, exc):
+        return exc
+
+
+def gateway_target(args, environ=None):
+    source = os.environ if environ is None else environ
+    file_values = read_literal_file(ROOT / ".env.test")
+    values = {**file_values, **source}
+    url = args.url or values.get("OD_TEST_ENDPOINT","")
+    # Explicit runtime consent for every authenticated smoke; do not inherit
+    # old confirmation if a process points a stored Key at a different target.
+    if source.get("OD_TEST_RUN") != "1" or source.get("OD_TEST_CONFIRM_TARGET") != "1":
+        raise ValueError("Set OD_TEST_RUN=1 and OD_TEST_CONFIRM_TARGET=1")
+    p = urlsplit(url)
+    if (not p.hostname or p.username is not None or p.password is not None or p.fragment
+            or p.query or p.path != "/v1/realtime" or p.port == 0
+            or p.scheme not in ("ws","wss") or p.scheme=="ws" and p.hostname not in ("127.0.0.1","::1")
+            or any(c.isspace() or ord(c)<32 for c in url)):
+        raise ValueError("Invalid or insecure Gateway endpoint")
+    key = values.get(E2E_KEY,"")
+    if not re.fullmatch(r"od_sk_[A-Za-z0-9_-]{4,512}",key):
+        raise ValueError("Missing dedicated end-to-end App API Key")
+    return urlunsplit((p.scheme,p.netloc,p.path,urlencode({"model":"minicpm-o","protocol":"od-v2"}),"")), {"Authorization":"Bearer "+key}
+
+
 async def run(args):
-    suffix = urlencode({"duplex": 1, "autostart": 0, "model": MODEL})
-    url = args.url + ("&" if "?" in args.url else "?") + suffix
-    async with websockets.connect(url, max_size=16 * 1024 * 1024,
-                                  open_timeout=args.timeout) as ws:
+    if args.gateway:
+        url, headers = gateway_target(args)
+        model = "minicpm-o"
+    else:
+        url = (args.url or "ws://127.0.0.1:8090/v1/realtime") + "?" + urlencode({"duplex":1,"autostart":0,"model":MODEL})
+        headers, model = {}, MODEL
+    async with FixedTarget(url, max_size=2**22, proxy=None, additional_headers=headers,
+                           open_timeout=args.timeout, close_timeout=2) as ws:
         async def send(kind, **fields):
             await ws.send(json.dumps({"type": kind, "event_id": uuid.uuid4().hex, **fields}))
 
         await send("session.update", session={
-            "model": MODEL, "modalities": ["audio", "text"],
+            "model": model, "modalities": ["audio", "text"],
             "input_audio_format": "pcm16", "output_audio_format": "pcm16",
             "turn_detection": None, "overlap_policy": "listen_only",
             "playback_commit_policy": "ack_only",
@@ -49,43 +87,53 @@ async def run(args):
         async def receive():
             event = json.loads(await ws.recv())
             if event.get("type") == "error":
-                raise RuntimeError(str(event.get("error", event)))
+                raise RuntimeError("Native or Gateway rejected the session/response")
             return event
 
         async def handshake():
             while True:
                 event = await receive()
-                if event.get("type") == "session.created":
+                if event.get("type") == "session.updated":
+                    if event.get("session",{}).get("model") != model:
+                        raise RuntimeError("Model route not confirmed")
                     return event
 
         session = await asyncio.wait_for(handshake(), args.timeout)
         caps = session.get("session", {}).get("capabilities", {})
-        print("Session created; capabilities:", json.dumps(caps, ensure_ascii=False), flush=True)
+        print("Session updated; model route confirmed.", flush=True)
         if caps.get("requires_video_input") is True:
             raise RuntimeError("This runtime requires video; audio-only smoke cannot proceed")
 
         seen = set()
-        responses = asyncio.Queue()
+        responses = asyncio.Queue(maxsize=32)
+        closed = asyncio.Event()
         async def read_events():
             durations = {}
             while True:
                 event = await receive()
                 kind = event.get("type")
+                if kind == "session.closed":
+                    closed.set()
+                    return
                 rid = event.get("response_id") or (event.get("response") or {}).get("id")
                 if kind in {"response.output_audio.delta"} and rid:
-                    raw = base64.b64decode(event.get("delta") or event.get("audio") or "", validate=True)
+                    raw = base64.b64decode(event["delta"], validate=True)
                     if not raw:
                         continue
-                    rate = event.get("sample_rate_hz") or 24000
-                    durations[rid] = durations.get(rid, 0.0) + len(raw) * 500 / rate
-                    cursor = round(durations[rid])
+                    rate = event.get("sample_rate_hz")
+                    if type(rate) is not int or rate<=0 or len(raw)%2:
+                        raise RuntimeError("Invalid PCM delta")
+                    if rid not in durations and len(durations)>=32:
+                        raise RuntimeError("Too many active responses")
+                    durations[rid] = durations.get(rid, Fraction(0)) + Fraction(len(raw)*500,rate)
+                    cursor = int(durations[rid])
                     await send("playback.ack", response_id=rid, item_id=event.get("item_id"),
                                played_ms=cursor, committed_ms=cursor)
                 elif kind == "response.done" and rid and durations.get(rid, 0) > 0:
                     status = (event.get("response") or {}).get("status")
                     if status != "completed":
                         raise RuntimeError("Audio response did not complete: " + str(status))
-                    await responses.put((rid, round(durations.pop(rid))))
+                    await responses.put((rid, int(durations.pop(rid))))
 
         reader = asyncio.create_task(read_events())
         samples = 0
@@ -120,6 +168,8 @@ async def run(args):
                             print(f"Round {index}: {rid}, audio={duration}ms, elapsed={time.monotonic()-started:.2f}s", flush=True)
                             break
                     await append(SILENCE)
+            await send("session.close")
+            await asyncio.wait_for(closed.wait(), min(args.timeout,10))
             print("PASS: two native audio responses in one session (synthetic playback ACK).")
         finally:
             reader.cancel()
@@ -128,13 +178,17 @@ async def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="ws://127.0.0.1:8090/v1/realtime")
+    parser.add_argument("--url")
+    parser.add_argument("--gateway", action="store_true", help="Use authorized public OD-v2 Gateway and dedicated .env.test App key")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("wav", nargs=2, metavar="WAV")
     args = parser.parse_args()
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
-    asyncio.run(run(args))
+    if not math.isfinite(args.timeout) or not 0<args.timeout<=120:
+        parser.error("--timeout must be in (0,120] seconds")
+    try:
+        asyncio.run(run(args))
+    except (TestConfigError, ValueError, RuntimeError, TimeoutError, OSError, WebSocketException) as exc:
+        parser.exit(1, "E2E smoke failed: " + type(exc).__name__ + "\n")
 
 
 if __name__ == "__main__":

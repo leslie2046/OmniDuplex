@@ -1,4 +1,5 @@
 from .model_display import LocalModelInventory, model_label
+from .e2e_session import MODEL as E2E_MODEL, validate_defaults as validate_e2e_defaults
 from .model_inventory import LocalInventoryReader
 import secrets
 from datetime import date, datetime, time, timedelta
@@ -308,6 +309,8 @@ def router(database, current, cfg):
         return [choice(db, m, p) for m, p in available_tts(db, cfg, existing_model_id=existing)]
 
     def validate_binding(db, item, *, new_tts_binding=False):
+        if item.model == E2E_MODEL and (item.provider_model_id or item.asr_model_id or item.tts_model_id or item.tts_parameters):
+            raise HTTPException(422, "unsupported_e2e_model_binding")
         if item.provider_model_id:
             # Serialize new bindings with model deletion/identity changes.
             lock_access(db)
@@ -406,6 +409,9 @@ def router(database, current, cfg):
         if item.provider_model_id:
             before += " binding=" + item.provider_model_id
         if item.model != value.model:
+            if value.model == E2E_MODEL:
+                item.session_defaults = {k:v for k,v in item.session_defaults.items() if k in {"instructions", "allow_override"}}
+                db.execute(delete(AppMcpGrant).where(AppMcpGrant.app_id == item.id))
             # AURA fixes these two penalties; do not carry incompatible preferences across modes.
             if value.model == "aura":
                 item.session_defaults = {k: v for k, v in item.session_defaults.items()
@@ -472,6 +478,12 @@ def router(database, current, cfg):
         return bool(upstreams and all(semantic_route_supported(cfg, item.model, url, asr) for url in upstreams))
 
     def check_defaults(db, item, defaults):
+        if item.model == E2E_MODEL:
+            try:
+                validate_e2e_defaults(defaults.model_dump(exclude_none=True))
+            except ValueError:
+                raise HTTPException(422, "unsupported_session_defaults") from None
+            return
         from .asr_parameters import validated_asr, validated_local_asr
         m = db.get(ProviderModel, item.asr_model_id) if item.asr_model_id else None
         p = db.get(ModelProvider, m.provider_id) if m else None
@@ -536,6 +548,8 @@ def router(database, current, cfg):
             check_defaults(db, item, value.defaults)
         if value.tool_ids is not None:
             selected = set(value.tool_ids)
+            if item.model == E2E_MODEL and selected:
+                raise HTTPException(422, "unsupported_e2e_tools")
             existing = set(db.scalars(select(AppMcpGrant.tool_id).where(AppMcpGrant.app_id == item.id)))
             available_ids = set(db.scalars(select(McpTool.id).join(McpServer, McpServer.id == McpTool.server_id)
                 .where(McpServer.issuer == actor.issuer, McpTool.enabled, McpServer.enabled,
@@ -555,10 +569,10 @@ def router(database, current, cfg):
         service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
         # Console environment is a configuration copy, never proof of the
         # parameters loaded by a remote Head. Do not invent missing values.
-        stages = {"asr": cfg.asr_defaults.model_dump()} if "asr_defaults" in cfg.model_fields_set else {}
+        stages = {"asr": cfg.asr_defaults.model_dump()} if item.model != E2E_MODEL and "asr_defaults" in cfg.model_fields_set else {}
         if item.model == "cascade":
             stages["remote_asr"] = {"识别语言": "供应商自动检测"}
-        if item.model != "aura" and "judge_defaults" in cfg.model_fields_set:
+        if item.model == "cascade" and "judge_defaults" in cfg.model_fields_set:
             stages["judge"] = cfg.judge_defaults.model_dump()
         smart_supported = supports_smart_turn(item, binding)
         runtime = configured_defaults(cfg, db, item.model, binding) if smart_supported else {}

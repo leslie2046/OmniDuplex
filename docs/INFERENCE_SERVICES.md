@@ -2,7 +2,7 @@
 
 第 04 页[交互原型](design/console/04-services.html)。[控制台网关](../console/backend/README.md)提供现有统一入口；Node Agent 已接入 Stage 观测。部署及验收状态见 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)。
 
-| 服务 | 服务标识（非全部可走网关） | 部署模式 | 原生上游 model |
+| 服务 | 服务标识 | 部署模式 | 原生上游 model |
 | --- | --- | --- | --- |
 | 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade` | `Qwen/Qwen3-ASR-1.7B` |
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
@@ -12,7 +12,7 @@
 
 ## 对外协议
 
-使用单一 OD-v2 公开协议，完整事件和媒体规格以 [REALTIME_WIRE](REALTIME_WIRE.md) 为准。端到端 `minicpm-o` 是独立部署，不提供 Console Realtime Gateway 路由。
+使用单一 OD-v2 公开协议，完整事件和媒体规格以 [REALTIME_WIRE](REALTIME_WIRE.md) 为准。端到端 `minicpm-o` 保持独立部署，可通过 [独立私网路由](END_TO_END.md#console-gateway) 接入 Console Gateway；未配置或实际模型未确认时拒绝会话。
 
 1. 同一域名通过 HTTPS/WSS 共用 443。调用 `GET /v1/models` 获取当前用户或 API Key 有权访问且已启用的公开标识。只返回服务级信息。
 2. 建连示例为 `wss://voice.example.com/v1/realtime?model=cascade&protocol=od-v2`。网关校验凭证和服务授权，通过[应用](APPS.md)密钥或绑定应用的短期票据解析推理服务，可省略 model。显式传入时，拒绝重复、未知或与应用不符的标识。实例不可用时报告失败，禁止自动把本地请求改送外部 API。

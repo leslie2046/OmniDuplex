@@ -47,6 +47,7 @@ from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has
 from .gateway_routing import choose
 from .wire_profile import WireProfile, RETIRED_EVENTS, REASONING_PREFIX, ReasoningLane
 from .gateway_hotpath import GatewayHotPath
+from .e2e_session import MODEL as E2E_MODEL, VoiceSession, validate_defaults as validate_e2e_defaults
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -149,6 +150,9 @@ def authorize(engine, cfg, socket):
             app, browser_user_id = ticket.app, ticket.actor_id
             sid = digest(socket.cookies[cfg.cookie("session")])
         binding = resolve(db, cfg, app) if app.model == 'cascade' else None
+        if app.model == E2E_MODEL and (app.provider_model_id or app.asr_model_id or app.tts_model_id or app.tts_parameters):
+            db.rollback()
+            return None
         if (models and models[0] != app.model) or (app.provider_model_id is not None and binding is None):
             db.rollback()
             return None
@@ -180,6 +184,8 @@ def authorize(engine, cfg, socket):
         if (cfg.shared_cascade and app.model == "cascade"
                 and route_leases(db, cfg, upstream) >= cfg.shared_cascade_max_sessions):
             raise CapacityExhausted()
+        if app.model == E2E_MODEL and route_leases(db, cfg, upstream) >= cfg.e2e_max_sessions:
+            raise CapacityExhausted()
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
@@ -204,6 +210,12 @@ def authorize(engine, cfg, socket):
         else:
             defaults = configured_defaults(cfg, db, app.model, binding)
         defaults.update(app.session_defaults)
+        if app.model == E2E_MODEL:
+            try:
+                validate_e2e_defaults(defaults)
+            except ValueError:
+                db.rollback()
+                return None
         # Reject stale/unsupported parameter snapshots before opening the route.
         asr_values = defaults.get("asr_parameters") or {}
         try:
@@ -245,7 +257,7 @@ def authorize(engine, cfg, socket):
                                provider_model_id=binding.id if binding and not is_local(binding) else None,
                                asr_provider_id=asr.provider_id if asr else None,
                                asr_provider_model_id=asr.id if asr else None,
-                               asr_upstream_model=asr.model_id if asr else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
+                               asr_upstream_model=asr.model_id if asr else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled and app.model != E2E_MODEL, lease_until=deadline, route_ref=route_ref(upstream)))
         return grant
 
 
@@ -287,7 +299,141 @@ def finish(engine, grant, reason):
                      .values(ended_at=now(), end_reason=reason, lease_until=None))
 
 
+async def relay_e2e(socket, upstream, engine, cfg, grant, wire):
+    """Isolated Native continuous voice route; no cascade policy/tool execution.
+
+    The common admission and lease lifecycle owns authentication and capacity.
+    Only confirmed model-native sessions can receive audio. No public resume
+    credential or private stage snapshot crosses this route.
+    """
+    session = VoiceSession(grant.defaults)
+    confirmed = asyncio.Event()
+    close_acknowledged = False
+    handshake_deadline = asyncio.get_running_loop().time() + 15
+    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None)
+
+    async def upload():
+        while True:
+            message = await socket.receive()
+            if message["type"] == "websocket.disconnect":
+                return "client_closed", 1000
+            raw = message.get("text")
+            if raw is None or len(raw) > 2**22:
+                return "invalid_frame", 1008
+            try:
+                event = parse_event(raw)
+                if has_private(event):
+                    raise ValueError("private_frame")
+                if event["type"] == PLAYBACK_EVENT:
+                    if grant.key_id is not None:
+                        raise ValueError("browser_telemetry_only")
+                    trace.report_playback(event)
+                    continue
+                if event["type"] not in {"session.update", "session.close", "session.heartbeat"} and session.requested:
+                    await asyncio.wait_for(confirmed.wait(), AUTH_TIMEOUT)
+                wire.normalize_upload(event)
+                payload = session.upload(event)
+                if payload is not None:
+                    await upstream.send(json.dumps(payload, allow_nan=False, separators=(",",":")))
+            except (ValueError, RecursionError):
+                return "invalid_frame", 1008
+            except TimeoutError:
+                return "upstream_error", 1011
+
+    async def download():
+        nonlocal close_acknowledged
+        async for raw in upstream:
+            if not isinstance(raw, str):
+                return "upstream_error", 1011
+            event = parse_event(raw)
+            kind = event["type"]
+            if (kind in RETIRED_EVENTS or kind.startswith(("console.performance.", REASONING_PREFIX, "omniduplex.", "response.function_call", "speech_text_buffer."))):
+                continue
+            item = event.get("item")
+            if (isinstance(item, dict) and item.get("type") in {"function_call","function_call_output"}) or kind.startswith("mcp."):
+                continue
+            if kind in ("session.resumed", "session.replaced", "session.resync_required"):
+                return "upstream_error", 1011
+            # Native resume tokens are not Gateway credentials and must not leak.
+            event.pop("resume_token", None)
+            event.pop("attachment_generation", None)
+            if isinstance(event.get("session"), dict):
+                event["session"].pop("resume_token", None)
+                event["session"].pop("_omniduplex_speech_v1", None)
+                event["session"].pop("omniduplex_speech", None)
+                event["session"].pop("tools", None)
+            if has_private(event):
+                extract_private(event)
+            # Native MiniCPM stages have different meanings from Cascade
+            # Stage 0/1/2. Do not publish or persist them as ASR/Judge/LLM.
+            for container in (event, event.get("metadata"),
+                              (event.get("response") or {}).get("metadata") if isinstance(event.get("response"), dict) else None):
+                if isinstance(container, dict) and isinstance(container.get("vllm_omni"), dict):
+                    container["vllm_omni"].pop("stage_metrics", None)
+                    container["vllm_omni"].pop("omniduplex_request_trace", None)
+            if not session.observe(event):
+                continue
+            if kind == "error":
+                # Internal provider/runtime text may include private data.
+                detail = event.get("error")
+                code = detail.get("code") if isinstance(detail,dict) else None
+                safe = code if code in {"capacity_exhausted","resource_exhausted","audio_idle_timeout","invalid_session"} else "native_e2e_error"
+                event["error"] = {"type":"server_error","code":safe,"message":"Native voice session error"}
+            raw = json.dumps(event, allow_nan=False, separators=(",",":"))
+            # No ASR final clock is established on this native route. Keep
+            # response lifecycle and actual output, without inventing TTFA.
+            observer = trace.observe if kind.startswith(("session.", "response.")) or kind == "error" else None
+            public = wire.project(to_public(raw, grant.model, observer, parsed_audio=event if kind == "response.output_audio.delta" else None), kind)
+            if kind == "session.updated" and session.ready:
+                confirmed.set()
+            if public is not None:
+                await socket.send_text(public)
+            for metric in trace.drain_latency():
+                if wire.wants("performance"):
+                    await socket.send_json(metric)
+            for row in trace.drain():
+                diagnostic = trace.live_event(row)
+                if wire.wants("performance"):
+                    await socket.send_json(diagnostic)
+            if kind == "session.closed":
+                close_acknowledged = True
+                return "upstream_closed", 1000
+        return "upstream_closed", 1000
+
+    async def monitor():
+        loop = asyncio.get_running_loop()
+        next_renewal = loop.time() + RENEW_SECONDS
+        while True:
+            await asyncio.sleep(CHECK_INTERVAL)
+            if not confirmed.is_set() and loop.time() >= handshake_deadline:
+                return "upstream_error", 1011
+            try:
+                if not await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant, check_session=True), AUTH_TIMEOUT):
+                    return "revoked", 1008
+                if loop.time() >= next_renewal:
+                    if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+                        return "lease_expired", 1013
+                    next_renewal = loop.time() + RENEW_SECONDS
+            except (TimeoutError, SQLAlchemyError):
+                return "authorization_error", 1011
+
+    tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        return next(iter(done)).result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if not close_acknowledged:
+            with suppress(Exception):
+                await asyncio.wait_for(upstream.send('{"type":"session.close"}'), .5)
+        await trace.close()
+
+
 async def relay(socket, upstream, engine, cfg, grant, wire=None):
+    if grant.model == E2E_MODEL:
+        return await relay_e2e(socket, upstream, engine, cfg, grant, wire or WireProfile())
     wire = wire or WireProfile()
     hot=GatewayHotPath(wire.wants("performance") and getattr(grant,"tts_binding",None) is not None)
 

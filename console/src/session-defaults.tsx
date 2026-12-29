@@ -259,11 +259,12 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const toolSearch=useRef<ComponentRef<typeof Input>>(null)
   const active=['model','defaults','tools'].includes(tab)
   const supported=isRealtimeModel(app.model)
+  const e2e=app.model==='minicpm-o'
   const user=session.user.id
   const base=root+'/'+app.id
   const defaults=useAppDefaults(user,active&&supported?app.id:undefined)
   const catalog=useQuery({queryKey:['model-schema',user],queryFn:()=>request<Catalog>(root+'/model-schema'),enabled:tab==='model'&&supported})
-  const grants=useQuery({queryKey:['app-mcp',user,app.id],queryFn:()=>request<Schema['AppTools']>(base+'/mcp'),enabled:tab==='tools'&&supported})
+  const grants=useQuery({queryKey:['app-mcp',user,app.id],queryFn:()=>request<Schema['AppTools']>(base+'/mcp'),enabled:tab==='tools'&&supported&&!e2e})
   if(!supported)return active?<Notice>此推理模式尚未开放实时配置，请在管理中编辑应用。</Notice>:null
   const initial=defaults.data
   const service=initial?.service_defaults
@@ -296,7 +297,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     try{
       // Keep Smart Turn drafts across mode switches, but do not persist an
       // unapplied or hidden draft when saving the app in ordinary VAD mode.
-      const submitted=semanticMode?pending:{...pending,defaults:{...pending.defaults,smart_turn:initial?.defaults.smart_turn??undefined}}
+      const submitted=e2e?{...pending,defaults:{instructions:pending.defaults.instructions||null,allow_override:pending.defaults.allow_override}}:semanticMode?pending:{...pending,defaults:{...pending.defaults,smart_turn:initial?.defaults.smart_turn??undefined}}
       const updated=await request<App>(base+'/configuration',session.csrf,submitted,'PATCH')
       queries.setQueryData<App[]>(['apps',user],rows=>rows?.map(row=>row.id===app.id?updated:row))
       queries.setQueryData(defaultsKey(user,app.id),{...initial,version:updated.version,
@@ -316,6 +317,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     </Row>
   }
   function conversation(){
+    if(e2e)return <div className="appSplit"><section className="panel appForm"><div className="title"><h2>系统提示词</h2><Switch aria-label="自定义系统提示词" checked={d.instructions!=null} onChange={on=>edit({instructions:on?(service?.instructions??''):null})}/></div><small>关闭时沿用模型默认。保存后在新会话生效。</small><Input.TextArea key={d.instructions==null?'inherited':'custom'} aria-label="系统提示词" rows={6} showCount maxLength={8000} disabled={d.instructions==null} value={d.instructions??''} onChange={e=>edit({instructions:e.target.value})}/></section><section className="panel"><h2>客户端权限</h2><Row title="允许客户端覆盖默认值" hint="临时提示词仅用于新会话"><Switch aria-label="允许客户端覆盖默认值" checked={effective.allow_override} onChange={allow_override=>edit({allow_override})}/></Row><Notice>原生连续语音由模型处理，无独立 VAD、IJ/RJ、生成或语音合成参数。</Notice><Button type="link" onClick={()=>edit({instructions:null,allow_override:undefined})}>恢复默认值</Button></section></div>
     const semantic=semanticMode
     return <div className="appSplit">
       <div className="appForm">
@@ -417,10 +419,10 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     </section></div>
   }
   const failure=defaults.isError||tab==='model'&&catalog.isError||tab==='tools'&&grants.isError
-  const loading=!initial||tab==='model'&&!catalog.data||tab==='tools'&&!grants.data
+  const loading=!initial||tab==='model'&&!catalog.data||tab==='tools'&&!e2e&&!grants.data
   return <>
     {active&&(failure?<Alert type="error" message="配置读取失败" action={<Button onClick={()=>{void refresh();if(tab==='model')void catalog.refetch()}}>重试</Button>}/>:
-      loading?<Spin/>:tab==='defaults'?conversation():tab==='tools'?tools():<Pipeline view={initial!} app={app} session={session} draft={draft} change={change} spec={catalog.data!}/>)}
+      loading?<Spin/>:tab==='defaults'?conversation():tab==='tools'?(e2e?<Notice>当前端到端模型未开放 MCP/FC 工具。</Notice>:tools()):e2e?<section className="panel"><h2>模型配置</h2><div className="appSplit"><section className="panel appForm"><h3>原生端到端模型</h3><b>本地 / {catalog.data!.profiles['minicpm-o']?.models?.[0]??'型号未声明'}</b><div className="tools">{catalog.data!.profiles['minicpm-o']?.features.map(feature=><Tag key={feature}>{feature}</Tag>)}</div><dl><dt>模型来源</dt><dd>推理服务固定部署</dd><dt>输入</dt><dd>语音（PCM16 · 16 kHz）</dd><dt>输出</dt><dd>语音 + 模型文本</dd><dt>参数</dt><dd>沿用模型默认</dd></dl></section><section className="panel"><h3>音色</h3><dl><dt>默认音色</dt><dd>模型默认</dd><dt>参考音频</dt><dd>暂未开放</dd></dl></section></div><Notice>没有独立 ASR、LLM、TTS 或 Judge 模型选项。</Notice></section>:<Pipeline view={initial!} app={app} session={session} draft={draft} change={change} spec={catalog.data!}/>)}
     {invalidNumber&&<Alert type="error" message="请检查历史轮数、静音等待和调用限制的取值范围"/>}
     {invalidSmartTurn&&tab!=='defaults'&&<Alert type="error" message="请检查会话配置中的轮次判停参数"/>}
     {error&&<Alert type="error" message={error}/>}

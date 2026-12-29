@@ -185,7 +185,7 @@ def test_realtime_tickets(setup):
     assert user.post(endpoint, json=payload).status_code == 204
     assert admin.post(endpoint, json=payload, headers={"x-csrf-token": "bad"}).status_code == 403
     other = admin.post("/api/me/apps", json={"name": "端到端", "model": "minicpm-o"}).json()
-    assert admin.post(endpoint, json={"app_id": other["id"]}).status_code == 409
+    assert admin.post(endpoint, json={"app_id": other["id"]}).status_code == 503
 
     engine = create_engine(setup.database_url.get_secret_value())
     sid = setup.cookie("session")

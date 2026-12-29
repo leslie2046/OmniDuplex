@@ -35,6 +35,8 @@ def display_defaults(cfg, mode, *, hosted=False):
     values = dict(overlap_policy="barge_in_on_speech", vad_mode="semantic_vad",
                   silence_ms=500, output_audio=True, output_text=True, video_input=False,
                   max_tool_rounds=5, tool_result_timeout_s=30)
+    if mode == "minicpm-o":
+        return SessionDefaults()
     configured = cfg.cascade_hosted_session_defaults if hosted else cfg.session_defaults.get(mode)
     if configured:
         values.update(configured.model_dump(exclude_none=True, exclude_unset=True))

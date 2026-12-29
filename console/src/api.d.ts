@@ -2897,7 +2897,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade" | "aura";
+            service: "cascade" | "aura" | "minicpm-o";
             /** Service Paused */
             service_paused: boolean;
             /**
@@ -3099,7 +3099,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade" | "aura";
+            service: "cascade" | "aura" | "minicpm-o";
             /**
              * State
              * @enum {string}
@@ -5312,7 +5312,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "cascade" | "aura";
+                service: "cascade" | "aura" | "minicpm-o";
             };
             cookie?: never;
         };

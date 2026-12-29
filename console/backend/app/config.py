@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .session_defaults import ServiceSessionDefaults, StageSampling
-from .protocol import AURA_MODEL, PUBLIC_MODEL
+from .protocol import AURA_MODEL, PUBLIC_MODEL, E2E_MODEL
 
 
 def trusted_url(value: str, local: bool = False) -> str:
@@ -138,6 +138,8 @@ class Settings(BaseSettings):
     api_asr_resolve_token: SecretStr = SecretStr('')
     api_tts_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
+    e2e_upstream: str | None = None
+    e2e_max_sessions: int = Field(default=1, ge=1, le=65535)
     mcp_executor_enabled: bool = True
     provider_key_dir: str = "keys"
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
@@ -158,7 +160,7 @@ class Settings(BaseSettings):
         return self
 
     def upstream_for(self, model: str) -> str | None:
-        return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
+        return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream, E2E_MODEL: self.e2e_upstream}.get(model)
 
     def upstreams_for(self,model: str) -> tuple[str,...]:
         if model in self.gateway_route_pools:
@@ -171,7 +173,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_urls(self):
-        for field in ("cascade_upstream", "aura_upstream", "cascade_managed_upstream"):
+        for field in ("cascade_upstream", "aura_upstream", "cascade_managed_upstream", "e2e_upstream"):
             value = getattr(self, field)
             if value is None:
                 continue
@@ -199,6 +201,8 @@ class Settings(BaseSettings):
         aura=set(self.upstreams_for(AURA_MODEL))
         if local & aura and self.gateway_route_pools:
             raise ValueError("Pooled gateway endpoints must be exclusive to one service")
+        if self.e2e_upstream and self.e2e_upstream in (local | aura | set(self.api_upstreams())):
+            raise ValueError("OD_E2E_UPSTREAM must use a dedicated endpoint")
         key = self.cascade_route_secret.get_secret_value()
         resolver_tokens = {
             "OD_API_LLM_RESOLVE_TOKEN": self.api_llm_resolve_token.get_secret_value(),

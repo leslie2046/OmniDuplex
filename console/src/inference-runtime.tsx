@@ -19,8 +19,8 @@ type MemoryRow=StageMemory['stages'][number]
 const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:'采集器认证失败',invalid:'快照格式或实例不匹配',stale:'采集数据已过期'}
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
-const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM',talker:'Talker',code2wav:'Code2Wav'}
-const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],aura:['asr','llm','talker','code2wav'],'minicpm-o':['端到端']}
+const stageNames:Record<string,string>={omni:'原生端到端',head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM',talker:'Talker',code2wav:'Code2Wav'}
+const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],aura:['asr','llm','talker','code2wav'],e2e:['omni']}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
 const gib=(n:number|null|undefined)=>n==null?'—':(n/1024).toFixed(2)+' GiB'
@@ -60,7 +60,7 @@ export function runtimeCounts(monitors:Monitor[],sharedCascade=false):{running:s
   const replicas=[...samples.flatMap(s=>s.stages.flatMap(stage=>stage.replicas)),...workers.flatMap(w=>w.replicas)]
   const running=replicas.filter(r=>r.state==='running').length+' / '+replicas.length
   const native=samples.map(readySnapshot)
-  if(native.some(s=>!s))return {running,ready:'—',note:'未采集到有效的 Head 就绪快照。'}
+  if(native.some(s=>!s))return {running,ready:'—',note:samples.every(s=>s.profile==='e2e')?'未采集内部 Native Stage 就绪指标。':'未采集到有效的 Head 就绪快照。'}
   if(native.some(s=>s?.warmup_pending))return {running,ready:'—',note:'Head 正在等待启动预热。'}
 
   const workerStates=workers.map(w=>workerReadiness(w.replicas))
@@ -83,7 +83,7 @@ function rowsFor(m:Monitor,snap:Snapshot,native:ReturnType<typeof readySnapshot>
   const memory=memorySnapshot(m)
   const services=profiles[m.profile]??[]
   return snap.stages.map(stage=>{
-    const stageId=services.indexOf(stage.service)
+    const stageId=m.profile==='e2e'?-1:services.indexOf(stage.service)
     return {...stage,nativeExpected:stageId>=0,warming:!!native?.warmup_pending,
       ready:native?.warmup_pending?undefined:native?.stages.find(n=>n.stage_id===stageId),
       memory:memory?.stages.filter(x=>x.service===stage.service)??[]}
@@ -125,7 +125,8 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const trigger=useRef<HTMLElement|null>(null)
   const cascade=profile==='cascade_judge_9b'
   const snap=fresh(monitor)
-  const capacity=useCapacity(session,monitor?.id)
+  const e2e=profile==='e2e'
+  const capacity=useCapacity(session,e2e?undefined:monitor?.id)
   const capacityRows=snap&&!capacity.isError?capacity.data?.rows:undefined
   const native=readySnapshot(snap)
   const rows=monitor&&snap?.docker_status==='ok'?rowsFor(monitor,snap,native):[]
@@ -133,7 +134,7 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const missingWorkers=apiWorkers.filter(({field})=>!snap?.[field]?.length).map(({name})=>name)
   const selected=[...rows,...workers].find(s=>s.service===detail)
   const observation=selected&&observeHealth(selected)
-  const rowOffersLog=(row:StageRow)=>row.replicas.length===1&&(!cascade||!cascadeRowsWithoutLog.has(row.service))&&(!row.apiWorker||row.service==='asr-api')
+  const rowOffersLog=(row:StageRow)=>!e2e&&row.replicas.length===1&&(!cascade||!cascadeRowsWithoutLog.has(row.service))&&(!row.apiWorker||row.service==='asr-api')
   const logs=useStageLogTargets(session,!!monitor&&[...rows,...workers].some(rowOffersLog))
   const logsEnabled=!!monitor&&!logs.isError&&!!logs.data?.includes(monitor.id)
   const ref=profiles[profile]??[]

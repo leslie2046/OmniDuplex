@@ -176,6 +176,8 @@ def restart_supported(monitor, service):
     # Only this restart API gains the new workers; the read-only Stage log
     # allowlist remains independent. API workers are distinct containers,
     # never model forwarding stages inside a Native Head.
+    if monitor.profile == "e2e":
+        return False  # Whole-model native deployment, not a separately restartable Stage.
     if service in API_WORKER_FIELDS:
         return monitor.profile == "cascade_judge_9b" and monitor.service == "cascade"
     return service != "head" and known_service(monitor.profile, service)
@@ -434,7 +436,8 @@ def stage_router(cfg,database,admin):
         if monitor is None or not target_matches(cfg,row):
             # Removed/repointed targets may affect any service.
             from .protocol import NATIVE_MODELS
-            ready=all(paused(db,cfg,s) and lease_count(db,cfg,s)==0 for s in NATIVE_MODELS)
+            ready=all(paused(db,cfg,s) and lease_count(db,cfg,s)==0 for s in NATIVE_MODELS
+                      if s != "minicpm-o" or cfg.upstreams_for(s))
         else:
             ready=maintenance_ready(db,cfg,monitor)
         if not ready:
