@@ -17,7 +17,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark'],[320,'light']] as const)
     await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
     let emit=(_event:unknown)=>{}
     const media=Buffer.from('reference media fixture'.repeat(16)).toString('base64')
-    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
       emit=event=>ws.send(JSON.stringify(event))
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))

@@ -33,6 +33,7 @@ class ThinkingCapability(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["toggle", "fixed"]
     adapter: Literal["deepseek", "qwen", "siliconflow", "minimax"]
+    display: Literal["reasoning_content"] | None = None
 
 
 class Properties(BaseModel):

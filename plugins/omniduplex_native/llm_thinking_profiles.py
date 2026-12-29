@@ -45,6 +45,7 @@ class Profile:
     mode: str
     adapter: str
     rules: dict[str, Rule]
+    display: str | None = None
 
 
 def compile_profile(provider, entry):
@@ -57,7 +58,8 @@ def compile_profile(provider, entry):
             raise ValueError("Thinking fields require an explicit capability")
         return None
     if (entry.get("model_type") != "llm" or props.get("mode") != "chat"
-            or not isinstance(capability, dict) or set(capability) != {"mode", "adapter"}
+            or not isinstance(capability, dict) or not {"mode", "adapter"} <= set(capability) <= {"mode", "adapter", "display"}
+            or ("display" in capability and (capability["display"] != "reasoning_content" or provider not in ("deepseek", "qwen", "siliconflow")))
             or capability["mode"] not in ("toggle", "fixed")
             or capability["adapter"] != provider or provider not in FIELDS):
         raise ValueError("Invalid application thinking capability")
@@ -96,7 +98,7 @@ def compile_profile(provider, entry):
         raise ValueError("Toggle capability requires a mode parameter")
     if mode == "fixed" and MODE in result:
         raise ValueError("Fixed thinking mode is not configurable")
-    return Profile(mode, provider, result)
+    return Profile(mode, provider, result, capability.get("display"))
 
 
 def load_thinking_profiles(root: Path):

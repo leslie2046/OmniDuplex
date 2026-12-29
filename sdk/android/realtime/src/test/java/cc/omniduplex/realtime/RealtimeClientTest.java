@@ -53,6 +53,7 @@ public class RealtimeClientTest {
         final LinkedBlockingQueue<RealtimeClient.State> states = new LinkedBlockingQueue<>();
         final LinkedBlockingQueue<String> errors = new LinkedBlockingQueue<>();
         final LinkedBlockingQueue<String> text = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<String> reasoning = new LinkedBlockingQueue<>();
         final LinkedBlockingQueue<String> asr = new LinkedBlockingQueue<>();
         final LinkedBlockingQueue<String> speech = new LinkedBlockingQueue<>();
         final LinkedBlockingQueue<String> function = new LinkedBlockingQueue<>();
@@ -61,6 +62,8 @@ public class RealtimeClientTest {
         final LinkedBlockingQueue<String> events = new LinkedBlockingQueue<>();
         @Override public void onState(RealtimeClient.State s) { states.add(s); }
         @Override public void onError(String code, String request, String response) { errors.add(code); }
+        @Override public void onReasoningDelta(String r,String s,String d) { reasoning.add(r+":"+s+":"+d); }
+        @Override public void onReasoningDone(String r,String s,String status,Long duration) { reasoning.add(r+":"+s+":"+status+":"+duration); }
         @Override public void onText(String r, String i, String t, boolean audio, boolean end) { text.add(t + ":" + end); }
         @Override public void onTranscription(String i,String t,long rev,boolean end,boolean discard) { asr.add(t + ":" + rev + ":" + end); }
         @Override public void onSpeech(String id,String state,String r) { speech.add(state); }
@@ -131,6 +134,37 @@ public class RealtimeClientTest {
     private RealtimeClient.SessionOptions voiceOptions() {
         return new RealtimeClient.SessionOptions.Builder().input(RealtimeClient.Input.VOICE_AND_TEXT)
                 .output(RealtimeClient.Output.AUDIO).build();
+    }
+
+    @Test public void reasoningOptInIsSeparateAndBoundedByResponse() throws Exception {
+        client = new RealtimeClient("ws://127.0.0.1:" + server.getPort(), observer, null,
+                Collections.singleton("reasoning"), true);
+        assertTrue(client.connect("test_fixture_only", "device_1", textOptions()));
+        RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+        assertEquals("/v1/realtime?model=cascade&protocol=od-v2&diagnostics=reasoning", request.getPath());
+        confirm(config());
+        created("r",json());
+        peer.send(json("type","response.reasoning_summary_text.delta","response_id","other","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta","wrong"));
+        peer.send(json("type","response.reasoning_summary_text.delta","response_id","r","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta","opaque","signature","private"));
+        peer.send(json("type","response.reasoning_summary_text.delta","response_id","r","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta","public"));
+        assertEquals("r:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:public",observer.reasoning.poll(5,TimeUnit.SECONDS));
+        peer.send(json("type","response.reasoning_summary_text.done","response_id","r","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status","completed","duration_ms",9));
+        assertEquals("r:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:completed:9",observer.reasoning.poll(5,TimeUnit.SECONDS));
+        peer.send(json("type","response.reasoning_summary_text.delta","response_id","r","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta","late"));
+        terminal("r","completed");
+        assertEquals("r:completed",observer.done.poll(5,TimeUnit.SECONDS));
+        assertNull(observer.reasoning.poll(200,TimeUnit.MILLISECONDS));
+        assertNull(observer.text.poll(200,TimeUnit.MILLISECONDS));
+        assertFalse(observer.events.contains("response.reasoning_summary_text.delta"));
+    }
+
+    @Test public void reasoningUnsubscribedNeverCallsAnyCallback() throws Exception {
+        start(textOptions()); confirm(config()); created("r",json());
+        peer.send(json("type","response.reasoning_summary_text.delta","response_id","r","segment_id","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta","public"));
+        terminal("r","completed");
+        assertEquals("r:completed",observer.done.poll(5,TimeUnit.SECONDS));
+        assertNull(observer.reasoning.poll(200,TimeUnit.MILLISECONDS));
+        assertFalse(observer.events.contains("response.reasoning_summary_text.delta"));
     }
 
     @Test public void textAckBeforeCreateAndFinalTextReplacesDelta() throws Exception {

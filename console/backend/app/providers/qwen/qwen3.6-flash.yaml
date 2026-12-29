@@ -17,6 +17,7 @@ model_properties:
   app_thinking:
     mode: toggle
     adapter: qwen
+    display: reasoning_content
   mode: chat
   context_size: 1000000
 reference: models/tongyi/models/llm/qwen3.6-flash.yaml

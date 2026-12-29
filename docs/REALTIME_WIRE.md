@@ -21,7 +21,8 @@ wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance
 浏览器票据或 tool 权限。重复、未知参数拒绝。诊断默认关闭。
 `performance` 订阅首包（现有浏览器能力）、被忽略轮、完整性能详情；
 `mcp` 订阅服务端工具进度。订阅不扩大权限、不改变性能入库、工具执行或取消。
-Console Playground 明确请求两类诊断；普通 SDK 不订阅即可保持轻量。
+`reasoning` 独立订阅实际公开的用户可见 Provider 摘要增量及分段终态，默认关闭。
+Console Playground 明确请求三类诊断；普通 SDK 不订阅即可保持轻量。
 
 ## 上行
 
@@ -72,6 +73,26 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 不支持的字段拒绝，后续单独扩展，而非静默忽略。服务端实际确认值
 包含实际模型/应用的 OmniDuplex 扩展参数，不保证第三方 GA SDK 可不经适配直接使用。
 
+## 用户可见思考摘要（可选订阅）
+
+仅当供应商协议明确主动提供给调用者用于展示的公开内容时，经过已授权 API LLM 路由发送。
+不发送内部隐藏推理、签名、加密或 redacted 数据，不因配置开启思考就虚构状态或文本。
+订阅不更改模型配置、工具执行或输出模态；文字播报、本地模型及没有公开内容的模型不产生摘要。
+
+```json
+{"type":"response.reasoning_summary_text.delta","response_id":"resp_1","segment_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delta":"公开摘要示例"}
+{"type":"response.reasoning_summary_text.done","response_id":"resp_1","segment_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","duration_ms":350}
+```
+
+`response.created` 后才接受同一 `response_id` 的分段。首条非空白真实增量标记正在思考，
+其后按序追加同 `segment_id`（32 位小写十六进制匿名 ID）的 `delta`，终态 `status` 为 `completed`、`cancelled` 或 `failed`。
+`duration_ms` 可省略（非负整数，小于 86400000），仅由实际分段观察的单调时钟耗时提供，不是模型内部计算时间。
+回复完成、取消、替换时终结未结束的分段，关闭连接后本地结束显示且丢弃迟到事件。
+每个增量最多 4096 UTF-8 字节，每回复最多 65536 字节、16 个分段、1024 个增量；超限部分丢弃，不影响普通回复。
+这是独立的实时展示通道，不属于普通文本、语音字幕、TTS、输入历史、工具或持久化 Trace；
+客户端不得写入通用事件日志/导出，也不能发送这些下行事件作为上行输入。
+无事件不代表未启用思考，也不等于已完成；不能从普通输出延时推断。
+
 ## 下行与保留原则
 
 | 事件组 | 用途 | od-v2 |
@@ -87,6 +108,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | speech_text_buffer.updated | 当前请求的接收、排队、合成或撤销状态 | 保留，不作为成功或播放回执 |
 | response.created / done | 回复起止，done 的 status 可为 completed、failed、cancelled 等 | 保留 |
 | response.output_item.added / done、response.content_part.added / done | 回复中条目与内容分段 | 保留，不能用 Item done 互相替代；按 [GA 事件定义](https://developers.openai.com/api/reference/resources/realtime/server-events#response-content-part-done)，独立 `part.type` 为 `text` / `audio`，条目 `item.content[].type` 为 `output_text` / `output_audio`，二者不可混用，不是旧协议兼容别名 |
+| response.reasoning_summary_text.delta / done | 独立的用户可见 Provider 摘要；非普通答复 | 仅 `reasoning` 订阅、已鉴权且当前 API LLM 路由确认后透传 |
 | response.output_text.delta / done | 纯文本以 content_index 关联 | 保留 |
 | response.output_audio.delta / done | 音频增量与结束 | 保留 |
 | response.output_audio_transcript.delta / done | 音频对应文本 | 无内容且无 metadata 的空 delta 不发送；done 保留 |

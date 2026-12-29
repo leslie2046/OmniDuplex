@@ -171,3 +171,11 @@ LLM Worker 在实际授权任务中复用 HTTP/1.1 Client（OpenAI-compatible、
 选中的 API 路由在 Gateway 鉴权后将应用参数放入独立签名 claim，Head 校验并在同一会话固定，Worker 每次都以实际已解析模型重新校验，在仅该请求的配置副本上合并，禁止修改共享 Resolver 缓存。未配置或清除后保留现有 DeepSeek/Qwen/SiliconFlow/MiniMax wire 默认；实际思考输出不进入可见回答/TTS。仅支持明确声明并实现 wire 适配的模型；本地 Native prompt 当前禁用思考，尚未有安全的 reasoning-aware streaming/tool parser 验证，因此不开放本地思考覆盖。通用 vLLM/Xinference 和未确认能力的自定义模型不宣称支持。真实供应商请求仍由负责人实机验证。
 
 接口参考：[DeepSeek thinking](https://api-docs.deepseek.com/guides/thinking_mode/)、[Qwen OpenAI-compatible](https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions)、[SiliconFlow reasoning](https://docs.siliconflow.cn/docs/userguide/capabilities/reasoning)、[MiniMax text generation](https://platform.minimax.io/docs/guides/text-generation)。
+
+### 独立公开思考摘要展示
+
+思考参数的支持与可展示思考摘要是两项独立能力。只有模型 YAML 明确声明，并且实际官方端点/适配器与供应商文档确认为面向调用者展示的字段，才可选择性转发；目前候选字段为 DeepSeek、阿里云千问与硅基流动官方文档的独立 `reasoning_content` 用户展示字段。参见 [DeepSeek 对话示例](https://api-docs.deepseek.com/guides/build_a_chatbot/)、[千问深度思考](https://www.alibabacloud.com/help/en/model-studio/deep-thinking)、[硅基流动流式调用](https://docs.siliconflow.cn/docs/userguide/capabilities/stream-mode)。未明确支持、代理端点、普通回答中的 `<think>`、签名块和 redacted/encrypted 块，一律不推断、不转发；MiniMax 工具续推所需的私有签名内容仍仅按原协议内部保留。
+
+公开摘要通过独立 Realtime 事件按授权订阅交付（[OD-v2 线协议](REALTIME_WIRE.md)），仅当前响应临时展示，不合成语音、不记入普通会话记录、调试事件导出或日志、不参与下一轮普通上下文，也不计入 TTFT 首个有效回答文本。思考时长仅为本平台观察到的公开摘要流持续时间，不等同于供应商内部计算时长。仅设置已开启不能证明供应商实际产生可见思考摘要；无内容时不得生成占位的假思考，不额外发起模型调用。
+
+新增适配器须以官方协议及真实字段为依据，离线覆盖公开摘要与普通文本交错、空增量、终态/取消、跨响应隔离、大小限制、无订阅以及私有块和代理端点不得外泄，真实供应商展示由负责人授权实测。

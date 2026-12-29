@@ -28,7 +28,7 @@ async function connect(page:Page,typed=false){
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
   let send:(event:object)=>void
   const inputs:string[]=[],cleared:string[]=[]
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     send=e=>ws.send(JSON.stringify(e))
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))

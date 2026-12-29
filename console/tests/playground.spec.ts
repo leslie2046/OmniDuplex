@@ -25,7 +25,7 @@ test('Playground 临时 VAD 正确传入、确认、锁定及恢复继承',async
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
   const requests:any[]=[]
   let frames=0,confirmTurn=true,rejectedFrames=0
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     let rejected=false
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -91,7 +91,7 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     let typedId=''
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -180,7 +180,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     disconnect=()=>{void ws.close()}
     sendEvent=raw=>ws.send(raw)
     ws.onMessage(raw=>{
@@ -328,7 +328,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
     expect(route.request().postDataJSON()).toEqual({app_id:aura.id})
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=aura&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=aura&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     let audioReceived=false
     let textReceived=false
     ws.onMessage(raw=>{
@@ -403,7 +403,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
     {id:'1',name:'juhe__get_weather',server:'聚合数据',selected:true,available:true,icon_data:logo}
   ]}}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       const send=(event:object)=>ws.send(JSON.stringify(event))
@@ -481,7 +481,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,version}]}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let initialized=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       if(event.type==='session.update'){
@@ -541,7 +541,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
 
 test('Playground 展示真实响应性能并保留未上报字段',async({page})=>{
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       const send=(e:object)=>ws.send(JSON.stringify(e))
@@ -578,7 +578,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   const first={omni_observed_submit_ms:10,omni_observed_first_ms:70,omni_observed_finish_ms:260,omni_llm_output_tokens:5}
   const missing={omni_observed_submit_ms:8}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     let turn=0,input=''
     const send=(e:object)=>ws.send(JSON.stringify(e))
     const performance=(i:number,inputRef:string)=>{
@@ -667,7 +667,7 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
   let sent=false, observed=false
   let publish=()=>{}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     publish=()=>{
       observed=true
@@ -729,7 +729,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[320,'dar
     await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
     let emit:(event:object)=>void=()=>{}
     const commands:Record<string,unknown>[]=[]
-    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
       emit=event=>ws.send(JSON.stringify(event))
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))
@@ -797,7 +797,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   ]}}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let emit:(value:Record<string,unknown>)=>void=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     emit=value=>ws.send(JSON.stringify(value))
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
@@ -900,7 +900,7 @@ for(const [remoteAsr,remoteTts] of [[false,false],[false,true],[true,false],[tru
       '9':{omni_observed_submit_ms:175},
     }
     await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
-    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))
         const send=(e:object)=>ws.send(JSON.stringify(e))

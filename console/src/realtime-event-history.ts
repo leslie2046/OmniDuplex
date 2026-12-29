@@ -32,6 +32,8 @@ function reportMetadata(payload:unknown) {
 }
 function project(type:string,payload:unknown,characters:number,binaryBytes?:number) {
   if(binaryBytes!==undefined)return JSON.stringify({type,omitted:'binary',bytes:binaryBytes})
+  if(/^response\.reasoning(?:[._]|$)/.test(type))
+    return JSON.stringify({type,...reportMetadata(payload),omitted:'reasoning_summary'})
   if(type===invalidType)return JSON.stringify({type,omitted:'invalid_json',characters})
   const oversized=()=>JSON.stringify({type,...reportMetadata(payload),omitted:'event_too_large',characters})
   // Do not walk or duplicate giant payloads just to display a preview.
@@ -44,6 +46,10 @@ function project(type:string,payload:unknown,characters:number,binaryBytes?:numb
       const mediaParent=typeof parent.type==='string'&&/^(?:input_|output_)?(?:audio|image|video|binary)(?:\/|$)/i.test(parent.type)
       const mime=parent.mime_type??parent.mimeType
       const mediaMime=typeof mime==='string'&&/^(?:audio|image|video)\/|^application\/octet-stream$/i.test(mime)
+      const blockType=value&&typeof value==='object'?(value as {type?:unknown}).type:undefined
+      if((typeof blockType==='string'&&/^(?:reasoning|thinking|redacted_thinking)(?:[._]|$)/.test(blockType))||
+        (value!=null&&typeof value!=='boolean'&&typeof value!=='number'&&/^(?:reasoning(?:_content|_summary|_summary_text|_text|_details|_signature)?|thinking(?:_content|_text|_signature)?|redacted_thinking)$/.test(field)))
+        return {omitted:'reasoning_summary'}
       if(value!=null&&typeof value!=='number'&&typeof value!=='boolean'&&(mediaFields.has(field)
         ||((field==='delta'||field==='data'||field==='payload'||field==='chunk')&&(isMediaDelta||mediaParent||mediaMime))
         ||(typeof value==='string'&&/^data:(?:(?:audio|image|video)\/|[^,]*;base64,)/i.test(value))))return mediaPlaceholder(value)

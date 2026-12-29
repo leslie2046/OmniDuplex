@@ -23,6 +23,7 @@ import { DuckVolumeSetting,PlaybackBufferSetting,PlaybackBufferDetails,loadDuckV
 import { loadPlaybackPreset,savePlaybackPreset,type PlaybackDiagnostics } from './playback-buffer'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import './playground.css'
+import type {ReasoningSummary} from './reasoning-summary'
 
 type App = Schema['AppView']
 type RealtimeApp = App & { model: RealtimeModel }
@@ -144,6 +145,18 @@ function MessageContent({line,children}:{line:Line;children?:ReactNode}){
   </div>
 }
 
+function ReasoningCard({record}:{record:ReasoningSummary}){
+  const [choice,setChoice]=useState<boolean>()
+  const open=choice??record.status==='in_progress'
+  const duration=record.duration_ms===undefined?'':'（用时 '+(record.duration_ms/1000).toFixed(1)+' 秒）'
+  const title=record.status==='in_progress'?'正在思考':record.status==='completed'?'已思考'+duration:record.status==='cancelled'?'思考已中断':'思考未完成'
+  if(record.status==='completed'&&!record.text)return <small className="pgReasoningAbsent" role="status">本轮未收到可展示的思考内容（不是思考失败，也不证明未执行思考）。</small>
+  return <div className="pgReasoning" data-state={record.status}>
+    <button type="button" className="pgReasoningTitle" aria-label={title} aria-expanded={open} onClick={()=>setChoice(!open)}><span className="pgReasoningIcon"><Icon name="BrainCircuit" size={16}/></span><span role="status">{title}</span><span className="pgReasoningChevron"><Icon name="ChevronRight" size={16}/></span></button>
+    {open&&<div className="pgReasoningContent">{record.text||'无公开内容'}</div>}
+  </div>
+}
+
 function UserMessage({line,children}:{line:Line;children?:ReactNode}){
   return <div className="pgUtterance" data-speaker="user">
     <span className="pgAvatar"><Icon name="UserRound" size={16}/></span>
@@ -224,6 +237,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     ...preferences.data.service_defaults,
     ...Object.fromEntries(Object.entries(preferences.data.defaults).filter(([,value])=>value!=null))
   } as Schema['SessionDefaults']|undefined
+  const thinkingCapability=llmChoice?.profile?.model_properties?.app_thinking
+  const thinkingRule=llmChoice?.profile?.llm_thinking_parameters?.find(p=>p.name==='enable_thinking')
+  const thinkingConfigured=defaults?.llm_thinking_parameters?.enable_thinking??thinkingRule?.default
+  const thinkingLabel=thinkingCapability?.mode==='fixed'?'固定开启（模型声明）':
+    thinkingConfigured===true?'开启（配置）':thinkingConfigured===false?'关闭（配置）':'沿用默认'
   const active=useRef<Call|null>(null)
   const level=useRef<WaveInput>({rms:0,sampledAt:-Infinity})
   const [phase,setPhase]=useState<Phase>('未连接')
@@ -398,6 +416,15 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         if(message)addNotice(message,'error')
       },
       discardTranscript:id=>{seenLines.delete(id);if(lastLine===id)lastLine=undefined;setLines(previous=>previous.filter(row=>row.id!==id||!row.provisional))},
+      reasoning:record=>setLines(previous=>{
+        const index=previous.findIndex(line=>line.id===record.id&&line.channel==='reasoning')
+        const line:Line={id:record.id,speaker:'助手',channel:'reasoning',text:'',responseId:record.responseId,reasoning:record}
+        const anchor=index<0?previous.findIndex(row=>row.responseId===record.responseId&&!row.reasoning):-1
+        const next=index>=0?previous.map((old,i)=>i===index?line:old):
+          anchor>=0?[...previous.slice(0,anchor),line,...previous.slice(anchor)]:[...previous,line]
+        const retained=new Set(next.filter(row=>row.reasoning).slice(-32).map(row=>row.id))
+        return next.filter(row=>!row.reasoning||retained.has(row.id))
+      }),
       transcript:(line,append)=>{
         // Keep whitespace deltas inside a real reply, never create a blank tool bubble.
         if(!seenLines.has(line.id)&&!line.text.trim())return
@@ -415,7 +442,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           return next
         })
       },
-    },textOnly,playbackPreset)
+    },textOnly,playbackPreset,Boolean(thinkingCapability&&(thinkingCapability.mode==='fixed'||thinkingConfigured===true)))
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
       desiredAudio,semanticActive?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
@@ -469,7 +496,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     const id=turn.input.inputId
     if(id)turnByInput.set(id,turnByInput.has(id)?null:turn)
   }
-  const responseLines=new Map(lines.flatMap(line=>line.responseId?[[line.responseId,line] as const]:[]))
+  const responseLines=new Map(lines.flatMap(line=>line.responseId&&!line.reasoning?[[line.responseId,line] as const]:[]))
   const toolsByTurn=new Map<string,ToolRecord[]>()
   const toolsAfter=new Map<string|undefined,ToolRecord[]>()
   for(const tool of tools){
@@ -518,8 +545,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       }}>{label??<LatencySummary {...timing(line,turn)}/>}</Button>
   }
   function reply(line:Line,turn?:Turn){
+    if(line.reasoning)return <ReasoningCard key={line.id} record={line.reasoning}/>
     return <MessageContent key={line.id} line={line}>
-      {(!turn||turn.messages.at(-1)===line)&&performanceButton(line,turn)}
+      {(!turn||turn.messages.filter(row=>!row.reasoning).at(-1)===line)&&performanceButton(line,turn)}
     </MessageContent>
   }
 
@@ -672,7 +700,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           <div id="pg-settings-model" className="appForm pgModels" role="tabpanel" tabIndex={0} hidden={settingsTab!=='model'} aria-labelledby="pg-settings-tab-model">
             <h2>模型配置</h2>
             {app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}{asrModel?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</dd>
-              <dt>语言模型</dt><dd>{llmLabel}</dd><dt>语音合成</dt><dd>{ttsLabel}</dd>
+              <dt>语言模型</dt><dd>{llmLabel}</dd>{thinkingCapability&&defaults?<><dt>深度思考</dt><dd>{thinkingLabel}</dd></>:null}<dt>语音合成</dt><dd>{ttsLabel}</dd>
               {app.model!=='aura'&&<><dt>响应判定</dt><dd>{localLabel('judge')}</dd></>}
             </dl>:<small>请选择应用。</small>}
           </div>

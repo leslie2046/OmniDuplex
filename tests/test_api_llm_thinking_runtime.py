@@ -103,5 +103,6 @@ class RuntimeThinking(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200,
                 text="".join("data: "+json.dumps(e)+"\n\n" for e in events)))) as client:
             outputs = [o async for o in stream_chat(apply_thinking(config,{MODE:True}), MESSAGES, client=client)]
-        self.assertEqual([o.text for o in outputs], ["visible","visible"])
+        self.assertEqual([o.text for o in outputs if o.api_reasoning_display is None], ["visible","visible"])
+        self.assertEqual([o.text for o in outputs if o.api_reasoning_display is not None], ["", ""])
         self.assertTrue(all(o.reasoning_content is None for o in outputs))

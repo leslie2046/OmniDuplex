@@ -14,7 +14,7 @@ from app import gateway, mcp_executor
 from app.mcp_relay import McpRelay
 from app.performance import TraceWriter
 from app.protocol import LLM_ACK_FIELD
-from app.wire_profile import WireProfile
+from app.wire_profile import WireProfile, ReasoningLane, REASONING_DELTA, REASONING_DONE
 from tests.test_shared_cascade import settings
 
 
@@ -115,6 +115,43 @@ class WireProfileTest(unittest.TestCase):
             w.normalize_upload({"type":"input_audio_buffer.append","audio":"AAAA"})
 
 
+class ReasoningProjectionTest(unittest.TestCase):
+    def test_transient_shape_limits_and_response_ownership(self):
+        lane = ReasoningLane()
+        delta = dict(type=REASONING_DELTA, response_id="r", segment_id="a"*32, delta="public")
+        done = dict(type=REASONING_DONE, response_id="r", segment_id="a"*32, status="completed", duration_ms=12)
+        self.assertTrue(profile("diagnostics=reasoning").wants("reasoning"))
+        self.assertIsNone(profile("diagnostics=reasoning").project(json.dumps(delta)))
+        self.assertIsNone(lane.project(delta))
+        lane.observe_public(dict(type="response.created", response={"id":"r"}))
+        for invalid in ({**delta,"response_id":"other"}, {**delta,"delta":" "},
+                        {**delta,"delta":"界"*1400}, {**delta,"signature":"hidden"},
+                        {**delta,"type":"response.reasoning_content.delta"}):
+            self.assertIsNone(lane.project(invalid))
+        self.assertIsNone(lane.project(done))
+        self.assertEqual(delta, lane.project(delta))
+        self.assertEqual(done, lane.project(done))
+        self.assertIsNone(lane.project(delta))
+        self.assertIsNone(lane.project(done))
+        self.assertIsNotNone(lane.project({**delta,"segment_id":"b"*32}))
+        lane.cancel({"response_id":"r"})
+        self.assertIsNone(lane.project({**delta,"segment_id":"b"*32}))
+        terminal = lane.observe_public(dict(type="response.done", response={"id":"r","status":"cancelled"}))
+        self.assertEqual(terminal, [dict(type=REASONING_DONE,response_id="r",segment_id="b"*32,status="cancelled")])
+        lane.observe_public(dict(type="response.created",response={"id":"speech","metadata":{"source":"speech"}}))
+        self.assertIsNone(lane.project({**delta,"response_id":"speech"}))
+        lane.observe_public(dict(type="response.created",response={"id":"next"}))
+        self.assertIsNone(lane.project(delta))
+        self.assertIsNotNone(lane.project({**delta,"response_id":"next"}))
+
+    def test_budget_and_terminal(self):
+        lane = ReasoningLane()
+        lane.observe_public(dict(type="response.created",response={"id":"r"}))
+        delta = dict(type=REASONING_DELTA,response_id="r",segment_id="a"*32,delta="x"*4096)
+        for _ in range(16): self.assertIsNotNone(lane.project(delta))
+        self.assertIsNone(lane.project(delta))
+        self.assertIsNotNone(lane.project(dict(type=REASONING_DONE,response_id="r",segment_id="a"*32,status="completed")))
+
 class GatewayWebSocketTest(unittest.TestCase):
     def test_real_websocket_entrypoint_and_upstream(self):
         cfg=settings()
@@ -166,6 +203,60 @@ class GatewayWebSocketTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join(timeout=3)
+
+    def test_reasoning_subscription_real_entrypoint_and_trace_isolation(self):
+        from app.api_binding import Binding
+        for subscribe, mcp_enabled in ((True,False),(False,False),(True,True),(False,True)):
+            with self.subTest(subscribe=subscribe, mcp_enabled=mcp_enabled):
+                cfg = settings(mcp_executor_enabled=mcp_enabled)
+                mcp_received = []
+                original_observe = McpRelay.observe
+                async def observe(self, raw):
+                    mcp_received.append(raw)
+                    return await original_observe(self, raw)
+                def upstream(ws):
+                    initial = json.loads(ws.recv(timeout=3))
+                    delta = dict(type=REASONING_DELTA,response_id="r",segment_id="a"*32,delta="public fixture")
+                    for event in (
+                        delta,  # no acknowledged route or response
+                        {"type":"session.updated","session":{"model":initial["session"]["model"],"modalities":["text"],LLM_ACK_FIELD:"route"}},
+                        {"type":"response.created","response":{"id":"r","modalities":["text"]}},
+                        {**delta,"response_id":"other"}, {**delta,"signature":"opaque"}, delta,
+                        {"type":"response.output_text.delta","response_id":"r","delta":"answer"},
+                        {"type":"response.done","response":{"id":"r","status":"completed"}}, delta,
+                        {"type":"session.closed"},
+                    ): ws.send(json.dumps(event))
+                with serve(upstream,"127.0.0.1",0) as server:
+                    worker=Thread(target=server.serve_forever,daemon=True); worker.start()
+                    try:
+                        target=f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
+                        binding=Binding("m","p",1,1,"model","alias","provider",target,"managed:model","route")
+                        grant=gateway.Grant("s",1,"app",1,"cascade",target,"key",None,binding=binding)
+                        trace=Mock(close=AsyncMock(),drain=Mock(return_value=[]),drain_latency=Mock(return_value=[]))
+                        app=FastAPI(); app.include_router(gateway.gateway_router(cfg,None))
+                        suffix="&diagnostics=reasoning" if subscribe else ""
+                        with (patch.object(gateway,"authorize",return_value=grant),
+                              patch.object(gateway,"still_authorized",return_value=True),
+                              patch.object(gateway,"renew",return_value=True),patch.object(gateway,"finish"),
+                              patch.object(gateway,"TraceWriter",return_value=trace),
+                              patch.object(mcp_executor,"definitions",AsyncMock(return_value=([],{}))),
+                              patch.object(McpRelay,"observe",observe),TestClient(app) as client,
+                              client.websocket_connect("/v1/realtime?model=cascade&protocol=od-v2"+suffix) as socket):
+                            socket.send_json({"type":"session.update","session":{"type":"realtime","output_modalities":["text"],"turn_detection":None}})
+                            self.assertEqual(socket.receive_json()["type"],"session.updated")
+                            self.assertEqual(socket.receive_json()["type"],"response.created")
+                            if subscribe: self.assertEqual(socket.receive_json()["delta"],"public fixture")
+                            self.assertEqual(socket.receive_json()["delta"],"answer")
+                            if subscribe:
+                                self.assertEqual(socket.receive_json(),dict(type=REASONING_DONE,response_id="r",segment_id="a"*32,status="completed"))
+                            self.assertEqual(socket.receive_json()["type"],"response.done")
+                            self.assertEqual(socket.receive_json()["type"],"session.closed")
+                        self.assertNotIn("public fixture", repr(trace.method_calls))
+                        self.assertNotIn("public fixture", repr(mcp_received))
+                        if mcp_enabled:
+                            self.assertTrue(any("answer" in event for event in mcp_received))
+                    finally:
+                        server.shutdown(); worker.join(timeout=3)
 
     def test_invalid_query_is_rejected_before_authentication_db(self):
         for query in ("protocol=unexpected","protocol=od-v2&protocol=legacy",

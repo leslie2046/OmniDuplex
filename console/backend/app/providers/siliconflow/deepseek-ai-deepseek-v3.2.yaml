@@ -16,6 +16,7 @@ model_properties:
   app_thinking:
     mode: toggle
     adapter: siliconflow
+    display: reasoning_content
   mode: chat
   context_size: 163840
 reference: models/siliconflow/models/llm/deepseek-v3.2.yaml

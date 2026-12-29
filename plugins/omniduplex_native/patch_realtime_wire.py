@@ -76,6 +76,14 @@ EVENT_EDITS = [
 ]
 
 
+REASONING_CHANNEL_EDITS = [(
+        '        if isinstance(model_result.get("error_code"), str):\n            self._fail_response_from_model_error(model_result)',
+        '        from omniduplex_native.reasoning_display import CLAIM, emit_native\n'
+        '        if CLAIM in model_result:\n            return close_reason, emit_native(self, model_result)\n'
+        '        if isinstance(model_result.get("error_code"), str):\n            self._fail_response_from_model_error(model_result)',
+    )]
+
+
 def patch():
     edit(RUNNER, RUNNER_EDITS)
     edit(EVENTS, EVENT_EDITS)
@@ -90,7 +98,7 @@ def patch():
     )])
     # Keep subtitles in the public projection, but leave the model's
     # ACK-backed assistant snapshot empty even when playback succeeds.
-    edit("vllm_omni.engine.duplex.session.model_channel", [(
+    edit("vllm_omni.engine.duplex.session.model_channel", REASONING_CHANNEL_EDITS + [(
         '        if isinstance(text, str) and text:\n            if target_id is not None:',
         '        if isinstance(text, str) and text and not model_result.get("direct_speech"):\n'
         '            if target_id is not None:',
