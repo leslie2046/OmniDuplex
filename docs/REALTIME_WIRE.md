@@ -109,25 +109,26 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 ## 文字打断
 
-全级联（Cascade）的普通文字消息和语音输入遵循同一应用打断策略。发送带唯一 `item.id` 的用户 `conversation.item.create`（内容为 `input_text`），再发送一次 `response.create`。没有正在生成或尚未播完的回复时，直接走原文字请求路径。播放期间无需先清空音频、取消回复或伪造播放回执。直接播报仍使用下节的独立协议。
+全级联（Cascade）的普通文字消息和语音输入遵循同一应用打断策略。发送带唯一 `item.id` 的用户 `conversation.item.create`（内容为 `input_text`），再发送一次 `response.create`。没有正在生成或尚未播完的回复时，语义打断策略仍执行一次最终 RJ，其他策略直接走原文字请求路径。播放期间无需先清空音频、取消回复或伪造播放回执。直接播报仍使用下节的独立协议。
 
 仅文字输入可在允许覆盖的应用首次更新时指定 `input_modalities: ["text"]`，保留 `turn_detection: null`。可沿用应用策略，或在允许覆盖时同次指定 `overlap_policy`。使用语音输出时按实际播放进度发送 `playback.ack`，包括尾包。等待 `session.updated` 确认再发送。仅文字输入配置了明确策略时，网关校验新版 Head 的 `session.text_overlap_policy` 并回显生效的 `session.overlap_policy`。未确认时拒绝建连。语音＋文字输入沿用原有语音策略协商。
 
 - 立即打断（`barge_in_on_speech`）收到已提交的文字后立即中断旧回复并回答。
 - 播放期间聆听（`listen_only`）等待旧回复生成结束、任务退出和实际播放完成，再自动回答。单独收到 `response.done` 不代表客户端已播完。
-- 语义打断（`semantic_interrupt`）将完整文字交给打断判断器和回复判断器并行判断。文字不经 ASR、VAD 或麦克风降音。仅要求停止时可以停止但不回答，附和时可继续播放且不回答，明确要求稍后回答时可排队。判断超过 1 秒、不可用或结果不确定时保留输入，按聆听策略等待。
+- 语义打断（`semantic_interrupt`）完整文字与非流式 ASR 最终转写使用同一最终 Response Judge（RJ）提示词及 YES/NO 标签，不再执行 IJ。RJ YES 取消仍在生成或尚未播完的旧回复并回答；旧回复已结束则直接答复。RJ NO 不取消旧回复，不产生新回复，并明确关联被忽略的输入。文字不经 ASR、VAD 或麦克风降音。明确只停止播放请使用显式取消。IJ 仅在流式 ASR 增量期间提前判断，提前停止后最终 RJ NO 不会恢复已取消的回复。文字判定超过 1 秒、不可用或结果不确定时不主动取消、不标记已忽略，仍保留原有有界等待与正常放行退路。
 
-通过 `overlap.decision.metadata.input_item_id` 关联本次输入，`metadata.response_id` 标记之前的回复。只对关联的消息更新状态。使用以下 `reason` 区分处理结果。
+通过 `overlap.decision.metadata.input_item_id` 关联本次输入，`metadata.response_id` 标记之前的回复（空闲时无旧回复关联）。只对关联的消息更新状态。使用以下 `reason` 区分处理结果。
 
 | reason | 客户端处理 |
 | --- | --- |
 | `text_judging` | 等待判定，仍可追加文字 |
-| `text_queued`、`text_fallback` | 继续播放并正常确认，等待服务端放行 |
+| `text_queued` | 播放期间聆听策略排队；继续播放并正常确认 |
+| `text_fallback` | 判定异常或超时退路，不是语义判定结果；等待服务端放行 |
 | `text_interrupt`、`text_released` | 按原协议处理旧回复的取消或清空，等待新 `response.created` |
-| `text_stop`、`text_listen` | 分别为停止或继续，本次无需等待新回复，用户消息保留 |
+| `text_listen` | RJ NO，保留旧回复（若有），无需等待新回复，用户消息保留 |
 | `text_cancelled` | 排队期间输入被删除或待答集合改变，原请求不再自动生成 |
 
-`text_listen` 表示无需回复，可在对应消息下显示「已忽略」。多条文字一起被忽略时，`metadata.ignored_input_item_ids` 按消息顺序列出本组 ID。单条或旧版服务只返回 `metadata.input_item_id`。迟到的判定只标记原消息，不修改新输入的等待状态。`text_stop` 已执行停止操作，不计为忽略。
+`text_listen` 表示无需回复，可在对应消息下显示「已忽略」。多条文字一起被忽略时，`metadata.ignored_input_item_ids` 按消息顺序列出本组 ID。单条只返回 `metadata.input_item_id`。迟到的判定只标记原消息，不修改新输入的等待状态。
 
 判断和排队期间可以继续发送普通文字。每条消息使用新的 `item.id`，按顺序发送对应的 `conversation.item.create` 和一次 `response.create`。若上一组还在等待，新消息会使旧判定失效，最新请求按会话策略一起处理仍未回答的消息。客户端保留各条消息，只用匹配当前输入 ID 的事件更新等待提示。旧请求的 `text_cancelled` 不代表已删除消息，不要重发。收到旧版本的 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
 

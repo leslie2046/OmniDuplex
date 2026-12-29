@@ -57,7 +57,6 @@ const textDecisions=new Map([
   ['text_queued','已收到，播完后一起回复。可继续发送。'],
   ['text_fallback','暂时无法判断，当前回复播完后继续。'],
   ['text_interrupt','已打断，正在回复…'],
-  ['text_stop','已停止播放。'],
   ['text_listen','继续播放，可继续发送。'],
   ['text_cancelled','消息已取消。'],
   ['text_released','正在回复…'],
@@ -522,9 +521,15 @@ export class Call {
         // The old response can keep generating or playing indefinitely. A queued
         // message only owns a reply timeout after the server releases it.
         clearTimeout(this.replyTimeout)
-        if(['text_stop','text_listen','text_cancelled'].includes(reason))this.releaseText()
+        if(['text_listen','text_cancelled'].includes(reason))this.releaseText()
         if(reason==='text_released')this.armTextTimeout()
-        this.events.textNotice?.(notice)
+        // A final RJ also runs without an old reply in semantic mode.
+        const idleNotice=!realtimeId(e.metadata?.response_id)&&({
+          text_judging:'正在判断是否回复，可继续发送。',
+          text_listen:'本次无需回复，可继续发送。',
+          text_fallback:'暂时无法判断，稍后继续。',
+        } as Record<string,string>)[reason]
+        this.events.textNotice?.(idleNotice||notice)
         return
       }
     }

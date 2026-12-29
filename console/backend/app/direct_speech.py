@@ -218,7 +218,7 @@ class SpeechLane:
                 return False
             if not self.response or details.get("code") == "response_already_active":
                 self.pending_create = False
-        elif kind == "overlap.decision" and event.get("reason") in ("text_stop", "text_listen", "text_cancelled"):
+        elif kind == "overlap.decision" and event.get("reason") in ("text_listen", "text_cancelled"):
             self.pending_create = False
         elif kind == "response.listen":
             if not job:

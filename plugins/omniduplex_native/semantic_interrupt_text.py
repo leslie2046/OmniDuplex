@@ -5,8 +5,7 @@ import re
 from dataclasses import dataclass
 from time import monotonic
 
-from .early_interruption import EarlyVerdict
-from .early_interruption_native_port import EarlyNativeProbe, _prompt, _sampling, interruption_verdict
+from .semantic_interrupt_native_port import NativeSemanticProbeStages
 from .semantic_interrupt import Owner, Verdict, judge_verdict
 
 log = logging.getLogger(__name__)
@@ -24,7 +23,7 @@ def is_text_request(request_id):
 @dataclass(frozen=True, slots=True)
 class TextTurn:
     owner: Owner
-    response_id: str
+    response_id: str | None
     sources: tuple[int, ...]
     input_ids: tuple[str, ...]
     event_id: str | None
@@ -46,8 +45,7 @@ class TextOverlap:
         self.ports = ()
 
     def offer(self, request_id, **output):
-        for probe in self.ports:
-            port = probe.port
+        for port in self.ports:
             handled = port.offer_output(request_id, **output) if output else port.offer_error(request_id)
             if handled:
                 return True
@@ -72,11 +70,10 @@ class TextOverlap:
     async def accept(self, event):
         r, session = self.r, self.r.session
         old = self.bridge.response_id()
-        if self.pending and not old:
-            # Playback finished while the verdict is in flight. The pending
-            # create still owns this input until the mailbox sees the result.
-            return self.pending.sources == session.pending_user_source_ids()
-        if (not old or r.run.closing or not session.capabilities.supports_text_only_turn
+        policy = session.runtime_config.get(TEXT_POLICY, getattr(session.config, "overlap_policy", None))
+        semantic = self.bridge.semantic_enabled() or policy == "semantic_interrupt"
+        if (not (old or self.pending or semantic) or r.run.closing or
+                not session.capabilities.supports_text_only_turn
                 or r.model_state.committed_audio_payload is not None or event.get("response")
                 or not session.unanswered_user_items()):
             return False
@@ -97,45 +94,45 @@ class TextOverlap:
                         event.get("realtime_event_id"), monotonic() + DEADLINE_S)
         self.pending = turn
         r.memory.note_committed_input(event, has_new_user_input=True)
-        policy = session.runtime_config.get(TEXT_POLICY, session.config.overlap_policy)
-        if self.bridge.semantic_enabled() or policy == "semantic_interrupt":
+        if semantic:
             self._notify(turn, "judging")
             self.task = asyncio.create_task(self._judge(turn, "\n".join(t for _, t in inputs)))
             r._background_tasks.add(self.task)
             self.task.add_done_callback(r._background_tasks.discard)
         elif policy == "barge_in_on_speech":
-            await self.decide(turn, True, True)
-        else:
+            await self.decide(turn, Verdict.YES)
+        elif old:
             self._notify(turn, "queued")
+        # Explicit listen-only creates arriving just after the old reply ends
+        # retain the pending set; the mailbox releases it normally.
         return True
 
     async def _judge(self, turn, text):
-        # Both probes use the configured Judge stage, never ASR, LLM or TTS.
-        # Dedicated slots keep microphone probes and their late events isolated.
-        interrupt = reply = None
+        # Full text has no early acoustic decision. Use exactly the same
+        # final RJ prompt/labels as the committed-audio semantic preflight.
+        # This private request is isolated from streaming microphone probes.
+        verdict = Verdict.UNKNOWN
         try:
             r = self.r
             history = self.bridge.prompt_history()
-            stop, respond = self.ports = tuple(EarlyNativeProbe(r.ctx, r.plugin) for _ in range(2))
+            port = NativeSemanticProbeStages(
+                r.ctx, asr_stage=0, judge_stage=r.plugin.judge,
+                asr_prompt=lambda _: {}, judge_prompt=lambda *_: {},
+                asr_text=lambda _: None, judge_text=r.plugin.semantic_judge_text,
+            )
+            self.ports = (port,)
             yes, no = r.plugin.semantic_judge_labels()
             async with asyncio.timeout(turn.deadline - monotonic()):
-                async with asyncio.TaskGroup() as group:
-                    a = group.create_task(stop.port._submit(
-                        turn, r.plugin.judge, _prompt(r.plugin, text, history, final_text=True),
-                        sampling_transform=_sampling, observe=False, request_role=_ROLE))
-                    b = group.create_task(respond.port._submit(
-                        turn, r.plugin.judge, r.plugin.semantic_judge_prompt(text, history, typed=True),
-                        observe=False, request_role=_ROLE))
-            label = interruption_verdict(r.plugin.semantic_judge_text(a.result()))
-            verdict = judge_verdict(r.plugin.semantic_judge_text(b.result()), yes_label=yes, no_label=no)
-            if label != EarlyVerdict.WAIT and verdict != Verdict.UNKNOWN:
-                interrupt, reply = label == EarlyVerdict.INTERRUPT, verdict == Verdict.YES
+                output = await port._submit(
+                    turn, r.plugin.judge, r.plugin.semantic_judge_prompt(text, history),
+                    observe=False, request_role=_ROLE,
+                )
+            verdict = judge_verdict(r.plugin.semantic_judge_text(output), yes_label=yes, no_label=no)
         except Exception as exc:
-            # Never include user text, provider payloads or exception messages.
             log.warning("text overlap judge fallback exception_class=%s", type(exc).__name__)
-        self.bridge.post_text(turn, interrupt, reply)
+        self.bridge.post_text(turn, verdict)
 
-    async def decide(self, turn, interrupt, reply):
+    async def decide(self, turn, verdict):
         if self.pending is not turn:
             return
         self.task = None
@@ -144,24 +141,23 @@ class TextOverlap:
             return
         current = self.bridge.response_id()
         if (turn.owner != self.bridge.owner() or current not in (None, turn.response_id)
-                or monotonic() >= turn.deadline or reply is None):
+                or monotonic() >= turn.deadline
+                or (verdict is not Verdict.YES and verdict is not Verdict.NO)):
             self._notify(turn, "fallback")
             return
-        stopped = False
-        if interrupt and current == turn.response_id:
+        if verdict is Verdict.NO:
+            # Final RJ NO never cancels old audio. Keep the submitted messages
+            # in history, retiring only their eligibility for a new answer.
+            self.r.session.reset_unanswered_user_items()
+            self.pending = None
+            self._notify(turn, "listen")
+            return
+        if current is not None and current == turn.response_id:
             stopped = await self.r._barge_in_for_overlap(
                 {}, {"cancel_reason": "text_interrupt", "preserve_live_input": True})
             if not stopped or self.r.run.closing:
                 return
-        if not reply:
-            # Leave the actual user message in history. Only retire reply eligibility.
-            self.r.session.reset_unanswered_user_items()
-            self.pending = None
-            self._notify(turn, "stop" if stopped else "listen", "barge_in" if stopped else "listen")
-        elif stopped:
             self._notify(turn, "interrupt", "barge_in")
-        elif self.bridge.response_id():
-            self._notify(turn, "queued")
 
     async def release(self):
         turn, r = self.pending, self.r

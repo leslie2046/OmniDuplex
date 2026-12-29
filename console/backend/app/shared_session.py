@@ -73,7 +73,7 @@ class SharedSession:
         response = event.get("response")
         response = response if isinstance(response, dict) else {}
         rid = event.get("response_id") or response.get("id")
-        if kind == "overlap.decision" and event.get("reason") in ("text_stop", "text_listen", "text_cancelled"):
+        if kind == "overlap.decision" and event.get("reason") in ("text_listen", "text_cancelled"):
             self.pending_create = False
         if kind == "response.created":
             if not isinstance(rid, str) or not rid or len(rid) > 512:

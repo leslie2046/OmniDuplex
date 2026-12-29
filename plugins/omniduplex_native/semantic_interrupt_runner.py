@@ -69,8 +69,8 @@ class RunnerSemanticInterrupt:
     def semantic_enabled(self):
         return self.r.session.runtime_config.get(RUNTIME) is True
 
-    def post_text(self, turn, interrupt, reply):
-        self._post("semantic_text_verdict", {"turn": turn, "interrupt": interrupt, "reply": reply})
+    def post_text(self, turn, verdict):
+        self._post("semantic_text_verdict", {"turn": turn, "verdict": verdict})
 
     def owner(self):
         return Owner(self.r.session.epoch, self.r.session.config_revision)

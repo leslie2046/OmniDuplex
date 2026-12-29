@@ -84,7 +84,7 @@ class DirectSpeechTests(IsolatedAsyncioTestCase):
         await self.receive("overlap.decision", reason="text_judging")
         await self.receive("response.done", response={"id":"old", "status":"completed"})
         self.assertTrue(self.lane.busy)
-        await self.receive("overlap.decision", reason="text_stop")
+        await self.receive("overlap.decision", reason="text_listen")
         self.assertFalse(self.lane.busy)
         self.lane.client_event({"type":"response.create"})
         await self.receive("error", error={"code":"response_already_active"})

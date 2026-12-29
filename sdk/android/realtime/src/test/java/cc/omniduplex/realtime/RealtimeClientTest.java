@@ -154,6 +154,24 @@ public class RealtimeClientTest {
         peer.send(json("type","session.closed")); observer.state(RealtimeClient.State.CLOSED);
     }
 
+    @Test public void finalTextJudgeNoReleasesOnlyMatchingInput() throws Exception {
+        start(textOptions()); JSONObject cfg = config(); confirm(cfg);
+        String item = client.sendText("嗯"); assertNotNull(item);
+        JSONObject sent = peer.take("conversation.item.create").getJSONObject("item");
+        peer.send(json("type","conversation.item.added","item",sent));
+        peer.take("response.create");
+        peer.send(json("type","overlap.decision","reason","text_listen",
+                "metadata",json("input_item_id","unrelated")));
+        observer.event("overlap.decision");
+        assertNull(client.sendText("too early"));
+        peer.send(json("type","overlap.decision","reason","text_listen",
+                "metadata",json("input_item_id",item)));
+        observer.event("overlap.decision");
+        assertNotNull(client.sendText("下一问"));
+        peer.take("conversation.item.create");
+        assertNull(observer.errors.poll(100,TimeUnit.MILLISECONDS));
+    }
+
     @Test public void voiceClockPartialRevisionAndActualReceipt() throws Exception {
         start(voiceOptions()); JSONObject cfg = config(); confirm(cfg);
         assertTrue(client.sendAudio(new byte[640])); assertTrue(client.sendAudio(new byte[640]));
