@@ -190,7 +190,9 @@ OD_ACCEPTANCE_SUITE=judge OD_ACCEPTANCE_MAX_TURNS=10 OD_ACCEPTANCE_MAX_CONNECTIO
 
 ### J04 未确认判定排查
 
-J04 任一控制触发 fallback/cancelled 仍然 BLOCKED，后续未运行不能当失败；离线 J01–J03 与真实模型结果分别报告。新版报告的 `checks.judge_controls` 包含 idle_yes、idle_no、overlap_yes、overlap_no 各自状态、阶段、固定类别决策计数及关闭时的决策/响应计数。关闭期间收到 `text_released` 或模型响应不能令 fallback 通过。未运行控制为 NOT_RUN；计数不保留原文、原始 ID、音频或模型内容。
+J04 的空闲负例使用「这条是备注，不用回复。」，重叠负例使用「嗯，我只是附和，这条不用回复。」（不用回复不等于停止旧播放）。原「嗯嗯，我在听。」保留为独立、可选的人工模型质量观察：新建仅文本输入＋音频输出的语义打断会话，发送该原句，观察关联的 text_released/text_listen，记录实际判断；尤其空闲时它可能表示邀请开口，不能规定一定 NO。此观察不自动运行、不计入 J04、需要操作者另行授权真实请求。
+
+每个控制独立会话；只有已取得明确、正确关联但相反的最终判定（judge_expected_reply/ignore），且确认该会话显式关闭、关闭阶段未收到服务器错误或冲突的决定/协议事件时，才继续剩余控制。在报告中保留其 FAIL、reason 及 session_close_confirmed；总体仍 FAIL。J04 触发 fallback/cancelled 仍为 BLOCKED（已有其他控制失败时总体 FAIL），认证、传输、协议、预算、超时及不确定关闭仍停止后续控制，后续未运行不能当失败；离线 J01–J03 与真实模型结果分别报告。新版报告的 `checks.judge_controls` 包含 idle_yes、idle_no、overlap_yes、overlap_no 各自状态、阶段、固定类别决策计数及关闭时的决策/响应计数。关闭期间收到 `text_released` 或模型响应不能令 fallback 通过。未运行控制为 NOT_RUN；计数不保留原文、原始 ID、音频或模型内容。
 
 Native Head 的 `text overlap judge fallback cause=<固定原因> budget=<固定区间> probe_budget=<状态>` 每次实际 fallback 最多记一行。原 1s deadline（含 Stage submit、结果、清理及 owner mailbox 消费）不改：
 - `cause=unknown_verdict`：最终标签不明确，或操作异常后没有得到明确标签；原有 exception_class 行可辨异常。不能由此假设实际输出是什么。
