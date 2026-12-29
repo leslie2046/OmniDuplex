@@ -2,7 +2,7 @@
 .env.e2e
 cache/
 __pycache__/
-*.wav
+
 
 /deploy/mcp.json
 
