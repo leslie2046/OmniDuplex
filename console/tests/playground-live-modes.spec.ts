@@ -657,7 +657,7 @@ for(const mode of ['voice','text']){
     await expect.poll(()=>upstream.frames('response.create').length).toBe(2)
     const item=upstream.frames('conversation.item.create')[1].item
     expect(item.content[0].text).toBe('请说完后介绍交通。😊')
-    const decision=(reason:string,id=item.id)=>upstream.emit({type:'overlap.decision',reason,metadata:{input_item_id:id}})
+    const decision=(reason:string,id=item.id)=>upstream.emit({type:'overlap.decision',reason,metadata:{input_item_id:id,response_id:'old'}})
     decision('text_judging')
     await expect(page.getByText('正在判断是否打断，可继续发送。')).toBeVisible()
     await input.fill('再说说地铁')
@@ -698,7 +698,7 @@ test('无需回答或旧服务拒绝时释放输入，不重发，不断开',asy
   const input=page.getByRole('textbox',{name:'输入消息'})
   const send=page.getByRole('button',{name:'发送文字'})
   let count=0
-  for(const reason of ['text_listen','text_stop','response_already_active']){
+  for(const reason of ['text_listen','text_cancelled','response_already_active']){
     await input.fill('测试')
     await send.click()
     count++
@@ -710,6 +710,27 @@ test('无需回答或旧服务拒绝时释放输入，不重发，不断开',asy
     await expect(send).toBeEnabled()
   }
   expect(upstream.frames('response.create')).toHaveLength(3)
+})
+
+test('空闲最终 RJ NO 标记已忽略，不声称有旧播放，不阻塞下一问',async({page})=>{
+  const upstream=transport(false)
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const input=page.getByRole('textbox',{name:'输入消息'})
+  await input.fill('嗯嗯')
+  await input.press('Enter')
+  await expect.poll(()=>upstream.frames('response.create').length).toBe(1)
+  const id=upstream.frames('conversation.item.create')[0].item.id
+  upstream.emit({type:'overlap.decision',reason:'text_judging',metadata:{input_item_id:id}})
+  await expect(page.getByText('正在判断是否回复，可继续发送。')).toBeVisible()
+  upstream.emit({type:'overlap.decision',reason:'text_listen',metadata:{input_item_id:id}})
+  await expect(page.getByText('已忽略',{exact:true})).toBeVisible()
+  await expect(page.getByText('本次无需回复，可继续发送。')).toBeVisible()
+  await input.fill('下一问')
+  await input.press('Enter')
+  await expect.poll(()=>upstream.frames('response.create').length).toBe(2)
 })
 
 for(const [label,policy] of [['立即打断','barge_in_on_speech'],['播放期间聆听','listen_only'],['语义打断','semantic_interrupt']]){
@@ -767,8 +788,8 @@ for(const mode of ['voice','text']){
     upstream.emit({type:'overlap.decision',reason:'text_listen',metadata:{
       input_item_id:three,ignored_input_item_ids:[two,three]}})
     await expect(ignored).toHaveCount(3)
-    const stop=await submit('停一下',5)
-    upstream.emit({type:'overlap.decision',reason:'text_stop',metadata:{input_item_id:stop}})
+    const interrupt=await submit('换个话题',5)
+    upstream.emit({type:'overlap.decision',reason:'text_interrupt',metadata:{input_item_id:interrupt}})
     await submit('换个话题',6)
     await expect(ignored).toHaveCount(3)
     await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()

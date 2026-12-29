@@ -353,6 +353,8 @@ if session.get("omniduplex_speech") in ("buffered", "incremental"):
 | 播放期间聆听 `listen_only` | 保留当前播放并接收新输入。使用服务端 VAD 时将 `interrupt_response` 设为 false。 |
 | 语义打断 `semantic_interrupt` | 由服务端判断插话是否需要打断。客户端可以临时降音。确认取消时停止播放，确认恢复时恢复音量。 |
 
+普通文字在已确认的语义策略下，与非流式 ASR 完整转写使用同一最终 RJ；IJ 仅在流式 ASR 增量期间用于提前打断。RJ YES 时如有旧回复则取消，开始新回复；NO 保留旧回复且本次不回答。文字输入的 `overlap.decision` / `text_listen` 按 `metadata.input_item_id` 关联被忽略消息，客户端不应等待新回复或自动重发。播放期间聆听的排队行为不变；详见[文字打断协议](https://github.com/leslie2046/OmniDuplex/blob/main/docs/REALTIME_WIRE.md#文字打断)。
+
 ### 主动请求语义打断
 
 全级联语音会话需允许客户端覆盖、开启语音输入和输出，并由推理服务确认判定能力。以下示例继承应用的判停设置。使用普通或语义 VAD 均可，语义 VAD 本身不会开启语义打断。

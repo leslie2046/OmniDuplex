@@ -514,22 +514,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         options = self.semantic_judge_spec.options
         return str(options.get("accept_label", "YES")), str(options.get("reject_label", "NO"))
 
-    def semantic_judge_prompt(self, transcript, history, *, capture=False, typed=False):
+    def semantic_judge_prompt(self, transcript, history, *, capture=False):
         history = [{"role": role, "content": text} for role, text in duplex_text_history(history)
                    if role in ("user", "assistant") and text.strip()]
         captured = [] if capture else None
         spec = self.semantic_judge_spec
-        if typed:
-            # The deployed voice Judge normally treats every command as YES.
-            # A playback-only request needs no additional assistant utterance.
-            from vllm_omni.engine.duplex.response_judge import DEFAULT_CHAT_SYSTEM_PROMPT
-            options = dict(spec.options)
-            _, no = self.semantic_judge_labels()
-            options["system_prompt"] = str(options.get("system_prompt", DEFAULT_CHAT_SYSTEM_PROMPT)) + (
-                f"\n当前输入为已发送的完整文字。仅要求暂停或停止当前播报（例如‘等一下’）且没有其他请求时输出 {no}。"
-                "要求稍后回答的问题仍需回应。"
-            )
-            spec = JudgeSpec(spec.format, options)
         prompt = _chat_prompt(spec, contextual_transcript(transcript, history),
                               self.semantic_judge_config,
                               **({"stage_io_capture": captured} if capture else {}))

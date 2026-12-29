@@ -9,7 +9,7 @@ from omniduplex_native.api_asr_routes import ASR_INFO
 from omniduplex_native.patch_console_output_modes import (
     ACK as OUTPUT_ACK, METADATA_ID, OUTPUT_ONLY, RUNTIME as OUTPUT_RUNTIME, apply_output_only,
 )
-from omniduplex_native.semantic_interrupt import Effect
+from omniduplex_native.semantic_interrupt import Effect, Verdict
 from omniduplex_native.semantic_interrupt_native_port import NativeBindings
 from omniduplex_native.semantic_interrupt_runner import PREFLIGHT_EVENT, RUNTIME, RunnerSemanticInterrupt
 
@@ -140,17 +140,18 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(await text.accept({**self.create, "realtime_event_id": f"create-{i}"}))
                         self.assertEqual(text.pending.input_id, ids[-1])
                         if previous:
-                            await text.decide(previous, True, False)
+                            await text.decide(previous, Verdict.NO)
                             self.assertEqual(self.session.active_response_id, "resp-old")
                             self.session.reset_unanswered_user_items.assert_not_called()
                         previous = text.pending
                     if policy == "semantic_interrupt":
                         await text.task
                         judge.assert_awaited_once_with(previous, "1\n2\n3")
-                        await text.decide(previous, False, True)
+                        await text.decide(previous, Verdict.YES)
                     else:
                         judge.assert_not_called()
                 self.runner._start_response_from_committed_audio.assert_not_called()
+                self.assertEqual(self.session.active_response_id, None if policy == "semantic_interrupt" else "resp-old")
                 self.session.active_response_id = None
                 await text.release()
                 await text.release()
@@ -165,7 +166,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(text, "_judge", new_callable=AsyncMock):
             await text.accept(self.create)
             await text.task
-            await text.decide(text.pending, False, False)
+            await text.decide(text.pending, Verdict.NO)
         self.assertEqual(self.events[-1]["input_item_id"], "8")
         self.assertEqual(self.events[-1]["ignored_input_item_ids"], ["7", "8"])
         self.assertEqual(self.events[-1]["reason"], "text_listen")
@@ -197,7 +198,6 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
         self.stage.submit.side_effect = hang
         with (patch("omniduplex_native.semantic_interrupt_text.DEADLINE_S", 0.05),
-              patch("omniduplex_native.semantic_interrupt_text._prompt", return_value={}),
               self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs):
             await text.accept(self.create)
             _, data = await asyncio.wait_for(self.ready.get(), 2)
@@ -209,30 +209,30 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         await text.release()
         self.runner._start_response_from_committed_audio.assert_awaited_once()
 
-    async def judge_text(self, stop, reply, *, stale=False):
+    async def judge_text(self, reply, *, stale=False, idle=False, drained=False):
         text = self.text_fixture("semantic_interrupt")
-        self.runner.ctx.manager.sampling_params_for.return_value[1] = Mock()
+        if idle:
+            self.session.active_response_id = None
         self.runner.plugin.semantic_judge_prompt = Mock(return_value={"kind": "reply"})
-        both = asyncio.Event()
         async def submit(op):
             c = op.context
-            if self.stage.submit.await_count == 2:
-                both.set()
-            await both.wait()
+            self.assertEqual(c.stage_id, 1)
+            self.assertEqual(op.prompt, {"kind": "reply"})
             self.assertTrue(self.bridge.offer_output(c.request_id, stage_id=c.stage_id, fence=c.fence,
-                                                    finished=True, output={"stop": stop, "reply": reply}[op.prompt["kind"]]))
+                                                    finished=True, output=reply))
             return c
         self.stage.submit.side_effect = submit
-        with patch("omniduplex_native.semantic_interrupt_text._prompt", return_value={"kind": "stop"}):
-            self.assertTrue(await text.accept(self.create))
-            self.assertTrue(await text.accept(self.create))
-            self.assertEqual(self.events[0]["reason"], "text_judging")
-            self.assertEqual(self.events[0]["input_item_id"], "typed")
-            kind, data = await asyncio.wait_for(self.ready.get(), 2)
+        self.assertTrue(await text.accept(self.create))
+        self.assertTrue(await text.accept(self.create))
+        self.assertEqual(self.events[0]["reason"], "text_judging")
+        self.assertEqual(self.events[0]["input_item_id"], "typed")
+        kind, data = await asyncio.wait_for(self.ready.get(), 2)
         self.assertEqual(kind, "semantic_text_verdict")
-        self.assertTrue(both.is_set())
+        self.stage.submit.assert_awaited_once()
         self.runner.plugin.semantic_judge_prompt.assert_called_once_with(
-            "下一问😊", ({"role": "user", "content": "下一问😊"},), typed=True)
+            "下一问😊", ({"role": "user", "content": "下一问😊"},))
+        if drained:
+            self.session.active_response_id = None
         if stale:
             self.session.epoch += 1
             self.session.active_response_id = "resp-next"
@@ -245,40 +245,44 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         return text
 
     async def test_text_immediate_reply(self):
-        await self.judge_text("INTERRUPT", "YES")
+        await self.judge_text("YES")
         self.assertIn(("cancel", "resp-old"), self.events)
         self.runner._start_response_from_committed_audio.assert_awaited_once()
 
-    async def test_text_stop_without_reply(self):
-        await self.judge_text("INTERRUPT", "NO")
-        self.assertIsNone(self.session.active_response_id)
-        self.assertEqual(self.events[-1]["reason"], "text_stop")
-        self.session.reset_unanswered_user_items.assert_called_once()
-        self.runner._start_response_from_committed_audio.assert_not_called()
-
     async def test_text_keep_without_reply(self):
-        await self.judge_text("KEEP", "NO")
+        await self.judge_text("NO")
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.assertEqual(self.events[-1]["reason"], "text_listen")
+        self.assertEqual(self.events[-1]["input_item_id"], "typed")
+        self.session.reset_unanswered_user_items.assert_called_once()
+        self.runner._start_response_from_committed_audio.assert_not_called()
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+
+    async def test_idle_semantic_text_yes(self):
+        await self.judge_text("YES", idle=True)
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+        self.runner._start_response_from_committed_audio.assert_awaited_once()
+
+    async def test_text_yes_when_old_reply_finishes_during_judge(self):
+        await self.judge_text("YES", drained=True)
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+        self.runner._start_response_from_committed_audio.assert_awaited_once()
+
+    async def test_idle_semantic_text_no(self):
+        await self.judge_text("NO", idle=True)
+        self.assertEqual(self.events[-1]["reason"], "text_listen")
+        self.assertIsNone(self.events[-1]["response_id"])
         self.session.reset_unanswered_user_items.assert_called_once()
         self.runner._start_response_from_committed_audio.assert_not_called()
 
-    async def test_text_keep_queue(self):
-        text = await self.judge_text("KEEP", "YES")
-        self.assertEqual(self.events[-1]["reason"], "text_queued")
-        self.runner._start_response_from_committed_audio.assert_not_called()
-        self.session.active_response_id = None
-        await text.release()
-        self.runner._start_response_from_committed_audio.assert_awaited_once()
-
     async def test_text_unknown_or_stale_verdict_cannot_stop_or_discard(self):
-        await self.judge_text("WAIT", "NO")
+        await self.judge_text("WAIT")
         self.assertEqual(self.events[-1]["reason"], "text_fallback")
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_stale_verdict(self):
-        await self.judge_text("INTERRUPT", "NO", stale=True)
+        await self.judge_text("YES", stale=True)
         self.assertEqual(self.events[-1]["reason"], "text_fallback")
         self.assertEqual(self.session.active_response_id, "resp-next")
         self.session.reset_unanswered_user_items.assert_not_called()
@@ -330,12 +334,37 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             final=True, precreate_response=True, unanswered_source_ids=(7,))
         self.runner._emit_error.assert_not_called()
         # Idle input proceeds within the same command, without any extra mailbox or Judge pass.
-        self.session.runtime_config = {RUNTIME: True}
+        self.session.runtime_config = {}
         self.session.pending_user_source_ids.return_value = (8,)
         await self.runner._on_commit(self.create)
         self.assertEqual(self.runner._start_append.await_count, 2)
         self.stage.submit.assert_not_called()
         self.assertIsNone(text.pending)
+        # Exercise the patched response.create entrypoint for semantic mode at
+        # genuine idle, and then with a generated-but-not-yet-played reply.
+        from omniduplex_native.semantic_interrupt_text import TEXT_POLICY
+        self.session.runtime_config = {TEXT_POLICY: "semantic_interrupt"}
+        self.session.pending_user_source_ids.return_value = (7,)
+        with patch.object(text, "_judge", new_callable=AsyncMock) as judge:
+            await self.runner._on_commit(self.create)
+            await text.task
+            idle = text.pending
+            self.assertIsNone(idle.response_id)
+            judge.assert_awaited_once()
+            await text.decide(idle, Verdict.NO)
+            self.assertEqual(self.events[-1]["reason"], "text_listen")
+            self.assertEqual(self.runner._start_append.await_count, 2)
+            self.session.pending_user_source_ids.return_value = (7,)
+            self.session.playback.committed_ms = 2400
+            await self.runner._on_commit(self.create)
+            await text.task
+            playing = text.pending
+            self.assertEqual(playing.response_id, "resp-old")
+            await text.decide(playing, Verdict.NO)
+            self.assertEqual(self.events[-1]["reason"], "text_listen")
+            self.assertEqual(self.session.playback.committed_ms, 2400)
+            self.assertNotIn(("cancel", "resp-old"), self.events)
+            self.assertEqual(self.runner._start_append.await_count, 2)
 
     def early_fixture(self):
         from omniduplex_native.semantic_interrupt_runner import EarlyOwner

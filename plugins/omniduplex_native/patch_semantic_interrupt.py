@@ -15,9 +15,8 @@ EDITS = [
             previous_user_items = session.unanswered_user_items()
 """),
     ('            response_payload = event.get("response")\n',
-     """            if (self._semantic_interrupt.text.pending is not None or self._semantic_interrupt.response_id()):
-                if await self._semantic_interrupt.text.accept(event):
-                    return
+     """            if await self._semantic_interrupt.text.accept(event):
+                return
             response_payload = event.get("response")
 """),
     ("        self.memory = SessionMemoryRuntime(self.ctx, post=self._post_memory_event, wake=self._wake_memory)\n",

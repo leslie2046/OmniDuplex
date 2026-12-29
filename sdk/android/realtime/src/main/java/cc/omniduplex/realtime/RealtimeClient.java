@@ -555,6 +555,11 @@ public final class RealtimeClient implements AutoCloseable {
                     break;
                 case "overlap.decision": {
                     JSONObject m = e.optJSONObject("metadata");
+                    String reason = str(e, "reason");
+                    if (("text_listen".equals(reason) || "text_cancelled".equals(reason))
+                            && waitingText != null && waitingText.equals(id(m, "input_item_id"))) {
+                        waitingText = null; pendingResponse = false; cancel(textTimeout);
+                    }
                     if ("semantic_interrupt_restore".equals(str(e, "reason")) && duckInput != null && duckResponse != null
                             && duckInput.equals(id(m, "input_item_id")) && duckResponse.equals(id(m, "response_id"))) {
                         if (player != null) player.restore(playerId(duckResponse)); duckInput = duckResponse = null;
