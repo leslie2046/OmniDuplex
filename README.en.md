@@ -25,16 +25,16 @@ On the deployment host:
 ```sh
 cp -n .env.pipeline.example .env.pipeline
 # Configure image, model cache and GPU settings.
-sh scripts/pipeline.sh cascade_judge_9b pull
-sh scripts/pipeline.sh cascade_judge_9b start
-sh scripts/pipeline.sh cascade_judge_9b ps
+sh scripts/pipeline.sh cascade pull
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade ps
 sh scripts/console.sh init
 # Configure .env.console before starting.
 sh scripts/console.sh pull
 sh scripts/console.sh start --skip-build
 ```
 
-Other pipelines: `cascade`, `e2e`, `aura`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
+`cascade` is the shared deployment for local and API models. Other pipelines: local-only `cascade_judge_9b`, `e2e`, `aura`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
 
 ## Documentation
 

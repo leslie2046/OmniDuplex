@@ -27,9 +27,9 @@ sh scripts/build-all.sh
 ```sh
 sh scripts/pipeline.sh init
 # 编辑模型缓存、镜像及 GPU 配置后，选择一种流水线
-sh scripts/pipeline.sh cascade_judge_9b pull
-sh scripts/pipeline.sh cascade_judge_9b start
-sh scripts/pipeline.sh cascade_judge_9b ps
+sh scripts/pipeline.sh cascade pull
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade ps
 # 每台推理宿主机单独启动一个 Node Agent（先配置项目映射）
 sh scripts/pipeline.sh agent pull
 sh scripts/pipeline.sh agent start
@@ -40,7 +40,7 @@ sh scripts/console.sh pull
 sh scripts/console.sh start
 ```
 
-其他流水线包括 `cascade`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
+`cascade` 为本地与 API 模型共享级联部署；其他流水线包括纯本地 `cascade_judge_9b`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 文档导航
 
