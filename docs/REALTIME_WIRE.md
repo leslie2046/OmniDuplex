@@ -49,6 +49,13 @@ Console Playground 明确请求三类诊断；普通 SDK 不订阅即可保持�
 `["audio"]` 映射为 OmniDuplex 的音频及对应文本；`["text"]` 为纯文本输出。
 输入模态独立配置的 SDK 权限不在本批范围，见 #320。
 
+Cascade 应用允许客户端覆盖打断策略时，有效 `overlap_policy=listen_only`
+或 `barge_in_on_speech` 分别同步非空 VAD 对象的 `interrupt_response=false/true`，
+保留其余字段（包括 `create_response`）。锁定应用仍以应用策略为准。
+明确的 `turn_detection=null` 仍禁用 VAD；首次已明确协商语音输入且省略检测器时可沿用应用模式。
+未协商输入的原始 SDK 首次省略检测器不被此规则擅自启用；后续显式覆盖非语义打断策略时必须同时提供当前 VAD 对象（或符合原策略的 null），避免用未确认的旧设置覆盖当前判停配置。
+语义打断的既有独立协议和权限规则不变。
+
 ```json
 {"type":"session.update","session":{"type":"realtime","output_modalities":["audio"],"audio":{"input":{"format":{"type":"audio/pcm","rate":16000}},"output":{"format":{"type":"audio/pcm","rate":24000}}}}}
 ```
