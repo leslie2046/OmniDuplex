@@ -8,7 +8,10 @@ from time import monotonic
 from .semantic_interrupt_native_port import NativeSemanticProbeStages
 from .semantic_interrupt import Owner, Verdict, judge_verdict
 
-log = logging.getLogger(__name__)
+# Head runs in the vLLM API process, whose console handler is configured on
+# the vllm logger tree (not on arbitrary plugin module names). Do not depend
+# on root/lastResort handler behavior or change process-wide logging config.
+log = logging.getLogger("vllm.omniduplex.semantic_interrupt_text")
 
 TEXT_POLICY = "omniduplex_text_overlap"
 DEADLINE_S = 1.0
