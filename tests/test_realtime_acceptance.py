@@ -1089,5 +1089,28 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(KEY, stdout.decode()+stderr.decode()+json.dumps(evidence))
 
 
+class CompactMediaContractTests(unittest.TestCase):
+    def test_media_delta_rejects_heavy_trace_at_all_canonical_locations(self):
+        for kind in ("response.output_audio.delta","response.output_audio_transcript.delta"):
+            for heavy in ("stage_metrics","omniduplex_request_trace"):
+                for location in ("event","metadata","response","duplex"):
+                    event={"type":kind,"delta":"fixture"}
+                    box={"vllm_omni":{heavy:{"fixture":1},"omniduplex_input_item_id":"input"}}
+                    if location=="event": event.update(box)
+                    elif location=="metadata": event["metadata"]=box
+                    elif location=="response": event["response"]={"metadata":box}
+                    else: event["response"]={"metadata":{"duplex_event":box}}
+                    evidence=runner.Evidence()
+                    with self.assertRaises(runner.CheckError) as caught:
+                        runner.receive_recorded(evidence,json.dumps(event))
+                    self.assertEqual(caught.exception.code,"redundant_media_trace_snapshot")
+                    self.assertEqual(evidence.wire_traffic["downstream"][kind]["count"],1)
+                    box["vllm_omni"].pop(heavy)
+                    self.assertEqual(runner.receive_recorded(evidence,json.dumps(event)),event)
+                    box["vllm_omni"][heavy]={"fixture":1}
+                    event["type"]="response.done"
+                    self.assertEqual(runner.receive_recorded(evidence,json.dumps(event)),event)
+
+
 if __name__ == "__main__":
     unittest.main()

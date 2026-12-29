@@ -207,3 +207,7 @@ OD_ACCEPTANCE_SUITE=judge-text OD_ACCEPTANCE_MAX_TURNS=6 OD_ACCEPTANCE_MAX_CONNE
 ```
 
 `judge-text` 仅选择 J04，其他组不运行；先设置 OD_TEST_RUN=0 预览。或者继续使用原 `judge` 套件（J04 BLOCKED 时原有 fail-fast 停止 V04）。实际生成可能计费。升级 Native Head 仅为新增进一步诊断日志；测试脚本的新报告无需服务升级。已有旧日志或旧报告无法反推新增字段。
+
+### Realtime 媒体增量与被动判定精简
+
+更新 Console API + Native Head 后执行既有验收脚本；Gateway 音频/字幕 delta 携带 Native 重快照时返回 `redundant_media_trace_snapshot`，保留其他关联、PCM、生命周期和 ACK 断言。现有 `wire_traffic` 逐事件记录真实已接收 JSON 字节（不记录原文）；Playground 的导出日志媒体字段是占位，不能直接用它推算线上流量节省。查看 `docs/REALTIME_WIRE.md` 的被动重叠复验方式；无需额外测试密钥或改变判断策略。

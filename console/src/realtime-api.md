@@ -180,7 +180,7 @@ python -m pip install websockets==15.0.1
 | `conversation.item.added` `conversation.item.done` | 按 item.id 关联消息写入确认和完成通知。 |
 | `speech_text_buffer.updated` | 按请求 ID 更新[文字播报](#speech)状态。先核对 `session.omniduplex_speech`。 |
 | `response.created` `response.output_text.delta` | 开始回复，按 response_id 匹配并按顺序拼接文本 delta，避免把完整终稿再拼一次。 |
-| `response.output_audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.output_audio_transcript.delta` 应独立处理。 |
+| `response.output_audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.output_audio_transcript.delta` 应独立处理；两种增量保留必要的归属与播放数据，不带 Native 重复阶段/请求 Trace 快照。需要性能信息请订阅 `diagnostics=performance` 或读取响应终态摘要。 |
 | `response.function_call_arguments.done` | 参数收齐后校验函数名与参数。只执行本连接注册的[客户端函数](#tools)。 |
 | `output_audio_buffer.cleared` | 停止对应播放，丢弃队列和迟到帧。 |
 | `response.done` | 读取 response.status。completed 表示本次生成完成，cancelled 表示取消，failed 时检查 status_details.reason。工具可能触发续答，播放器也可能仍有余量。 |

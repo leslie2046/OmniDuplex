@@ -49,7 +49,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
             self.skipTest("set OMNI_WIRE_PINNED_SOURCE to exact upstream vllm_omni source")
         self.root = Path(root)
 
-    async def test_pinned_emitter_suppresses_only_identical_overlap_silence(self):
+    async def test_pinned_emitter_coalesces_only_passive_overlap_states(self):
         wire = runpy.run_path(str(self.root/"protocol/realtime/events.py"))
         duplex = exec_module("od_overlap_typed",without_engine_imports(
             (self.root/"protocol/duplex/events.py").read_text()),
@@ -109,18 +109,39 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
             send(d,[event(d,overlap_speech_ms=640)])
         self.assertEqual(len(ed),3)
         self.assertIs(ed[1],restore)
-        # Changes in either duration must still appear and unknown numeric
-        # values cannot be suppressed.
+        # Frame/cumulative duration changes alone are progress, not another
+        # public decision. Invalid values still cannot be suppressed.
         for extras in ({"overlap_speech_ms":660},
                        {"overlap_speech_ms":660,"duration_ms":40},
                        {"overlap_speech_ms":0,"duration_ms":40}):
             before=len(ed)
             send(d,[event(d,**extras),event(d,**extras)])
-            self.assertEqual(len(ed),before+1)
+            self.assertEqual(len(ed),before)
         for invalid in (-1,False,"640",None,float("inf"),float("nan")):
             before=len(ed)
             send(d,[event(d,overlap_speech_ms=invalid),event(d,overlap_speech_ms=invalid)])
             self.assertEqual(len(ed),before+2)
+        # Actual wire-shape from the user's 54-second trace, with a
+        # stable synthetic owner: 217 frame decisions, 9 state spans.
+        traced, published=owner("passive-trace")
+        input_events=[]
+        for i, count in enumerate((7,43,4,68,1,60,5,28,1)):
+            for frame in range(count):
+                row = (event(traced,"listen","policy_listen_only",buffer_audio=True,
+                             defer_runtime_append=True,overlap_speech_ms=20*(frame+1))
+                       if i%2 else event(traced,overlap_speech_ms=20*frame))
+                input_events.append(row)
+                send(traced,[row])
+        self.assertEqual(len(input_events),217)
+        self.assertEqual(len(published),9)
+        self.assertEqual([e.reason for e in published],
+                         ["silence_or_noise","policy_listen_only"]*4+["silence_or_noise"])
+        # Associated passive and unknown flags are not folded into beacons.
+        for row in (event(traced,"listen","policy_listen_only",buffer_audio=True,
+                          defer_runtime_append=True,input_item_id="input",response_id="resp"),
+                    event(traced,"listen","policy_listen_only",buffer_audio=True,
+                          defer_runtime_append=False)):
+            before=len(published);send(traced,[row,row]);self.assertEqual(len(published),before+2)
         # Preserve ordinary flow-control/ACKs without making each packet a
         # boundary that would reintroduce the original per-frame notice.
         ack=duplex.PlaybackAcknowledged(details={"played_ms":20})
@@ -133,7 +154,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         before=len(ea)
         send(a,[event(a),event(a)])
         self.assertEqual(len(ea),before+1)
-        # Real restore, positive barge and listening decisions must NEVER
+        # Real restore, positive barge and explicitly associated listening decisions must NEVER
         # be coalesced, including repeated identical ones.
         for action,reason in (("listen","semantic_interrupt_restore"),
                               ("barge_in","qualified_overlap_speech"),
