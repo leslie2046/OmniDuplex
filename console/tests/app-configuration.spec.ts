@@ -180,3 +180,44 @@ test('系统提示词不单列默认预览，继承、展开编辑及保存保�
   await page.reload()
   await expect(page.getByRole('textbox',{name:'系统提示词',exact:true})).toHaveValue('新的演示提示词')
 })
+
+
+for(const saved of [false,true])test('0.6B 本地语音风格不可配置，已有覆盖需明确清除 · '+saved,async({page})=>{
+  const app={id:'demo',name:'小模型语音助手',enabled:true,model:'cascade',version:1,active_keys:0}
+  let stored:string|null=saved?'温柔朗读':null
+  const writes:unknown[]=[]
+  await modelSchema(page,false)
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/demo/defaults',r=>r.fulfill({json:{version:app.version,model:app.model,
+    defaults:{allow_override:true,tts_instruct:stored},service_defaults:{allow_override:true},stage_defaults:{},inherits_override:true}}))
+  await page.route('**/api/me/apps/demo/configuration',r=>{
+    stored=r.request().postDataJSON().defaults.tts_instruct
+    writes.push(stored)
+    app.version++
+    return r.fulfill({json:app})
+  })
+  await page.goto('/apps/demo')
+  await page.getByRole('link',{name:'模型配置',exact:true}).click()
+  await page.getByRole('button',{name:'配置语音合成'}).click()
+  // The selected voice remains configurable for both sizes.
+  await expect(page.getByRole('switch',{name:'自定义发音人'})).toBeVisible()
+  await expect(page.getByRole('combobox',{name:'语音风格',exact:true})).toHaveCount(0)
+  if(saved){
+    await expect(page.getByRole('textbox',{name:'合成提示词',exact:true})).toHaveValue('温柔朗读')
+    await expect(page.getByRole('textbox',{name:'合成提示词',exact:true})).toBeDisabled()
+    await expect(page.getByRole('button',{name:/^确\s*定$/})).toBeDisabled()
+    expect(writes).toEqual([])
+    await page.getByRole('switch',{name:'自定义合成提示词',exact:true}).click()
+    await expect(page.getByRole('textbox',{name:'合成提示词',exact:true})).toHaveCount(0)
+  }else{
+    await expect(page.getByRole('switch',{name:'自定义合成提示词',exact:true})).toHaveCount(0)
+  }
+  await page.getByRole('button',{name:/^确\s*定$/}).click()
+  expect(writes).toEqual([])
+  if(saved){
+    await page.getByRole('button',{name:'保存配置',exact:true}).click()
+    await page.getByRole('dialog',{name:'保存应用配置'}).getByRole('button',{name:'确认保存'}).click()
+    await expect.poll(()=>writes).toEqual([null])
+  }
+})

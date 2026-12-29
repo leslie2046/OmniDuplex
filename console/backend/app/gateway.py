@@ -54,7 +54,7 @@ logger = logging.getLogger("uvicorn.error")
 # Expose only stable Gateway-owned categories to authenticated Playground
 # connections. Never surface exceptions, provider text or addressing details.
 BROWSER_CLOSE_REASONS = frozenset({
-    "asr_route_unconfirmed", "authorization_error", "invalid_frame", "lease_expired",
+    "asr_route_unconfirmed", "authorization_error", "invalid_frame", "unsupported_local_tts_instructions", "lease_expired",
     "llm_route_unconfirmed", "revoked", "semantic_interrupt_unavailable",
     "tts_route_unconfirmed", "upstream_closed", "upstream_error",
     "playground_turn_unconfirmed", "playground_turn_unavailable",
@@ -487,6 +487,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
             except (ValueError, RecursionError) as error:
+                if str(error) == "unsupported_local_tts_instructions":
+                    return "unsupported_local_tts_instructions", 1008
                 if str(error) == "playground_turn_unavailable":
                     return "playground_turn_unavailable", 1008
                 if str(error) == "semantic_interrupt_route_unavailable":
