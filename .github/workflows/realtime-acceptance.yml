@@ -26,6 +26,9 @@ on:
       - 'plugins/omniduplex_native/provider_turn_failure.py'
       - 'plugins/omniduplex_native/patch_provider_turn_failure.py'
       - 'plugins/omniduplex_native/patch_realtime_wire.py'
+      - 'plugins/omniduplex_native/*semantic_interrupt*.py'
+      - 'plugins/omniduplex_native/early_interruption*.py'
+      - 'tests/test_semantic_interrupt*.py'
       - 'Dockerfile.unified'
       - '.github/ci/**'
       - '.github/workflows/realtime-acceptance.yml'
@@ -58,6 +61,8 @@ jobs:
       # Isolated job: use Console-pinned dependencies, not the Native
       # transport workflow's different Starlette/Uvicorn versions.
       - run: python -m pip install -r console/backend/requirements.txt 'numpy==2.3.5' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
+      - name: Deterministic Native IJ and RJ acceptance (no provider)
+        run: python scripts/realtime-acceptance.py --suite judge-offline
       - name: Resolve exact upstream source pin
         id: native_pin
         run: |

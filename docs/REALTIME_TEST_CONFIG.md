@@ -97,7 +97,7 @@ OD_ACCEPTANCE_MAX_CONNECTIONS=auto
 OD_ACCEPTANCE_TIMEOUT=60
 OD_ACCEPTANCE_GLOBAL_TIMEOUT=300
 ```
-容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划27轮、43连接；N=10、并发2时27轮、53连接。最大 N=16、并发8时全套最多33轮、71连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
+容量 5 是示例，必须替换为独占、空闲测试 Gateway 实际配置的 N（1–16）。N ≥ 并发设置（默认2）才能同时验收 C01；若之前将测试环境改成单槽，先按正常维护流程恢复实际原容量。脚本不改 Gateway、Head 或 Stage，不自动扩容、不探测未知生产容量。C02 持有 N 路并验证第 N+1 路被拒绝后释放及重新准入，最多 N+2 次建连；R02 持有 N 路、同样验证拒绝、异常断开自身一路并重入（必要时等待35秒一次），保持其他 N-1 路，最多 N+3 次建连。两项不主动生成。N=5、并发2时全套计划33轮、47连接；N=10、并发2时33轮、57连接。最大 N=16、并发8时全套最多39轮、75连接（其他 suite 的64连接硬上限不变）。`auto` 仅取本次固定计划，无超额或自动追加预算；显式数值仍是硬上限。实际执行仍需原 `OD_TEST_RUN=1` 和 `OD_TEST_CONFIRM_TARGET=1`，仅 staging。
 
 V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真实 TTS（V02/性能不混入夹具）。一次配置如下：
 1. 在同一测试宿主机上的 Console 中，新建专用 vLLM TTS Provider，Base URL=`http://127.0.0.1:18199/v1`，API Key 由操作者本地生成（`python3 -c 'import secrets; print("od_fixture_"+secrets.token_hex(32))'`），勿提交仓库或发送聊天。模型、voice、language 与 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 相同。TTS Worker 必须在同一宿主机且使用 host 网络；无需在 Console 调用预览/刷新探测。不要对外暴露此地址。
@@ -108,7 +108,7 @@ V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真�
 ```sh
 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
 ```
-无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 运行17个现场用例（R01为受控模拟 Provider 的部署集成，不代表实际供应商故障）；R01 未配置单独阻塞，V04 的原有严格断言不变。同时自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
+无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 运行18个现场用例（R01为受控模拟 Provider 的部署集成，不代表实际供应商故障）；R01 未配置单独阻塞，V04 的原有严格断言不变。同时自动运行 J01/J02/J03 确定性 Native 判定检查（与现场结果分开），并自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
 
 ### C03 并发取消（已实现，待真实验收）
 
@@ -169,3 +169,21 @@ OD_TEST_RUN=1 OD_TEST_CONFIRM_TARGET=1 OD_PERF_CONCURRENCY=5 OD_PERF_REPEATS=1 O
 ### VAD 判停性能专项
 
 独立的 Native CPU 离线回放复用同一 `.env.test` 的 WAV、语音结束标注和有限预算；在推理主机直接运行 `scripts/realtime-vad-performance.py`，不使用应用 Key 或 Gateway、不请求任何 Provider。也支持从既有在线报告无费抽取端点统计。命令、期望、三档参数、执行资源和测量边界见 [独立 VAD 判停性能专项](REALTIME_PERFORMANCE.md#独立-vad-判停性能专项)。
+
+## IJ/RJ 判定专项
+
+只验证策略和协议，不调整 IJ/RJ 提示词或判定策略。已有本地离线测试依赖时，直接执行，不读取 .env.test、不中转凭据、不连接 Gateway 或 Provider：
+
+```sh
+~/.venvs/omniduplex-offline-test/bin/python scripts/realtime-acceptance.py --suite judge-offline
+```
+
+J01（文本最终 RJ）、J02（音频 final RJ）、J03（流式 partial IJ）运行明确列出的生产 Native 代码测试，模型输出由本地确定性 Stage fixture 注入。不会将模拟决定当成真实模型判定或实际播放；缺依赖/跳过均 BLOCKED。可用现有 offline venv，或在安装项目离线依赖的当前 Python 运行，不自动安装。
+
+现场专项沿用已配置的 OD_PERF_API_KEY（允许改变输入/打断策略、音频输出、无工具、实际流式 ASR）及已有 V04 两份 WAV/参考。不新增密钥。一次授权执行（预算10轮/6连接，可能产生真实模型费用）：
+
+```sh
+OD_ACCEPTANCE_SUITE=judge OD_ACCEPTANCE_MAX_TURNS=10 OD_ACCEPTANCE_MAX_CONNECTIONS=6 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+```
+
+可直接将这三个设置写入 .env.test，随后只运行原命令。仍须原有 OD_TEST_RUN=1、OD_TEST_CONFIRM_TARGET=1。先使用 OD_TEST_RUN=0 查看计划。推荐每用例60秒、全局300秒；若原文件配置了更低超时，需显式调整。J04 是公开文字判定事件和实际输出生命周期：空闲 YES/NO，旧有声生成中的 YES/NO。V04 保留流式语音正/负对照及原严格断言。真实模型对指定语句的判断可能与预期不同，这属于现场不通过/证据不足，不能靠离线 PASS、重复请求或放宽条件掩盖。J04 若旧生成过快结束，不能声称验证了重叠；必要时用既有受控环境另验证，不自动重试。批处理/流式音频最终私有 RJ、文本无 IJ 调用和 IJ KEEP/WAIT 的实际调用与结果在离线 Native 测试观察，OD-v2 不暴露私有标签；V02 的 batch/streaming ASR 差异仍保留。尚无独立现场 batch RJ 正/负专项；不以 J02 替代部署验证。全验收 all 自动包含 J04 与 J01–J03 离线结果、原 V04；固定预算的用户注意加6轮及4连接或设置 auto。原 Full/Smoke 不变。

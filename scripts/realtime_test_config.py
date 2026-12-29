@@ -31,7 +31,7 @@ LEGACY_KEYS = {
 # No-argument suites use the same App roles as the runner. Explicit selections
 # are resolved against actual case IDs by acceptance_key_names below.
 LOCAL_CASES = frozenset(("P04", "V01", "V02", "V03", "V05"))
-API_CASES = frozenset(("V02", "V04"))
+API_CASES = frozenset(("V02", "V04", "J04"))
 VOICE_CASES = LOCAL_CASES | API_CASES
 SUITE_KEYS = {
     "smoke": (KEYS[0],), "concurrency": (KEYS[0],),
@@ -39,6 +39,7 @@ SUITE_KEYS = {
     "history": (KEYS[0],), "recovery": (KEYS[0],), "interrupt": (KEYS[2],), "playback": (KEYS[1],),
     "protocol": KEYS[:2], "voice": KEYS[1:], "full": KEYS, "all": KEYS + (INTERRUPT_KEY, FAULT_KEY),
     "fault": (FAULT_KEY,),
+    "judge": (KEYS[2],), "judge-offline": (),
 }
 
 
@@ -234,6 +235,11 @@ def load_config(kind, *, root=ROOT, environ=None):
             keys[R01_FIXTURE_TOKEN] = values.get(R01_FIXTURE_TOKEN,"")
             for reserved in (*KEYS, INTERRUPT_KEY):
                 keys.setdefault(reserved, values.get(reserved,""))
+        if suite == "judge":
+            values.setdefault("OD_ACCEPTANCE_MAX_TURNS","auto")
+            values.setdefault("OD_ACCEPTANCE_MAX_CONNECTIONS","auto")
+            values.setdefault("OD_ACCEPTANCE_TIMEOUT","60")
+            values.setdefault("OD_ACCEPTANCE_GLOBAL_TIMEOUT","300")
         if suite == "all":
             keys[V04_FIXTURE_TOKEN] = values.get(V04_FIXTURE_TOKEN,"")
             # Absent caps derive exactly the declared finite All plan; an
