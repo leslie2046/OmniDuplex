@@ -10,7 +10,7 @@ const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
-async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250]){
+async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250],usageValues=[1,1]){
   let next:URLSearchParams|null=null
   let calls=0
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'演示',username:'demo',role,status:'active'},csrf:'test'}}))
@@ -22,9 +22,9 @@ async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[78
     const app=p.get('app_id'), term=p.get('q')?.trim()
     const rows=[a,b].filter(x=>!term||x.name.includes(term)).map(x=>row(x,role))
     return r.fulfill({json:{session_history_scope:"issuer",platform_apps:catalog,apps,start:stamp.slice(0,10),end:stamp.slice(0,10),
-      sessions:app==='removed'?0:app?1:2,active_sessions:app===b.id?0:1,completed_sessions:app===a.id?0:1,turns:4,
-      input_tokens:tokenValues[0],output_tokens:tokenValues[1],browser_sessions:app===b.id||app==='removed'?0:1,
-      sdk_sessions:app===a.id||app==='removed'?0:1,closed_duration_seconds:24,hours:[
+      sessions:app==='removed'?0:app===a.id?usageValues[0]:app===b.id?usageValues[1]:usageValues[0]+usageValues[1],active_sessions:app===b.id?0:1,completed_sessions:app===a.id?0:1,turns:4,
+      input_tokens:tokenValues[0],output_tokens:tokenValues[1],browser_sessions:app===b.id||app==='removed'?0:usageValues[0],
+      sdk_sessions:app===a.id||app==='removed'?0:usageValues[1],closed_duration_seconds:24,hours:[
         {hour:`${stamp.slice(0,10)}T00:00:00Z`,sessions:1,completed_sessions:1,turns:3},
         {hour:`${stamp.slice(0,10)}T01:00:00Z`,sessions:1,completed_sessions:0,turns:1},
       ],rows,total:rows.length}})
@@ -167,3 +167,52 @@ test('关闭定时刷新后可手动刷新，也可重启定时任务',async({pa
   await page.clock.fastForward(31000)
   expect(calls()).toBe(stopped)
 })
+
+for(const width of [1440,390])for(const theme of ['light','dark'] as const){
+  test(`仪表盘用量分布 · 单空心圆环、分段与交互 · ${width} ${theme}`,async({page},info)=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    await fixture(page,width===390?'user':'admin',false,[7880,2250],[42,8])
+    await page.goto('/dashboard')
+    const card=page.getByRole('region',{name:'用量分布'})
+    const chart=card.getByRole('img',{name:/浏览器 42 次，SDK 8 次/})
+    await expect(chart).toBeVisible()
+    const arcs=chart.locator('circle')
+    await expect(arcs).toHaveCount(2)
+    expect(await arcs.evaluateAll(nodes=>nodes.map(node=>{
+      const r=Number(node.getAttribute('r'))
+      const stroke=parseFloat(getComputedStyle(node).strokeWidth)
+      const outer=r+stroke/2,inner=r-stroke/2
+      return [node.getAttribute('cx'),node.getAttribute('cy'),outer,inner/outer,node.getAttribute('stroke-dasharray'),node.getAttribute('stroke-dashoffset')]
+    }))).toEqual([['50','50',50,.64,'84 16','0'],['50','50',50,.64,'16 84','-84']])
+    await expect(chart.locator('text')).toHaveCount(0) // center intentionally empty
+    const browser=card.getByRole('button',{name:/浏览器.*42 次.*84%/})
+    const sdk=card.getByRole('button',{name:/SDK.*8 次.*16%/})
+    await expect(browser).toBeVisible()
+    await expect(sdk).toBeVisible()
+    await expect(card.locator('figure')).not.toHaveAttribute('data-selected',/browser|sdk/)
+    await card.screenshot({path:info.outputPath('usage-donut.png'),animations:'disabled'})
+    await browser.focus()
+    await browser.press('Enter')
+    await expect(browser).toHaveAttribute('aria-pressed','true')
+    await expect(card.locator('figure')).toHaveAttribute('data-selected','browser')
+    await sdk.focus()
+    await expect(card.locator('figure')).toHaveAttribute('data-selected','sdk')
+    await sdk.blur()
+    await expect(card.locator('figure')).toHaveAttribute('data-selected','browser')
+    await browser.press('Enter')
+    await browser.blur()
+    await expect(browser).toHaveAttribute('aria-pressed','false')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    // Filtering to one source must still display a full hollow ring.
+    const aggregate=page.getByRole('combobox',{name:'筛选平台用量应用'})
+    await aggregate.press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText('SDK 应用',{exact:true}).click()
+    const filtered=card.getByRole('img',{name:/浏览器 0 次，SDK 8 次/})
+    await expect(filtered).toBeVisible()
+    const filteredArcs=filtered.locator('circle')
+    await expect(filteredArcs).toHaveCount(1)
+    await expect(filteredArcs.first()).toHaveAttribute('stroke-dasharray','100 0')
+    await expect(filteredArcs.first()).toHaveAttribute('r','41')
+  })
+}
