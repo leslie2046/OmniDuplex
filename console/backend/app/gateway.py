@@ -45,7 +45,7 @@ from .direct_speech import PREFIX as SPEECH_PREFIX, SpeechLane
 from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
-from .wire_profile import WireProfile, RETIRED_EVENTS
+from .wire_profile import WireProfile, RETIRED_EVENTS, REASONING_PREFIX, ReasoningLane
 from .gateway_hotpath import GatewayHotPath
 
 CHECK_INTERVAL = 1.0
@@ -291,9 +291,20 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     wire = wire or WireProfile()
     hot=GatewayHotPath(wire.wants("performance") and getattr(grant,"tts_binding",None) is not None)
 
+    # Authenticated app/session is already admitted. Display is separately
+    # opt-in and never enabled for local models, unbound or unconfirmed routes.
+    reasoning = ReasoningLane() if (wire.wants("reasoning") and grant.model == "cascade"
+                                    and grant.binding is not None and not is_local(grant.binding)
+                                    and getattr(grant.binding, "worker_route", None)) else None
+
     async def send_public(raw, kind):
         projected = hot.call("download_wire_projection",wire.project,raw,kind)
         if projected is not None:
+            if reasoning is not None and route_update_sent and route_ready.is_set() and kind in {
+                "response.created", "response.done", "output_audio_buffer.cleared",
+            }:
+                for terminal in reasoning.observe_public(json.loads(projected)):
+                    await hot.wait("client_send", socket.send_json(terminal))
             await hot.wait("client_send",socket.send_text(projected))
 
     async def send_metrics():
@@ -482,6 +493,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                                  "playback.interrupted", "session.close"):
                 speech.client_event(event)
             if not mcp:
+                if reasoning is not None and event["type"] in ("response.cancel", "output_audio_buffer.clear", "playback.interrupted"):
+                    reasoning.cancel(event)
                 if event["type"] == "conversation.item.create":
                     hot.call("trace_upload",trace.upload,event,received_tick)
                 await hot.wait("upstream_send",upstream.send(payload))
@@ -492,6 +505,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     if guard and not hot.call("upload_guard",guard.upload,event):
                         continue
                     if await hot.wait("mcp_input",mcp.input(event)):
+                        if reasoning is not None and event["type"] in ("response.cancel", "output_audio_buffer.clear", "playback.interrupted"):
+                            reasoning.cancel(event)
                         if event["type"] == "conversation.item.create":
                             hot.call("trace_upload",trace.upload,event,received_tick)
                         await hot.wait("mcp_send",mcp.send(event))
@@ -507,6 +522,17 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 return "upstream_error", 1011
             event = hot.call("download_json_parse",parse_event,raw)
             hot.frame("download",event["type"])
+            # This is solely a transient display projection. Drop unknown,
+            # malformed, unsubscribed, unowned or stale events before all
+            # private telemetry, trace, ordinary projection and MCP paths.
+            if event["type"].startswith(REASONING_PREFIX):
+                if (reasoning is not None and route_update_sent and route_ready.is_set()
+                        and guard is not None and guard.streaming and not guard.cancelled
+                        and event.get("response_id") == guard.current):
+                    projected = reasoning.project(event)
+                    if projected is not None:
+                        await hot.wait("client_send", socket.send_json(projected))
+                continue
             # Remove private content before guard, MCP, public projections, and
             # the ordinary performance observer. Never trust a client copy.
             if hot.call("download_private_check",has_private,event):

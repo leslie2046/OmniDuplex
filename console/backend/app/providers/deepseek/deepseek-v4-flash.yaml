@@ -16,6 +16,7 @@ model_properties:
   app_thinking:
     mode: toggle
     adapter: deepseek
+    display: reasoning_content
   mode: chat
   context_size: 1048576
 reference: models/deepseek/models/llm/deepseek-v4-flash.yaml

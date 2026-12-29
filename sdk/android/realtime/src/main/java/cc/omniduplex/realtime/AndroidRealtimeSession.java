@@ -40,6 +40,12 @@ public final class AndroidRealtimeSession implements AutoCloseable {
                 @Override public void onText(String response, String item, String text, boolean audio, boolean last) {
                     target.onText(response, item, text, audio, last);
                 }
+                @Override public void onReasoningDelta(String response, String segment, String delta) {
+                    target.onReasoningDelta(response, segment, delta);
+                }
+                @Override public void onReasoningDone(String response, String segment, String status, Long durationMs) {
+                    target.onReasoningDone(response, segment, status, durationMs);
+                }
                 @Override public void onResponseDone(String response, String status, String reason) {
                     target.onResponseDone(response, status, reason);
                 }

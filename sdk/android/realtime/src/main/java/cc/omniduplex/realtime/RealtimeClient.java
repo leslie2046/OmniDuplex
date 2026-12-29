@@ -11,6 +11,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -119,6 +120,10 @@ public final class RealtimeClient implements AutoCloseable {
         public void onSession(JSONObject session) {}
         public void onTranscription(String itemId, String text, long revision, boolean finalValue, boolean discarded) {}
         public void onText(String responseId, String itemId, String text, boolean audioTranscript, boolean finalValue) {}
+        /** Explicitly subscribed provider-public summary, never ordinary reply text. */
+        public void onReasoningDelta(String responseId, String segmentId, String delta) {}
+        /** Terminal for an observed summary segment. Duration absent for lifecycle fallback. */
+        public void onReasoningDone(String responseId, String segmentId, String status, Long durationMs) {}
         public void onAudio(String responseId, String itemId, byte[] pcm, int sampleRateHz) {}
         public void onResponseDone(String responseId, String status, String reason) {}
         /** Validate arguments against your registered schema and enforce local authorization before executing. */
@@ -136,6 +141,7 @@ public final class RealtimeClient implements AutoCloseable {
             "native_tts_input_stream_closed", "request_context_budget_exceeded"));
     private final Object lock = new Object();
     private final String url;
+    private final boolean reasoningSubscribed;
     private final Listener listener;
     private final PcmPlayback player;
     private final OkHttpClient network = new OkHttpClient.Builder().followRedirects(false)
@@ -167,7 +173,9 @@ public final class RealtimeClient implements AutoCloseable {
         final Output output;
         final boolean ackOnly;
         String terminal, item;
-        boolean rejected, continued, serverContinues;
+        boolean rejected, continued, serverContinues, speech;
+        int reasoningBytes, reasoningChunks;
+        final Map<String, Boolean> reasoning = new LinkedHashMap<>();
         int rate;
         long samples, sentAck, receivedAck;
         final Map<String, StringBuilder> text = new HashMap<>();
@@ -207,7 +215,8 @@ public final class RealtimeClient implements AutoCloseable {
                 "Use a trusted WSS Gateway endpoint without query or credentials");
         require(diagnostics != null, "Diagnostics required");
         List<String> subscriptions = new ArrayList<>(diagnostics);
-        for (String s : subscriptions) require("performance".equals(s) || "mcp".equals(s), "Invalid subscription");
+        for (String s : subscriptions) require("performance".equals(s) || "mcp".equals(s) || "reasoning".equals(s), "Invalid subscription");
+        reasoningSubscribed = diagnostics.contains("reasoning");
         Collections.sort(subscriptions);
         String suffix = "";
         for (String s : subscriptions) suffix += suffix.isEmpty() ? "&diagnostics=" + s : "," + s;
@@ -502,6 +511,12 @@ public final class RealtimeClient implements AutoCloseable {
     private void receive(JSONObject e) {
         String type = str(e, "type"); require(type != null && type.length() <= 128, "Missing event type");
         require(!"conversation.item.created".equals(type) && !"response.audio.delta".equals(type), "Legacy wire");
+        // Never include display-only summaries in the generic JSON event callback.
+        // An unsolicited, unknown, malformed or retired reasoning event is dropped.
+        if (type.startsWith("response.reasoning")) {
+            if (reasoningSubscribed && ready()) handleReasoning(e, type);
+            return;
+        }
         if ("session.closed".equals(type) || "session.expired".equals(type)) {
             if (socket != null) socket.close(1000, null);
             finish(); emit(() -> listener.onEvent(e)); return;
@@ -689,6 +704,7 @@ public final class RealtimeClient implements AutoCloseable {
         require(reported == null || Collections.singletonList(r.output.wire).equals(reported), "Response modality mismatch");
         JSONObject m = child(response, "metadata");
         if ("speech".equals(str(m, "source"))) {
+            r.speech = true;
             Speech s = speech;
             String request = id(m, "request_id");
             if (s == null || !s.id.equals(request)) {
@@ -744,6 +760,45 @@ public final class RealtimeClient implements AutoCloseable {
             emit(() -> { synchronized (lock) { if (r.rejected) return; } listener.onText(rid, item, delta, audio, false); });
         }
     }
+    private void handleReasoning(JSONObject e, String type) {
+        String rid = id(e, "response_id"), sid = id(e, "segment_id");
+        Reply r = replies.get(rid);
+        if (r == null || r.rejected || r.terminal != null || r.speech || !rid.equals(activeResponse)
+                || rid.length() > 128 || sid == null || !sid.matches("[0-9a-f]{32}")) return;
+        boolean deltaEvent = "response.reasoning_summary_text.delta".equals(type);
+        boolean doneEvent = "response.reasoning_summary_text.done".equals(type);
+        if (!deltaEvent && !doneEvent) return;
+        Set<String> allowed = new HashSet<>(Arrays.asList("type", "response_id", "segment_id", "event_id", "server_event_seq"));
+        if (deltaEvent) allowed.add("delta"); else allowed.addAll(Arrays.asList("status", "duration_ms"));
+        java.util.Iterator<String> keys = e.keys();
+        while (keys.hasNext()) if (!allowed.contains(keys.next())) return;
+        Boolean ended = r.reasoning.get(sid);
+        if (deltaEvent) {
+            String delta = str(e, "delta");
+            if (delta == null || delta.isEmpty() || Boolean.TRUE.equals(ended)
+                    || (ended == null && (delta.trim().isEmpty() || r.reasoning.size() >= 16))) return;
+            int size = delta.getBytes(StandardCharsets.UTF_8).length;
+            if (size > 4096 || r.reasoningBytes + size > 65536 || r.reasoningChunks >= 1024) return;
+            r.reasoning.put(sid, false); r.reasoningBytes += size; r.reasoningChunks++;
+            emit(() -> { synchronized (lock) { if (r.rejected) return; }
+                listener.onReasoningDelta(rid, sid, delta); });
+        } else {
+            String status = str(e, "status");
+            long duration = integer(e, "duration_ms", -1);
+            if (!Boolean.FALSE.equals(ended) || !Arrays.asList("completed", "cancelled", "failed").contains(status)
+                    || (e.has("duration_ms") && (duration < 0 || duration >= 86400000))) return;
+            r.reasoning.put(sid, true);
+            emit(() -> listener.onReasoningDone(rid, sid, status, duration >= 0 ? duration : null));
+        }
+    }
+    private void finishReasoning(String rid, Reply r, String status) {
+        for (Map.Entry<String, Boolean> e : r.reasoning.entrySet()) {
+            if (e.getValue()) continue;
+            e.setValue(true);
+            String segment = e.getKey();
+            emit(() -> listener.onReasoningDone(rid, segment, status, null));
+        }
+    }
     private void handleCall(String rid, JSONObject e) {
         Reply r = replies.get(rid); if (r == null || r.rejected || r.terminal != null) return;
         String cid = id(e, "call_id"), name = str(e, "name"), raw = str(e, "arguments");
@@ -771,6 +826,8 @@ public final class RealtimeClient implements AutoCloseable {
         Reply r = replies.get(rid); if (r == null || r.terminal != null) return;
         String status = str(response, "status"); require(status != null, "Missing response status");
         String reason = str(child(response, "status_details"), "reason");
+        finishReasoning(rid, r, "completed".equals(status) ? "completed" :
+                "cancelled".equals(status) ? "cancelled" : "failed");
         r.terminal = status; r.serverContinues = serverContinues;
         if (rid.equals(activeResponse)) activeResponse = null;
         if (!"completed".equals(status)) reject(rid);
@@ -824,6 +881,7 @@ public final class RealtimeClient implements AutoCloseable {
     }
     private void reject(String id) {
         Reply r = replies.get(id); if (r == null) return;
+        finishReasoning(id, r, "cancelled");
         r.rejected = true;
         if (player != null) player.clear(playerId(id));
         if (id.equals(duckResponse)) duckInput = duckResponse = null;

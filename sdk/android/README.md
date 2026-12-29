@@ -192,6 +192,13 @@ RealtimeClient.FunctionSpec volume = new RealtimeClient.FunctionSpec(
 15 秒响应保护。取消、提交新语音轮次或断开时废弃旧结果，不能撤销已由业务执行的
 外部副作用。使用可信 schema、最小权限、人工批准等业务保障；SDK 不执行任意代码。
 
+可选 `diagnostics=reasoning` 仅用于本连接授权 API LLM 所实际公开的用户可见思考摘要。
+构造 `RealtimeClient` 或 `AndroidRealtimeSession` 时将 `"reasoning"` 加入 diagnostics 集合，
+否则默认关闭。`Listener.onReasoningDelta(responseId, segmentId, delta)` 追加摘要增量；
+`Listener.onReasoningDone(responseId, segmentId, status, durationMs)` 结束已观察分段，时长可能为 null。
+按 responseId 和 segmentId 分组展示、取消/断线后结束，不混入 onText、PCM、普通历史、日志或通用 onEvent。
+没有摘要事件不代表思考禁用；供应商可能没有用户可见公开摘要。该订阅不改变模型设置或工具权限。
+
 Listener.onEvent 提供当前协议 JSON 事件（避免重复复制音频，音频 delta 去掉 payload；
 用 onAudio 获取自定义播放器 PCM），包括 VAD、语义判定、Function/MCP、生命周期、
 错误、可选 Performance。不要将原始事件直接写日志，其中可能含实际对话/工具数据。

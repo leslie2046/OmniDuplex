@@ -4,6 +4,7 @@ The protocol uses the GA event vocabulary plus declared OmniDuplex extensions.
 No legacy negotiation, alias conversion, or duplicate event delivery.
 """
 import json
+import re
 from dataclasses import dataclass, field
 
 PROTOCOL = "od-v2"
@@ -12,7 +13,108 @@ RETIRED_EVENTS = frozenset({"conversation.item.created", "response.text.delta", 
                             "response.audio_transcript.delta", "response.audio_transcript.done",
                             "conversation.item.input_audio_transcription.done",
                             "input_audio_transcript.done", "asr.transcript"})
-DIAGNOSTICS = {"performance", "mcp"}
+DIAGNOSTICS = {"performance", "mcp", "reasoning"}
+REASONING_DELTA = "response.reasoning_summary_text.delta"
+REASONING_DONE = "response.reasoning_summary_text.done"
+REASONING_PREFIX = "response.reasoning"
+
+
+class ReasoningLane:
+    """Ephemeral, bounded display-only projection for the current response.
+
+    A subscription is not permission to access provider-private reasoning.
+    Native is the sole producer of an explicitly public summary; this lane
+    trusts only the admitted route and restricts its wire shape and ownership.
+    No text is retained, and no events enter trace/MCP/history observers.
+    """
+    MAX_CHUNK_BYTES = 4096
+    MAX_RESPONSE_BYTES = 65536
+    MAX_SEGMENTS = 16
+    MAX_CHUNKS = 1024
+
+    def __init__(self):
+        self.response = None
+        self.segments = {}
+        self.bytes = self.chunks = 0
+        self.cancelled = False
+
+    @staticmethod
+    def _id(value):
+        return isinstance(value, str) and 0 < len(value) <= 128
+
+    def cancel(self, event):
+        rid = event.get("response_id")
+        if self.response is not None and (rid is None or rid == self.response):
+            self.cancelled = True
+
+    def _finish(self, status):
+        events = [{"type": REASONING_DONE, "response_id": self.response,
+                   "segment_id": sid, "status": status}
+                  for sid, ended in self.segments.items() if not ended]
+        self.response = None
+        self.segments.clear()
+        self.bytes = self.chunks = 0
+        self.cancelled = False
+        return events
+
+    def observe_public(self, event):
+        kind = event["type"]
+        response = event.get("response")
+        response = response if isinstance(response, dict) else {}
+        rid = event.get("response_id") or response.get("id")
+        if kind == "response.created":
+            events = self._finish("cancelled")
+            metadata = response.get("metadata")
+            if self._id(rid) and not (isinstance(metadata, dict) and metadata.get("source") == "speech"):
+                self.response = rid
+            return events
+        if self.response is not None and kind == "response.done" and rid == self.response:
+            status = response.get("status")
+            return self._finish("cancelled" if self.cancelled or status == "cancelled" else
+                                "completed" if status == "completed" else "failed")
+        if (self.response is not None and kind == "output_audio_buffer.cleared"
+                and (rid is None or rid == self.response)):
+            return self._finish("cancelled")
+        return []
+
+    def project(self, event):
+        kind, rid, sid = event.get("type"), event.get("response_id"), event.get("segment_id")
+        if (self.response is None or self.cancelled or rid != self.response or not isinstance(sid, str)
+                or re.fullmatch(r"[0-9a-f]{32}", sid) is None):
+            return None
+        # Only the display protocol's declared fields can reach a client.
+        base = {"type", "response_id", "segment_id", "event_id", "server_event_seq"}
+        projected = {"type": kind, "response_id": rid, "segment_id": sid}
+        if kind == REASONING_DELTA and not event.keys() - base - {"delta"}:
+            delta = event.get("delta")
+            if not isinstance(delta, str) or not delta or (sid not in self.segments and not delta.strip()):
+                return None
+            try:
+                size = len(delta.encode("utf-8"))
+            except UnicodeError:
+                return None
+            if (self.segments.get(sid) or (sid not in self.segments and len(self.segments) >= self.MAX_SEGMENTS)
+                    or size > self.MAX_CHUNK_BYTES or self.bytes + size > self.MAX_RESPONSE_BYTES
+                    or self.chunks >= self.MAX_CHUNKS):
+                return None
+            self.segments[sid] = False
+            self.bytes += size
+            self.chunks += 1
+            projected["delta"] = delta
+            return projected
+        if kind == REASONING_DONE and not event.keys() - base - {"status", "duration_ms"}:
+            status = event.get("status")
+            if sid not in self.segments or self.segments[sid] or status not in ("completed", "cancelled", "failed"):
+                return None
+            duration = event.get("duration_ms")
+            if "duration_ms" in event and (type(duration) is not int or not 0 <= duration < 86_400_000):
+                return None
+            self.segments[sid] = True
+            projected["status"] = status
+            if duration is not None:
+                projected["duration_ms"] = duration
+            return projected
+        return None
 
 
 @dataclass
@@ -106,7 +208,7 @@ class WireProfile:
     def project(self, raw: str, kind: str | None = None) -> str | None:
         # Noncanonical events cannot be forwarded; do not translate or double
         # publish them. The matching Native patch removes them at the source.
-        if kind in RETIRED_EVENTS:
+        if kind in RETIRED_EVENTS or (isinstance(kind, str) and kind.startswith(REASONING_PREFIX)):
             return None
         if kind is not None and kind not in {
             "session.created", "session.updated", "response.created",
@@ -115,7 +217,7 @@ class WireProfile:
             return raw
         event = json.loads(raw)
         kind = event["type"]
-        if kind in RETIRED_EVENTS:
+        if kind in RETIRED_EVENTS or (isinstance(kind, str) and kind.startswith(REASONING_PREFIX)):
             return None
         if kind in {"session.created", "session.updated"}:
             session = event.get("session")

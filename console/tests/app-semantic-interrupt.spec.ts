@@ -55,7 +55,7 @@ for(const remote of [false,true])test(`应用保存语义打断；锁定时依�
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
   const outbound:string[]=[]
   let send=(_event:object)=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     send=event=>ws.send(JSON.stringify(event))
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))

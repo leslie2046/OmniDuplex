@@ -1,5 +1,5 @@
 /** Public Gateway wire shape; no legacy protocol or output-event aliases. */
-export function realtimeGatewayUrl(origin:string,model:string,diagnostics:readonly ('performance'|'mcp')[]=[]){
+export function realtimeGatewayUrl(origin:string,model:string,diagnostics:readonly ('performance'|'mcp'|'reasoning')[]=[]){
   const url=new URL('/v1/realtime',origin)
   url.protocol=url.protocol==='https:'?'wss:':'ws:'
   url.searchParams.set('model',model)

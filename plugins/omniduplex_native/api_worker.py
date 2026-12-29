@@ -244,6 +244,12 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
                     text += event["text"]
                     event["text"] = text
                     event["tool_calls"] = tuple(event["tool_calls"])
+                    if event.get("api_reasoning_display") is not None:
+                        from omniduplex_native.reasoning_display import private_event
+                        validated = private_event(event["api_reasoning_display"])
+                        if validated is None or event.get("finish_reason") is not None:
+                            raise ApiLLMError("Invalid reasoning display event")
+                        event["api_reasoning_display"] = validated
                     output = ApiLLMOutput(**event)
                     if timing is not None and output.text.strip():timing.mark("head_first_text_ms")
                     if output.finish_reason is not None:

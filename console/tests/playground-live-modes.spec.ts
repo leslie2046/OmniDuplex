@@ -34,7 +34,7 @@ function transport(autoReply=true) {
   let turns=0
   let currentInput=''
   return {
-    install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+    install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
       emit=e=>ws.send(JSON.stringify(e))
       end=(code,reason)=>ws.close({code,reason})
       ws.onMessage(raw=>{
@@ -461,7 +461,7 @@ for(const failure of [
   const frames:{type:string;item?:{id?:string};response_id?:string}[]=[]
   let emit=(_event:object)=>{}
   let connections=0
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     connections++
     emit=event=>ws.send(JSON.stringify(event))
     ws.onMessage(raw=>{
@@ -795,3 +795,66 @@ for(const mode of ['voice','text']){
     await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
   })
 }
+
+test('公开思考摘要独立显示、默认折叠、手动选择优先、异常终止和无公开内容',async({page})=>{
+  await modelSchema(page)
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[{...app,provider_model_id:'pm-thinking'}]}))
+  await page.route('**/api/me/apps/available-api-models',r=>r.fulfill({json:[{
+    id:'pm-thinking',binding_id:'pm-thinking',binding_ids:['pm-thinking'],model_id:'deepseek-demo',provider_name:'DeepSeek',label:'DeepSeek Demo',
+    profile:{features:[],parameters:[],model_properties:{app_thinking:{mode:'toggle',adapter:'deepseek'}},
+      llm_thinking_parameters:[{name:'enable_thinking',type:'boolean',label:{zh_Hans:'深度思考'},default:true}]}
+  }]}))
+  const upstream=transport(false)
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'语音输出'}).click()
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话'})).toBeVisible()
+  const send=async(text:string,id:string)=>{
+    const input=page.getByRole('textbox',{name:'输入消息'})
+    await input.fill(text)
+    const count=upstream.frames('conversation.item.create').length
+    await input.press('Enter')
+    await expect.poll(()=>upstream.frames('conversation.item.create').length).toBe(count+1)
+    const inputId=upstream.frames('conversation.item.create').at(-1).item.id
+    upstream.emit({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:inputId}}}})
+  }
+  const delta=(id:string,segment:string,text:string)=>upstream.emit({type:'response.reasoning_summary_text.delta',response_id:id,segment_id:segment,delta:text})
+  const done=(id:string,segment:string,status:string,duration_ms?:number)=>upstream.emit({type:'response.reasoning_summary_text.done',response_id:id,segment_id:segment,status,duration_ms})
+  const log=page.getByRole('log')
+  delta('unknown','s','未关联内容')
+  await send('第一轮','r1')
+  delta('r1','s1','公开摘要')
+  const running=log.getByRole('button',{name:'正在思考',exact:true})
+  await expect(running).toHaveAttribute('aria-expanded','true')
+  await expect(log.getByText('公开摘要',{exact:true})).toBeVisible()
+  done('r1','s1','completed',1200)
+  upstream.emit({type:'response.output_text.delta',response_id:'r1',delta:'最终回答'})
+  upstream.emit({type:'response.done',response:{id:'r1',status:'completed'}})
+  const completed=log.getByRole('button',{name:'已思考（用时 1.2 秒）',exact:true})
+  await expect(completed).toHaveAttribute('aria-expanded','false')
+  await expect(log.locator('.pgBubble').filter({hasText:'最终回答'})).toHaveCount(1)
+  await expect(log.locator('.pgBubble').filter({hasText:'公开摘要'})).toHaveCount(0)
+  delta('r1','s1','过期分片')
+  await completed.click()
+  await expect(log.getByText('公开摘要',{exact:true})).toBeVisible()
+  await expect(log.getByText('未关联内容')).toHaveCount(0)
+  await send('第二轮','r2')
+  delta('r2','s2','第二轮摘要')
+  await log.getByRole('button',{name:'正在思考',exact:true}).click()
+  await log.getByRole('button',{name:'正在思考',exact:true}).click()
+  done('r2','s2','cancelled')
+  upstream.emit({type:'response.done',response:{id:'r2',status:'cancelled'}})
+  await expect(log.getByRole('button',{name:'思考已中断',exact:true})).toHaveAttribute('aria-expanded','true')
+  delta('r2','s2','取消后分片')
+  await send('第三轮','r3')
+  upstream.emit({type:'response.output_text.delta',response_id:'r3',delta:'没有公开摘要也能回答'})
+  upstream.emit({type:'response.done',response:{id:'r3',status:'completed'}})
+  await expect(log.getByText(/本轮未收到可展示的思考内容/)).toBeVisible()
+  await expect(log.getByText('最终回答',{exact:true})).toHaveCount(1)
+  await expect(log.getByText(/过期分片|取消后分片/)).toHaveCount(0)
+  await page.getByRole('button',{name:'查看 Realtime 事件'}).click()
+  await expect(page.getByRole('region',{name:'Realtime 事件记录'})).not.toContainText('公开摘要')
+  await expect(page.getByRole('region',{name:'Realtime 事件记录'})).toContainText('reasoning_summary')
+})

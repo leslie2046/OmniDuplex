@@ -28,7 +28,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark'],[320,'light'],[1440,'dar
     await page.route('**/api/me/apps/wave-demo/mcp',r=>r.fulfill({json:{executor_enabled:true,tools:[]}}))
     await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
     let send:(value:object)=>void=()=>{}
-    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
       send=value=>ws.send(JSON.stringify(value))
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))

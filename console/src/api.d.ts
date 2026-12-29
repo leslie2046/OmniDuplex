@@ -4734,6 +4734,8 @@ export interface components {
              * @enum {string}
              */
             adapter: "deepseek" | "qwen" | "siliconflow" | "minimax";
+            /** Display */
+            display?: "reasoning_content" | null;
             /**
              * Mode
              * @enum {string}

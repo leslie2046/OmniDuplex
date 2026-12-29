@@ -9,8 +9,9 @@ import {realtimeId, responseInputReference, type RealtimeInputReference} from '.
 import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 import {realtimeGatewayUrl,realtimeSessionFields} from './realtime-wire'
+import {ReasoningSummaries,reasoningDelta,reasoningDone,type ReasoningSummary} from './reasoning-summary'
 
-export type Line = {ignored?:boolean,speech?:{status:string;active:boolean},id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
+export type Line = {reasoning?:ReasoningSummary,ignored?:boolean,speech?:{status:string;active:boolean},id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
 export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
 export type TurnOverride={parameters:TurnParameters;preset?:'fast'|'balanced'|'patient'|'custom'}
 export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
@@ -24,6 +25,7 @@ export type GatewayLatency={ttft_ms:number|null;ttfa_ms:number|null}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
 export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
 type Events = {
+  reasoning?:(record:ReasoningSummary)=>void
   speechCapability?:(available:boolean)=>void
   speechRejected?:(text:string)=>void
   performance?:(record:LiveTrace)=>void
@@ -66,6 +68,7 @@ const defaultExtraBody={auto_response:false}
 
 export class Call {
   private abort = new AbortController()
+  private reasoning:ReasoningSummaries
   private partials=new Map<string,number>()
   private retiredInputs=new Set<string>()
   private retireInput(id:string,discard:boolean){
@@ -110,7 +113,8 @@ export class Call {
   private timing:BrowserPlayback
   private buffer:PlaybackBuffer<{buffer:AudioBuffer;id:string;received:number;item?:string}>
 
-  constructor(private events:Events,private textOnly:boolean,preset:PlaybackPreset=defaultPlaybackPreset) {
+  constructor(private events:Events,private textOnly:boolean,preset:PlaybackPreset=defaultPlaybackPreset,reasoningExpected=false) {
+    this.reasoning=new ReasoningSummaries(record=>this.events.reasoning?.(record),reasoningExpected)
     this.timing=new BrowserPlayback(record=>this.events.playback?.(record),event=>this.send(event))
     // Capture mode does not own the playback path. Text sessions may request
     // speech initially, or turn it on after a confirmed output switch.
@@ -195,7 +199,7 @@ export class Call {
       }
       if(this.abort.signal.aborted) return
       error='无法连接实时网关，请检查服务配置。'
-      const url=realtimeGatewayUrl(location.origin,model,['performance','mcp'])
+      const url=realtimeGatewayUrl(location.origin,model,['performance','mcp','reasoning'])
       this.aura=model==='aura'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
@@ -408,6 +412,7 @@ export class Call {
 
   private markInterrupted(id:string){
     if(this.interrupted.has(id))return
+    this.reasoning.finish(id,'cancelled')
     this.interrupted.add(id)
     if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
     if(this.managedResponse===id)this.managedResponse=undefined
@@ -429,6 +434,7 @@ export class Call {
 
   stop=(error?:string)=>{
     if(this.abort.signal.aborted) return
+    this.reasoning.stop(Boolean(error))
     this.speechStatus('已中止',false)
     this.abort.abort()
     this.ready=false
@@ -466,9 +472,13 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,state?:string,next_seq?:number,committed?:boolean,response?:{id:string,status:string,metadata?:{source?:string;request_id?:string},status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string,ignored_input_item_ids?:unknown},
-    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    segment_id?:string,duration_ms?:number,input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     const task=this.speech
+    if(type===reasoningDelta||type===reasoningDone){
+      if(this.ready&&!this.abort.signal.aborted)this.reasoning.accept(e)
+      return
+    }
     if(type==='session.updated'){
       this.speechEnabled=['buffered','incremental'].includes(e.session?.omniduplex_speech??'')
       this.events.speechCapability?.(this.speechEnabled)
@@ -618,8 +628,11 @@ export class Call {
       this.managedResponse=undefined
       this.buffer.open(id)
       this.currentResponse=id
+      if(!direct&&metadata?.source!=='speech')this.reasoning.open(id)
+      else this.reasoning.stop()
       this.syncInterrupt()
     }else if(type==='response.done'&&id){
+      this.reasoning.finish(id,e.response?.status==='completed'?'completed':e.response?.status==='cancelled'?'cancelled':'failed',e.console_mcp_pending!==true&&!direct)
       this.finishedResponses.add(id)
       if(this.finishedResponses.size>4096)this.finishedResponses.delete(this.finishedResponses.values().next().value!)
       if(this.textInFlight===id&&e.console_mcp_pending){

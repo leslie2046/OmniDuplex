@@ -20,7 +20,7 @@ test('Playground 开始语音通话时向浏览器默认请求麦克风 3A',asyn
   await page.route('**/api/me/apps/*/mcp',r=>r.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me/apps/available-api*-models*',r=>r.fulfill({json:[]}))
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>ws.onMessage(raw=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>ws.onMessage(raw=>{
     const event=JSON.parse(String(raw))
     if(event.type==='session.update')ws.send(JSON.stringify(playgroundOpened(event)))
   }))

@@ -40,7 +40,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
   const reports:Record<string,unknown>[]=[]
   let sent=false
   let sendUnlinked=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     sendUnlinked=()=>{
       send({type:'response.created',response:{id:'unlinked'}})
@@ -97,7 +97,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
 test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(AudioContext.prototype,'getOutputTimestamp',{value:undefined,configurable:true}))
   let ack=0,reports=0,sent=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))

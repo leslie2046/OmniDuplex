@@ -127,6 +127,7 @@ class ApiLLMOutput:
     provider_blocks: list | None = field(default=None, repr=False)
     # Terminal evidence only; never expose reasoning content as diagnostic data.
     reasoning_observed: bool | None = None
+    api_reasoning_display: dict | None = field(default=None, repr=False)
 
 
 MAX_STREAM_BYTES = 8 * 1024 * 1024
@@ -234,6 +235,8 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None,
     client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False, trust_env=False)
     text, calls, finish, usage = "", {}, None, {}
     reasoning = None
+    from omniduplex_native.reasoning_display import DisplayStream
+    display = DisplayStream(config)
     diag = StreamDiagnostics()
     try:
         async with asyncio.timeout(config.timeout):
@@ -276,7 +279,13 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None,
                         fragment = delta.get("reasoning_content")
                         if isinstance(fragment, str):
                             reasoning = (reasoning or "") + fragment
+                            for public in display.append(fragment):
+                                yield ApiLLMOutput(text=text, api_reasoning_display=public)
                         content = delta.get("content")
+                        if content or delta.get("tool_calls"):
+                            done = display.finish()
+                            if done is not None:
+                                yield ApiLLMOutput(text=text, api_reasoning_display=done)
                         if content:
                             if not isinstance(content, str):
                                 raise ApiLLMProtocolError("Unsupported remote LLM content")
@@ -318,6 +327,9 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None,
         def count(key):
             value = usage.get(key)
             return value if type(value) is int and value >= 0 else None
+        done = display.finish()
+        if done is not None:
+            yield ApiLLMOutput(text=text, api_reasoning_display=done)
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
                            count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
                            reasoning_observed=bool(reasoning and reasoning.strip()))

@@ -17,6 +17,7 @@ model_properties:
   app_thinking:
     mode: toggle
     adapter: siliconflow
+    display: reasoning_content
   mode: chat
   context_size: 128000
 reference: models/siliconflow/models/llm/qwen3-235b-a22b.yaml

@@ -124,6 +124,11 @@ class CascadeDataPlane(DuplexDataPlane):
                         model_listen=True, abort_data_plane_request=True)
             return
         if stage == self.llm:
+            from omniduplex_native.reasoning_display import CLAIM, private_event
+            summary = private_event(getattr(completion(output), CLAIM, None))
+            if summary is not None:
+                yield {"data_plane_request_id": rid, "model_turn_id": turn, CLAIM: summary}
+                return
             raw = output_text(output)
             spoken = speech_prefix(raw)
             delta = spoken[len(state.text):] if spoken.startswith(state.text) else ""
