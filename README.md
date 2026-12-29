@@ -6,8 +6,6 @@
 
 [![说话的时候，也在听。观看 OmniDuplex 1.0 中文发布片](docs/media/omniduplex-1.0-zh.jpg)](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-zh.mp4)
 
-**OmniDuplex 1.0 发布片**（60 秒） · [观看中文版](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-zh.mp4) · [English](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4)
-
 ![共享流式级联架构](docs/architecture-current.svg)
 
 ## 构建与部署
