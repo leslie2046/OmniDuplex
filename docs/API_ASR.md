@@ -7,7 +7,7 @@
 | 硅基流动、vLLM、Xinference 已有 ASR | HTTP multipart，Head 判停后发送完整音频 | 按实际 YAML、现有支持范围，不虚构字段 |
 | 火山引擎 / `seed-asr-realtime-2.0` | WebSocket JSON，真正双向流式；模型标签 `STREAM-ASR` | 识别档位、文本规范化、标点、语义顺滑、首字加速、中文输出变体 |
 
-独立实验 [Realtime ASR](../REALTIME_ASR.md) 属于本地实验，不由这个模型启用；既有应用不迁移或默认切换 ASR。
+独立实验 [Realtime ASR](../REALTIME_ASR.md) 属于冻结的本地流式实验，不由 API 模型启用；本地级联保持整段 ASR，应用不会默认切换。
 
 <a id="provider-connection-lifecycle"></a>
 
@@ -76,7 +76,7 @@ Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers
 
 ## 对外 Realtime 事件（全级联流式 ASR）
 
-既有最终 `conversation.item.input_audio_transcription.completed` 不变。新事件为临时整轮文本快照，不能作为增量追加，更不能触发新回复。旧客户端可忽略它；Head 可内部消费同一快照执行提前停旧回复的独立判断，客户端事件协议不因此改变。
+OD-v2 的 `conversation.item.input_audio_transcription.completed` 是最终结果；`partial` 为临时整轮文本快照，不能作为增量追加，更不能触发新回复。未显示临时结果的客户端可忽略 partial；Head 可内部消费快照执行提前停旧回复的独立判断。
 
 ```json
 {"type":"conversation.item.input_audio_transcription.partial","item_id":"item_x","content_index":0,"partial_transcript":"帮我看看天气","revision":2,"discarded":false}
@@ -86,7 +86,7 @@ Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers
 
 ## 升级与验证
 
-使用已启用 API ASR 的全级联部署，首次接入需兼容的 Native Head/API ASR Worker 和 Console API/Gateway/Web。若已经部署流式 ASR，仅本次复用优化需升级 Native API ASR Worker、再升级 Native Head（新 Worker 兼容旧 Head 的逐轮调用，旧 Worker 不接收新 Head 的私有 scope），无需更换 Console 或数据库。无新增环境变量或数据库迁移。现有服务级 `OMNI_ASR_API_ENABLED` 及内部 Resolver 配置继续使用。实际可用性取决于供应商账号开通、计费、网络及模型能力响应。官方 [错误码文档](https://docs.volcengine.com/docs/doubao-voice/error-query-new?lang=zh) 列出累计解码音频 8 小时上限；本项目每轮 provider 任务设置更短的本地 120 秒硬截止，并受 Head 的已接纳音频与 Worker 容量约束。
+使用已启用 API ASR 的全级联部署，首次接入需兼容的 Native Head/API ASR Worker 和 Console API/Gateway/Web。部署流式 ASR 使用一致版本的 Head、API ASR Worker 与 Console；升级前排空实例，按实际变更组件升级并核对实际模型、流式 partial/final 与跨轮复用。共享 `cascade` 启动脚本设置服务级 `OMNI_ASR_API_ENABLED`；内部 Resolver 配置见 [部署规范](DEPLOYMENT.md#cascade_shared)。实际可用性取决于供应商账号开通、计费、网络及模型能力响应。官方 [错误码文档](https://docs.volcengine.com/docs/doubao-voice/error-query-new?lang=zh) 列出累计解码音频 8 小时上限；本项目每轮 provider 任务设置更短的本地 120 秒硬截止，并受 Head 的已接纳音频与 Worker 容量约束。
 
 在仓库根目录运行：
 

@@ -19,7 +19,7 @@ cd sdk/android
 
 产物：`realtime/build/outputs/aar/realtime-release.aar`。仓库 CI 会构建 release AAR，
 上传为 Actions artifact `omniduplex-android-aar`。源码/产物随仓库 commit 可追溯；
-本迭代不发布外部 Maven 仓库，也不宣称跨未来协议的二进制兼容。
+当前不发布外部 Maven 仓库，也不宣称跨未来协议的二进制兼容。
 
 复制 AAR 到宿主工程的 `app/libs/omniduplex-realtime.aar`。Gradle 依赖：
 
@@ -88,7 +88,7 @@ voice.close();
 
 显式 input/overlap 需应用允许客户端覆盖。如果应用锁定配置，省略这两项，
 沿用应用设置；SDK 仍核对协商格式/实际能力。语义打断未确认不回退为立即打断。语义模式下普通完整文字只经最终 RJ。`overlap.decision` 的 `text_listen` / `text_cancelled` 仅在输入 ID 匹配时结束文字等待，宿主可通过 `onEvent` 展示该状态；不自动重发，也不把旧事件关联到新请求。
-纯文本选 `Input.TEXT` + `Output.TEXT`，不启用 overlap 或麦克风。文本输入也可选
+纯文本选 `Input.TEXT` + `Output.TEXT`，不启动麦克风。Java SDK 的 `SessionOptions` 对 `Input.TEXT` 要求省略 overlap，继承应用文字打断策略；公共 JSON 协议支持的客户端覆盖范围见[文字打断](../../docs/REALTIME_WIRE.md#文字打断)。文本输入也可选
 `Output.AUDIO` 进行普通回复或文字播报。仅一个输出模态；语音输出自带独立转写，
 不假装成两个输出模态。
 
@@ -129,7 +129,7 @@ Java 包：`cc.omniduplex.realtime`。每个 `RealtimeClient` / `AndroidRealtime
 
 | 接口 | 语义、边界 |
 | --- | --- |
-| `RealtimeClient(endpoint, listener, player)` | HTTPS 对应受信任 WSS 完整地址或根地址，不允许 URL 凭据/查询参数或重定向。可选高级构造接受 performance/mcp 订阅，默认关闭；非 TLS 仅显式 loopback 测试。 |
+| `RealtimeClient(endpoint, listener, player)` | HTTPS 对应受信任 WSS 完整地址或根地址，不允许 URL 凭据/查询参数或重定向。可选高级构造接受 performance/mcp/reasoning 订阅，默认关闭；非 TLS 仅显式 loopback 测试。 |
 | `connect(key,userId,SessionOptions)` | 构造 OD-v2 鉴权握手，不持久化 Key；等待 session.created + session.updated 一致确认，15 秒本地等待上限。无自动重连。 |
 | `getState()`、`canSendAudio()` | IDLE / CONNECTING / CONFIGURING / READY / CLOSING / CLOSED；仅 READY 且 PCM/输入能力确认可发音频。 |
 | `sendText(text)` / `sendText(text,false)` | 用户消息，返回新 item ID。默认等同 item.added 后发 response.create；false 只写入。串行文本回复，已有输出或工具续答时不插入。 |
@@ -138,7 +138,7 @@ Java 包：`cc.omniduplex.realtime`。每个 `RealtimeClient` / `AndroidRealtime
 | `commitAudio()` / `clearInput()` | 明确启用并确认 manualVoiceTurns 才手动 commit；自然 VAD 不重复提交。手动 commit 后根据服务端 committed 和自动回复设置调用 requestResponse。 |
 | `updateOutput(Output)` | 发送 session.update 并等待 readback，不在本地伪切换；10 秒未确认关闭。输入/语义策略需要重连。正常语音回复的旧音频仍按原 response 隔离回执。 |
 | `interrupt(responseId)` / `cancelResponse(responseId)` | 本地先停止对应音源、丢弃迟到帧，再发定向 output_audio_buffer.clear / response.cancel。 |
-| `acknowledgePlayback(PlaybackProgress)` | 按实际累计播放游标，ms，不能超过已接收 PCM 或回退，按 item_id 关联。内置播放器自动调用。外接 PcmPlayback 使用收到的**不透明播放令牌**原样回传，SDK 转回服务器 response_id；禁止跨会话缓存令牌。无 player 时 onAudio 返回真实服务器 response/item ID，宿主手动确认。 |
+| `acknowledgePlayback(PlaybackProgress)` | 按实际累计 PCM 样本游标换算毫秒（向下取整，跨分片保留余量），不能超过已接收 PCM 或回退，按 item_id 关联。内置播放器自动调用。外接 PcmPlayback 使用收到的**不透明播放令牌**原样回传，SDK 转回服务器 response_id；禁止跨会话缓存令牌。无 player 时 onAudio 返回真实服务器 response/item ID，宿主手动确认。 |
 | `beginSpeech(Busy)` / `appendSpeech(id,text)` / `commitSpeech(id)` | 同一请求按序追加并等待每片确认，一次 commit。返回 request_id，最多 64 片、2048 Unicode 码点，每片 512；默认 Busy.REJECT。 |
 | `speak(text[,Busy])` | 整段文字播报便捷封装，仍走独立播报协议，不创建用户消息、不发 response.create、不进 LLM。 |
 | `cancelSpeech(requestId)` | 撤销缓冲或合成，已分配 response 时定向清空播放；不自动重发。 |
@@ -203,7 +203,7 @@ Gateway 的音频和音频字幕 delta 不再包含重复 Native stage_metrics /
 
 Listener.onEvent 提供当前协议 JSON 事件（避免重复复制音频，音频 delta 去掉 payload；
 用 onAudio 获取自定义播放器 PCM），包括 VAD、语义判定、Function/MCP、生命周期、
-错误、可选 Performance。不要将原始事件直接写日志，其中可能含实际对话/工具数据。
+错误、可选 Performance；用户可见摘要仅由独立 reasoning 回调提供。不要将原始事件直接写日志，其中可能含实际对话/工具数据。
 onError 给出稳定错误码，不返回握手响应体、异常原文或认证头。已知单轮 provider 错误
 可以恢复下一轮；握手拒绝、非法配置、能力缺失、发送或回调积压、异常断开均结束当前
 会话。调用者决定是否退避重连；不会重放任何输入或工具。每连接最多 4096 跟踪 ID，

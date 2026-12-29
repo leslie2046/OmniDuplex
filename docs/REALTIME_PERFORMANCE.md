@@ -58,8 +58,8 @@ unset OD_PERF_LOCAL_KEY OD_PERF_API_KEY
 ```
 
 默认 `both` 应用不混跑：每档并发中两套应用按交替顺序各运行一个独立组，连接一次后在组内同步
-开始每一轮，等本轮结束再进行下一轮（闭环负载，不是固定 QPS）；默认每会话一次预热、
-两次测量，历史和同会话连接池可继续复用。每轮实时每 20 ms 发送 PCM（末尾精确拆分
+开始每一轮，等本轮结束再进行下一轮（闭环负载，不是固定 QPS）；历史和同会话连接池可继续复用。
+`.env.test.example` 设置并发 `1,2`、每会话一次测量、无预热；显式 CLI 未填参数时默认 `1,2,4`、每会话一次预热及两次测量。每轮实时每 20 ms 发送 PCM（末尾精确拆分
 标注边界），由真实 VAD/Smart Turn 自动提交与生成，不主动 commit / response.create。
 Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
 `turn_detection.create_response=true`（VAD 确认后的自动生成）；前者不能设置为
@@ -90,7 +90,7 @@ OD_TEST_RUN=0 OD_TEST_CONFIRM_TARGET=0 OD_PERF_PROFILE=api OD_PERF_CONCURRENCY=5
 
 预览应显示 profiles=[api]、5连接/5轮；明确确认测试目标、费用及至少五个实际空闲会话后才将 RUN 和 CONFIRM_TARGET 均设为1。API组仍使用本地 Response Judge。
 
-预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
+预热不进分位统计。按模板默认两套应用共 6 个连接、6 个用户输入；按显式 CLI 默认共 14 个连接、42 个用户输入（含预热），无重试。
 `--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
 若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能
 触发上下文或模型缓存；它不是生产流量分布或供应商性能上限。
@@ -161,31 +161,31 @@ response.create。每个会话从 `session.updated` 顶层及嵌套位置检查�
 列出已确认实际配置及完成样本数、各回读状态。不新增 `.env.test` 参数。比较档位时使用相同 WAV、
 标注、负载和实际回读；先在测试应用里选择并保存目标档位，而非在脚本覆盖。
 
-## P2 / P3：按实际状态分组及延迟分解（无需额外参数）
+## 按实际状态分组及延迟分解
 
 沿用同一 `.env.test` 和 `python scripts/realtime-performance.py` 单命令，无需额外测试
 App、Key 或更改预算。不会为了补齐状态而自动清缓存、重启 Provider、调整 VAD 阈值、
 增加请求或等待冷却。想观察复用可在既有已授权预算内使用多轮；独立新 SDK 会话
 **不等于** Worker 配置缓存冷启动，第二轮也**不等于** Provider WS 已复用。
 
-- `report.json` 仍保留 version 2 及既有字段，新增 `performance_analysis.version=1`，
-  每轮的 `performance_analysis` 保留本轮实际观察和原因。原 turns/stages/summary.csv
-  列名和结构不改；新增 `milestones.csv`（每个原始样本的观测、状态/原因含失败）与
-  `analysis.csv`（相同 profile、请求及实际准入并发内的分组）。旧报告无新增字段时
+- `report.json` 使用 version 2，含 `performance_analysis.version=1`，
+  每轮的 `performance_analysis` 保留本轮实际观察和原因。`turns.csv`、`stages.csv`、`summary.csv` 记录原始结果，
+  `milestones.csv`（每个原始样本的观测、状态/原因含失败）与
+  `analysis.csv`（相同 profile、请求及实际准入并发内的分组）。旧报告缺字段时
   属于 unknown，不能重新用轮序或缺字段猜状态。complete 要求原核心指标和实际 VAD 回读
-  完整、同组一致；新增四状态覆盖单独以 `tts_state_coverage` 给出完成样本覆盖数、未观测状态，
+  完整、同组一致；四状态覆盖单独以 `tts_state_coverage` 给出完成样本覆盖数、未观测状态，
   不能由旧 complete 推定四状态全覆盖。
-- P2：仅从同一已经关联到输入和回复的 Native request Stage 5 观测，严格布尔
+- 仅从同一已经关联到输入和回复的 Native request Stage 5 观测，严格布尔
   `omni_api_tts_config_cache_hit`（true 为经权威验证后真实缓存命中 warm；false 为实际
   完整解析 cold/full，而非整个进程冷启动）、`omni_api_tts_ws_reused`（true 已实际复用，
-  false 已实际新建 Provider WebSocket）。缓存禁用、非 WS、旧端未上报等缺字段为 unknown；
+  false 已实际新建 Provider WebSocket）；同时严格布尔 `omni_api_tts_ws_preconnected=true` 且 reused=true 时单列 `preconnected`，不归入跨轮 `reused`。字段冲突记 unknown。缓存禁用、非 WS、旧端未上报等缺字段为 unknown；
   不能从 SDK 会话、缓存/连接池的日志先后、未关联 Coordinator 标志或另一请求推断。
   四组合 cold/fresh、cold/reused、warm/fresh、warm/reused 都会列出真实次数，包括零样本；
-  两维任一未知保留独立 unknown 分组。Native request 截断或同一回复有多次 Stage 5 观测，
+  实际观察到的 preconnected 另列分组，不计入四组合 `tts_state_coverage` 分母；两维任一未知保留独立 unknown 分组。Native request 截断或同一回复有多次 Stage 5 观测，
   保留逐请求观察，但不将其冒充唯一的一轮缓存/WS 状态。每组分开记录已计划、已开始、
   成功、失败、拒绝、未运行、原因及成功样本 n/P50/P95；预热不进分位，失败即使有部分
   毫秒值也不参与成功延迟分位。四态覆盖尚不足时不自动补跑。
-- P3：`client_offsets_ms` 是同一客户端单调时钟相对本轮 feed 起点的偏移。
+- `client_offsets_ms` 是同一客户端单调时钟相对本轮 feed 起点的偏移。
   按匹配非空最终 ASR 的唯一公开 input item ID 收集起音、speech_stopped、commit
   及第一有效非 discarded partial；有多个候选、冲突/旧 ID 或最终识别缺失时，
   相关精细指标为 null（仍保留既有客户端原始时间诊断和失败状态）。
@@ -214,7 +214,7 @@ App、Key 或更改预算。不会为了补齐状态而自动清缓存、重启 
   不关联没有同一响应/input 的 Docker 日志，缺失不估算。实际失败 trace 如果在已观察
   对应失败终态前已经送达也只保留精确关联的证据，不额外等待或重试。
 - 旧服务端仍可运行原性能测试，新分析依然只依据现有实际可见字段（unknown 不影响
-  原核心指标退出码）。P2/P3 的 Provider 缓存/复用/Worker 与实际 ASR mode 字段需部署
+  原核心指标退出码）。Provider 缓存/复用/Worker 与实际 ASR mode 字段需部署
   支持该正式 trace 观测契约的 Native/Gateway 后才能取得；本脚本自身不读取凭据、管理
   接口、日志或新环境变量，不改变模型、VAD 或打断策略。
 
@@ -255,7 +255,7 @@ python -m unittest discover -s tests -p test_realtime_performance.py -v
 python scripts/realtime-tts-performance.py
 ```
 
-共用 `.env.test` 的 `OD_PERF_PROFILE`、Local/API SDK Key、并发、轮数、预热、总轮数/时间/音频上限及原有两个执行确认开关。没有新增变量，不要求 WAV、speech_end_sample、LLM token 上限或 VAD 参数。默认未设置即 dry-run，无网络。若并发档位未配置，脚本使用 1,2,5；已配置则尊重现有值和预算，不自动提高。专用 API 应用必须恢复真实 Provider，不要使用 V04 fixture。检查计划后才开启两个执行开关；可能计费，预算仅约束发送的合成次数。
+共用 `.env.test` 的 `OD_PERF_PROFILE`、Local/API SDK Key、并发、轮数、预热、总轮数/时间/音频上限及原有两个执行确认开关。另支持可选测试变量 `OD_PERF_TTS_READY_WAIT_MS`（默认 0，见下节）；不要求 WAV、speech_end_sample、LLM token 上限或 VAD 参数。默认未设置即 dry-run，无网络。若并发档位未配置，脚本使用 1,2,5；已配置则尊重现有值和预算，不自动提高。专用 API 应用必须恢复真实 Provider，不要使用 V04 fixture。检查计划后才开启两个执行开关；可能计费，预算仅约束发送的合成次数。
 
 每轮在同一会话新建独立 request_id，固定短句两片，200ms 固定发送间隔，首片 busy=reject。检查实际 session.updated 能力为 buffered / incremental，且输出为 24kHz PCM16、ack_only、无工具。两片及 commit 由客户端单调时钟计划，发送与接收并行，允许增量模式在 commit 前收到 PCM。不发送麦克风、用户消息或 response.create。只有匹配 request_id、source=speech、response.id，完整正确字幕、有效非空 PCM、正常终态和明确累计播放 ACK 才纳入成功样本。播放 ACK 为模拟接收器，不是物理播放证明。
 
@@ -264,7 +264,7 @@ python scripts/realtime-tts-performance.py
 - 仅用本次匹配的 speech trace native_requests 计算 stage 局部首输出/总时长。API 应为 Stage5；本地应为 Stage3/4。无证据为未知，不填0，不推断实际供应商；记录实际 provider cache 生冷、WS 新建/复用，缺字段标 unknown。输出每组 P50/P95、样本量、真实 admission、失败原因和分状态报告，小样本不代表 SLA。
 - 失败尝试清除当前播报，然后显式 session.close 并停止后续批次，无自动重试。报告位于 `test-results/tts-performance/run-*/`，含 report.json、turns.csv、stages.csv；不保存原始文本、音频、报文、真实标识和密钥。退出 0 完整、2 观测缺失/配置阻塞、1 实测失败。实际用户应用及供应商未验证前不代表验收。
 
-### 比较首次 READY-only 预连（实验）
+### 比较首次 READY-only 预连
 
 产品 `OMNI_TTS_PRECONNECT=0/1`（Seed3 测试确保原 `OMNI_TTS_SEED3_PRECONNECT=1`）两种部署分别使用**相同**的 `OD_PERF_TTS_READY_WAIT_MS=500`、相同真实 API 专用应用、短文本和并发档位。此测试项默认0、可设0–2000；仅在全部计划会话完成准入后、第一轮发送之前等待，不计入 Speech-TTFA。其余轮次不额外等待。这是模拟用户先建立 Realtime 会话再发起任务，不是增加生产延迟。无等待的首轮可能早于预连 ready，仍按需建连，应如实记 fresh。不同供应商只提前建立协议允许的连接级步骤，只有 Seed3 则完成 init/ready；preconnected 不等于所有供应商初始化已完成。不改已有一键默认值。真实测试可能收费，先确认专用账户及预算：
 

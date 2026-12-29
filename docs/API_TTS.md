@@ -45,7 +45,7 @@
 
 ## 配置与运行
 
-先按 [托管级联](API_LLM.md#console-托管-api-llm-模型待验证)配置动态 Head 和路由签名。单 Head 共享部署时，Console 的 `OD_CASCADE_UPSTREAM` 和 `OD_CASCADE_MANAGED_UPSTREAM` 指向同一个级联 Head 地址。
+先按 [托管级联](API_LLM.md#console-托管-api-llm-模型)配置动态 Head 和路由签名。单 Head 共享部署时，Console 的 `OD_CASCADE_UPSTREAM` 和 `OD_CASCADE_MANAGED_UPSTREAM` 指向同一个级联 Head 地址。
 
 配置了托管级联 Head 后，Console 会提供 API TTS 模型绑定。在 `.env.console` 配置：
 
@@ -95,7 +95,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 讯飞 `x5_clone`、`x6_clone`、豆包 `seed-icl-2.0` 等账号音色模型需要先在供应商平台取得与模型匹配的音色 ID。将至少一个音色添加到对应模型并启用连接和模型后，应用可选择该模型。
 
-在应用「模型配置 → 语音合成」选择已启用的 API TTS 模型，或选择「沿用服务默认模型」使用本地 Qwen3-TTS。ASR、LLM 和 TTS 的模型选择独立应用。只绑定 API TTS 时，托管 Head 使用本地 LLM。Playground 继承应用设置，允许客户端覆盖时可在下一次调试连接前临时修改。每个 API TTS 响应由 Worker 重新解析已授权的模型版本及凭据，模型、目录或连接版本变化会让旧绑定失效。
+在应用「模型配置 → 语音合成」选择已启用的 API TTS 模型，或选择「沿用服务默认模型」使用本地 Qwen3-TTS。ASR、LLM 和 TTS 的模型选择独立应用。只绑定 API TTS 时，托管 Head 使用本地 LLM。Playground 继承应用设置，允许客户端覆盖时可在下一次调试连接前临时修改。每个 API TTS 响应由 Worker 权威校验已授权模型版本；按 [版本化凭据/配置缓存](API_PROVIDER.md#provider-connection-lifecycle) 复用已验证配置，模型、目录或连接版本变化使旧绑定失效。
 
 ## Provider
 
@@ -177,7 +177,7 @@ docker logs --since 5m omniduplex-stages-tts-api-1 2>&1 \
 
 ## 实机验收
 
-固定账号、模型、音色、文本、网络和并发。通过 Console Gateway 做端到端验收。直连 Worker 的探针需提供当前 Console 模型绑定的私有路由描述符，其 JSON 字段为 `route`、`connection_ref` 和 `model_id`。以下示例以 `tts-route.json` 提供描述符，`--text` 可替换成无标点短句或含标点长文本。
+固定账号、模型、音色、文本、网络和并发。优先使用 [TTS 专项及全链路性能脚本](REALTIME_PERFORMANCE.md) 经 Console Gateway 验证；使用专用已授权应用、现有 .env.test 和有限预算。仅排查私有内部 Worker 时，受控探针需提供当前 Console 模型绑定的私有路由描述符，其 JSON 字段为 `route`、`connection_ref` 和 `model_id`。描述符具有内部授权意义，勿提交、分享或输出；下述命令会把值放入本地进程参数，只允许受信任的隔离运维环境。以下示例以 `tts-route.json` 提供描述符，`--text` 可替换成无标点短句或含标点长文本。
 
 ```sh
 worker=$(docker ps -q --filter label=com.docker.compose.project=omniduplex-stages --filter label=com.docker.compose.service=tts-api)
@@ -185,7 +185,7 @@ docker exec -i "$worker" python - --route "$(cat tts-route.json)" --concurrency 
 docker exec -i "$worker" python - --route "$(cat tts-route.json)" --cancel-ms 160 < scripts/api-tts-bench.py
 ```
 
-Worker 探针记录首次提交、首包、文本 EOF、音频时长、最大包间隔、并发 P50/P95 及取消清理时间。逐次缩短 `--text` 验证最小触发长度，增加 `--hold-ms` 区分 EOF 刷新和 EOF 前可播放音频。另用原生 Realtime 验收脚本采集实际音频链路的 TTFT、TTFA 及并发数据，并采样 CPU、内存和 GPU 使用量。真实播放验证覆盖尾音和句中停顿、同会话多轮、不同会话并发、工具续推、语义打断、listen_only / allow_overlap，以及取消后无迟到播放。探针的取消时间以服务端传输清理为终点，最终停播时延以客户端播放为终点单独记录。 [原生 Realtime 验收脚本](../scripts/native-bench.py)
+Worker 探针记录首次提交、首包、文本 EOF、音频时长、最大包间隔、并发 P50/P95 及取消清理时间。逐次缩短 `--text` 验证最小触发长度，增加 `--hold-ms` 区分 EOF 刷新和 EOF 前可播放音频。另用原生 Realtime 验收脚本采集实际音频链路的 TTFT、TTFA 及并发数据，并采样 CPU、内存和 GPU 使用量。真实播放验证覆盖尾音和句中停顿、同会话多轮、不同会话并发、工具续推、语义打断、立即打断及播放期间聆听（按 [公共协议](REALTIME_WIRE.md)），以及取消后无迟到播放。探针的取消时间以服务端传输清理为终点，最终停播时延以客户端播放为终点单独记录。 [原生 Realtime 验收脚本](../scripts/native-bench.py)
 
 ## 网关与 Head 版本兼容
 

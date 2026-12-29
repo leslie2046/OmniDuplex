@@ -6,13 +6,13 @@
 
 ![当前全级联架构](architecture-current.svg)
 
-Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。语音轮次在 ASR 后经过 Response Judge，纯文本输出可绕过 TTS。架构图展示整段文本合成路径（当前默认启用增量 TTS），并非所有代码路径都已经通过 GPU 验证。
+Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。语音轮次最终 ASR 转写后经过 Response Judge，纯文本输出可绕过 TTS。共享 `cascade` 的 Head 按应用签名路由独立选择本地或 API ASR、LLM、TTS；API Worker 使用私有 Unix Socket 和版本化 Resolver。默认增量 TTS；支持的 API 流式 ASR 在用户说话期间上传音频和接收 partial，但最终结果仍由 Head 轮次边界确认。图示可能省略分支或增量路径，不能作为所有模型、GPU 或并发验收的证明。
 
 ### 级联内部的流式演进
 
 ![目标全链路流式架构](architecture-target.svg)
 
-目标是用户说话期间增量 ASR，原生 Smart Turn 控制轮次提交，Response Judge 判定是否回复，LLM 生成过程中增量驱动 TTS。部分转写不能直接触发回复。目标图不代表全部功能已经实现。
+流式级联的设计是用户说话期间增量 ASR，原生 Smart Turn 控制轮次提交，Response Judge 判定是否回复，LLM 生成过程中增量驱动 TTS。已支持的 API ASR 与 TTS 参见 [API ASR](API_ASR.md) / [API TTS](API_TTS.md)；部分转写不能直接触发回复，本地流式 ASR 实验保持冻结。
 
 ### 设计原则
 
@@ -29,7 +29,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 
 ## 2.0 目标架构与边界
 
-以下是 2.0 目标，不是已上线拓扑。当前部署仍使用 [Console Relay](DEPLOYMENT.md)。2.0 放量后，所有业务客户端含 Playground 只访问 Gateway；现有直连 WebUI 用于原生联调，不是 2.0 的对外接入方式。每台主机一个 Node Agent，可承载多个异构推理实例。每实例一个逻辑 Head，管理一套原生 Stage 池。应用绑定流水线类型和模型授权，实例声明可执行的类型与能力。详见 [P0 源码审计](P0-AUDIT.md)。
+以下是目标网关拓扑，不是当前部署。现有 SDK 与 Playground 对外统一连接 [Console Gateway](DEPLOYMENT.md)，由 Console Python Relay 转发至 Native Head；Envoy/职责迁移仍属独立设计。开发与验收状态以 [Issue/Project](ROADMAP.md) 为准。2.0 放量后，所有业务客户端含 Playground 只访问 Gateway；现有直连 WebUI 用于原生联调，不是 2.0 的对外接入方式。每台主机一个 Node Agent，可承载多个异构推理实例。每实例一个逻辑 Head，管理一套原生 Stage 池。应用绑定流水线类型和模型授权，实例声明可执行的类型与能力。详见 [P0 源码审计](P0-AUDIT.md)。
 
 ```mermaid
 flowchart TB
@@ -52,9 +52,9 @@ flowchart TB
 
 ### 同一运行时的两条级联
 
-首选验证固定拓扑、单一逻辑 LLM 角色。会话建立时固化应用版本、流水线、模型授权和工具策略。尝试在原生请求提交与输出处理边界按会话选择本地 StagePool 或 API 适配器，保留本地池的 Coordinator。API 适配器复用现有 Worker，独立检查就绪和容量。两个后端各自处理 tokenizer、模板、工具解析与流式结束标记，再向下游提供统一的逻辑来源。禁止修改进程环境、全局插件字段或用普通副本负载均衡选择模型。
+共享运行时采用同一 Head，保留本地 StagePool 和 Coordinator。会话建立时固化应用版本、流水线、模型授权和工具策略；按签名路由选择本地或 API 适配器。API 适配器复用现有 Worker，独立检查就绪和容量。两个后端各自处理 tokenizer、模板、工具解析与流式结束标记，再向下游提供统一的逻辑来源。禁止修改进程环境、全局插件字段或用普通副本负载均衡选择模型。
 
-这条路径要求能在预处理前选择后端，并将输出、取消、工具续推和资源回收绑定到同一路径。若原生处理器只能按 Stage 初始化，先验证上游扩展点或独立逻辑 Stage ID，并回归拓扑编号、就绪检查与增量 TTS。无法安全分流则保留两套独立部署。禁止一个 Worker 同时挂接两个 Master。
+预处理前选择后端，并将输出、取消、工具续推和资源回收绑定到同一路径。无法证明安全分流时禁止静默切换后端。禁止一个 Worker 同时挂接两个 Master；容量与多 GPU 隔离须按 [验证规范](VALIDATION.md) 评估。
 
 ASR、Judge、Talker 和 Code2Wav 仅在权重、协议与运行参数兼容时复用。用实例代次、会话、轮次及请求 ID 关联状态，取消时丢弃迟到输出。流式 ASR 与合成状态保持副本亲和。共享副本故障只摘除依赖它且无替代副本的能力。端到端和 AURA 分别声明能力，未验证前保持独立实例。保留现有对外 model 标识。
 

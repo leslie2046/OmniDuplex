@@ -1,6 +1,6 @@
 # 控制台身份与准入服务
 
-本服务管理身份、应用与授权，并承载当前 Realtime Relay；推理服务独立部署。参见[OmniDuplex Development](https://github.com/users/leslie2046/projects/1)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
+本服务管理身份、应用与授权，并承载当前 Realtime Relay；推理服务独立部署。实现进度和人工验收以 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1) 与关联 Issue 为准；本文只维护 API 与部署契约、迁移和验证边界。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
 
 ## 配置与启动
 
@@ -91,11 +91,11 @@ Copy-Item .env.example .env
 
 会话数为已授权连接尝试；饼图按浏览器／SDK 会话数，不反推历史推理模式。时长仅累计有结束记录的连接；响应、Token、首音及连接成功率基于已采集的样本。未结束不等于在线。
 
-## 推理服务只读管理（待验证）
+## 推理服务只读管理
 
 新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计全级联、AURA 2 和端到端的应用绑定。全级联与 AURA 2 已有网关路由；MiniCPM-o 标记待接入。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
 
-## 模型供应商目录（待验证）
+## 模型供应商目录
 
 迁移 0006 新增 `model_providers` 和 `provider_models`，升级前备份 PostgreSQL。降级至 0005 会删除目录，不影响原有应用、密钥、会话。管理员按当前 OIDC issuer 管理供应商与 LLM/ASR 模型，支持增删改查、启停、版本检查、搜索、分页、目录发现与批量导入。写操作使用现有 CSRF 与审计机制。
 
@@ -103,7 +103,7 @@ Copy-Item .env.example .env
 
 接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。托管 Worker 已支持按应用绑定解析模型；目录启停改变授权，不等于重启模型。模型凭据、探测和余额语义见后文。
 
-## MCP 共享目录与应用授权（待验证）
+## MCP 共享目录与应用授权
 
 迁移顺序修正为 AURA 0005 → 供应商 0006 → MCP 0007，消除上一批重复 revision 0005。升级前备份 PostgreSQL；若已手工处理过重复迁移，应先核对实际表结构与版本，不要盲目 stamp。
 
@@ -111,13 +111,13 @@ Copy-Item .env.example .env
 
 MCP 连接由管理员在控制台登记并加密存储，不再使用部署环境连接槽；详见本文「MCP 管理闭环」。
 
-## Realtime MCP 执行链路（待验证）
+## Realtime MCP 执行链路
 
 新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
 `console.mcp.completed` 含 call_id、name、request_id、status、elapsed_ms。浏览器会话额外接收 `console.mcp.started` 的输入及 `console.mcp.completed` 的输入、输出与响应关联，供当前 Playground 对话调试。SDK 完成事件和历史 MCP Trace 只记录执行元数据。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。真实 Native Cascade 与 AURA 的 Function 事件、混合调用、播放确认及打断仍需部署联调。
 
-## 应用会话默认值（待验证）
+## 应用会话默认值
 
 迁移 0008 为 apps 增加 JSONB 配置字段，已有应用使用空配置，升级前备份 PostgreSQL。新增本人应用 `GET /api/me/apps/{app_id}/defaults` 与 `PATCH /api/me/apps/{app_id}/defaults`，后者接收 `{"version":1,"defaults":{"allow_override":true,"temperature":0.3}}`，完整替换配置（空对象重置）；版本冲突拒绝保存。审计只记应用 ID 和状态，不记提示词内容。UI 按原型呈现系统提示词、采样、音色、打断策略、是否允许客户端覆盖、参数优先级，并增加高级采样、合成语言/提示词、历史轮数、工具轮数及结果等待时间。留空表示不设应用值；0 是有效的 Temperature / history_turns / min_p 等数值。
 
@@ -127,13 +127,13 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade/AURA 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。
 
-## 响应性能追踪（待验证）
+## 响应性能追踪
 
 迁移 0009 新增 realtime_responses 表与历史会话的 model、ready_at、trace_enabled 字段。已有记录保留未知值。网关对原生 response.created / response.done 按响应 ID 关联，使用单调时钟，从明确关联的文字提交或 ASR 完成事件至首文本增量/有效 PCM 首包计算 TTFT/TTFA，另记收到轮次结束事件至首音频，不是客户端 E2E 或实际首播。仅明确关联的输入去重统计，不将 MCP 续轮等响应数当作用户轮次数。没有可靠关联、缺失或逆序的时间点返回 null；取消/断线响应标注状态，不纳入已完成响应首音均值。接收上游 metadata.vllm_omni.stage_metrics 的数值白名单，保留请求独立零点，未知 Stage 名称显示编号，禁止把服务端轴和客户端轴强行拼接。真实 Token 来自 response.usage 或已完成且唯一有效的原生 LLM Stage 计数，缺失不估算，累计不等于计费 Token。
 
 每连接有界异步队列（256 条，批次最多 32 条）写数据库，断线尝试最多 5 秒收尾；异常/过载可能丢失观测，日志仅记录丢失数量。性能 Trace 不逐包写库，不保存音频、转写、提示词、工具参数、原始上游 ID 或凭据。GET /api/me/sessions/{session_id}/responses 分页返回当前身份域的响应性能，与 ASR、MCP 调用接口共享只读校验。关联 MCP 响应 ID 必须属于同一会话；未知与跨域资源均不可见。网关新增 console.performance.response 事件供 Playground 实时展示已结束响应；SDK 应忽略未知扩展事件。仪表盘按连接开始日期/小时聚合，连接成功率仅基于已收到就绪事件或已结束的采集连接；Token 与 TTFA 展示样本数。历史数据不回填。MCP 调用与浏览器首播见下文。真实模型及长连接压力测试仍待验证。
 
-## 全局审计日志与系统设置（待验证）
+## 全局审计日志与系统设置
 
 迁移 0010 增加 audit_events.result（既有成功变更回填 success）及按 OIDC issuer 隔离的 platform_settings。管理员通过 GET /api/admin/audit 分页搜索操作者、操作代码、资源标识、请求 ID，支持操作类型、成功/拒绝及控制台时区的日期筛选（最多 31 天）；原有用户历史 API 保持兼容。资源目标使用已记录的原始标识，用户名称为当前账号名，并非历史快照。仅记录已提交成功的变更和已认证账号访问管理员接口时的角色拒绝（每账号每分钟最多一次）；不是全量访问、失败或安全日志，未认证请求、CSRF 失败、所有业务拒绝不在此批覆盖。审计保留脱敏状态，不保存凭据、提示词或任意站点名称。
 
@@ -141,13 +141,13 @@ GET/PATCH /api/admin/settings 管理站点名称和默认准入，版本冲突�
 
 迁移 0042 在 `platform_settings` 中加入 `time_zone`。`/api/me` 返回生效值，管理员可通过 `PATCH /api/admin/settings` 保存。`start`、`end` 按当前身份域的设置解释，跨夏令时切换的自然日可能包含 23 或 25 个小时。Console API 的 PostgreSQL 连接使用 UTC 读取时间戳，按实际经过的秒数计算通话时长，数据库全局时区保持不变。默认值和界面入口见[控制台规划](../../docs/CONSOLE.md)。
 
-## 全局网关并发与会话保留（待验证）
+## 全局网关并发与会话保留
 
 迁移 0011 新增 max_sessions、retention_days、lease_until。两项设置默认 0（不限并发 / 不自动删除），在系统设置中版本化保存，旧客户端省略字段保持原值。开启或缩短保留期限需要 confirm_retention=true；变更写入审计。并发限制作用于同一个 OIDC issuer、同一 PostgreSQL 库内所有升级后的 Console API Worker 及 Cascade/AURA 的浏览器和 SDK 连接，不包含绕过网关的直连推理请求。连接授权事务借助原有 PostgreSQL advisory transaction lock 原子检查并发与占位，满载不连接上游、不消费浏览器票据，返回 error.code=capacity_exhausted 和 WebSocket close 1013。降低上限仅阻止新连接，不主动断开现有连接。默认 30 秒租约，每 5 秒续约；仍每秒复核授权，数据库复核失败/超时关闭连接，过期租约禁止恢复。正常断线释放占位，崩溃后有效租约到期即不计入并发，后台标记 lease_expired。过期连接的结束时间是租约截止而非实际断线时间。不是严格 GPU 执行槽位或网络分区下的分布式强 fencing；模型服务仍须设置自身容量。升级时统一停掉旧版本 API Worker，不混跑旧网关。系统设置展示读取时的有效租约数。
 
 API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试），同一时刻通过事务锁避免重复处理；单批最多回收 200 条过期租约和删除 200 条到期已结束会话，多个 Worker 可在一分钟内先后处理多个批次。按 ended_at 与 UTC 滚动天数清理，响应性能记录由外键级联删除，历史仪表盘统计会随保留范围减少。旧版未结束且没有租约的记录不自动关闭或删除；当前有效连接、其他 issuer、账号、密钥、审计日志均不删除。启用前备份数据库；修改保留期限无法恢复已删除记录。当前无自动删除审计日志。真实多 Worker 压力、断网及模型并发测试仍需实机验证。
 
-## 初始本地超级管理员（待验证）
+## 初始本地超级管理员
 
 迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，登录首页的用户名密码表单仅在已创建本地账号时显示，未初始化时仅提供 SSO（底层仍是 OIDC）登录。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
 
@@ -161,7 +161,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 按[Node Agent 部署](../../docs/DEPLOYMENT.md#node-agent)在每台推理主机运行一个 Agent，按项目签发独立 Monitor 和 Control 凭据。不要把宿主机 Docker socket 交给 Console；Console 访问仅限受信网络和固定 Agent 端点。共享级联复用本地级联的原生 Stage 快照，外部 API 耗时另看响应性能。管理员运行时监控接口不返回内部地址、token、容器环境或命令。Docker 运行、原生注册、实际生成分别验证；缺失/过期观测不补零。
 
-## 平台 MCP 调用历史与跨度（待验证）
+## 平台 MCP 调用历史与跨度
 
 迁移 0014 新增 realtime_mcp_calls 及 realtime_sessions.mcp_trace_enabled。仅记录 OD_MCP_EXECUTOR_ENABLED=true 时、实际由 Console 网关拥有且发起的上游 Function/MCP 调用；原生推理服务的直接 MCP、客户端自有 Function、目录发现请求不纳入这一口径。历史连接不回填，也不把未采集视为 0 次工具调用。无需修改 Native 推理镜像或新增环境变量。
 
@@ -173,7 +173,7 @@ GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer
 
 测试覆盖 Cascade/AURA 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
 
-## 浏览器首播性能观测（待验证）
+## 浏览器首播性能观测
 
 迁移 0015 为 realtime_responses 增加三个可空整数列。Console Playground 语音模式使用 Web Audio 的 AudioContext.getOutputTimestamp()，对输出设备时钟越过首段 AudioBufferSourceNode 计划开始点的样本，在同一 performance.now() 单调时钟域内推算首播时刻。指标为首音频包（浏览器收到 WebSocket 消息）→ 首播、ASR 完成事件（浏览器收到）→ 首播、轮次结束事件（浏览器收到）→ 首播。后两项必须通过明确 input_item_id / realtime_item_id 与响应关联，不使用“最近一轮”等推测；不使用播放段结束 ACK、网关 TTFA 或仅计划播放时间充当实际测量。输出设备时间戳本身是浏览器估计的播放位置，不等于扬声器麦克风回采或听觉感知；设备、系统缓冲、静音等仍影响真实可听延迟。时钟不支持、样本过期/不一致、挂起、首播确认前打断或连接结束时缺失，不填 0 或估计值。
 
@@ -181,7 +181,7 @@ GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer
 
 新增 Cascade/AURA 模拟上游网关测试，覆盖绑定响应、未知及重复上报、未关联锚点、SDK 拒绝和数据库读取；浏览器自动化用确定性输出时钟测试首播、首播前打断、不支持时间戳和会话详情。无需重新构建 Native 推理镜像，Console 后端与前端应同时升级。真实物理扬声器延迟、不同浏览器/操作系统的输出时间戳准确度以及真实语音并发仍需实机验证。原生 Stage 成员注册和模型就绪状态仍待开发，不以容器状态替代。
 
-## OpenAPI HTTP 接口契约同步（待验证）
+## OpenAPI HTTP 接口契约同步
 
 Console 的 HTTP DTO 以 FastAPI 实际路由与 Pydantic 模型为源，不再手工维护供应商、MCP、仪表盘、推理监控、平台设置、审计、响应历史和会话默认值的重复结构。补齐品牌、本地登录状态、可选 API 模型的响应声明；本地登录请求沿用 4 KiB 有界读取与通用错误响应，通过同一个严格模型约束实际输入并描述 OpenAPI 请求体；OIDC 跳转契约明确 303。前端由 `src/api-contract.ts` 按接口路径/方法推导 JSON 响应和请求体类型（避免同名 Catalog 歧义），关键表单 payload 编译期检查。WebSocket 事件仍单独维护；实时响应允许晚到的浏览器测量字段缺失。不是运行时 JSON 校验或完整客户端 SDK，也不承诺 OpenAPI 表达全部动态授权、业务规则和错误分支。
 
@@ -198,7 +198,7 @@ npm run verify
 
 离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。
 
-## MCP 管理闭环（待验证，迁移 0031）
+## MCP 管理闭环（迁移 0031）
 
 迁移 0031 继承 Provider 凭据迁移 0030。控制台 PostgreSQL 为 MCP 配置的唯一数据源：完整 Endpoint（包括 query token）与 Authorization 作为一个连接对象，使用现有 issuer 私钥卷、RSA-OAEP 和 AES-GCM 加密存储，密文绑定独立 MCP 服务 ID。数据库另存主机及是否配置 Authorization 等摘要，管理接口不回显完整 URL 或凭据。私钥不可随意删除，需与数据库分别备份并匹配恢复。已有密文而私钥丢失时拒绝解密或生成替代私钥。环境变量 OD_MCP_CONNECTIONS 不再读取。旧连接槽在数据库中没有原 URL，迁移会停用旧服务并清理工具目录、授权；升级后在页面重新填写、启用、发现、开放并授权。降级不会恢复旧槽或把私有服务变成全局服务。
 
@@ -208,7 +208,7 @@ npm run verify
 
 连接不跟随重定向、不使用环境代理；支持内网是可信管理员的部署边界，而非 SSRF 沙箱，生产网络应限制 Console 出口到已批准 MCP 服务，禁止访问云元数据和敏感管理端点。OD_MCP_EXECUTOR_ENABLED 仅保留为可选全局紧急停用开关，新部署默认开启；已有显式 false 的环境需删除或更新并重建 Console API。独立 Native/WebUI MCP 配置不受 Console 管理。更新需升级 Console API/Web 与数据库，不需要重启推理模型。CI、视觉验收与真实远程 MCP/Native 联调待验证。
 
-## Provider 模型级凭据与应用引用（后端已实现，待验证）
+## Provider 模型级凭据与应用引用
 
 迁移 0032 增加 provider_models.credential_ciphertext 和 apps.provider_model_id 索引。现有供应商级 API Key 保持兼容；模型可选独立密钥，优先级为模型密钥 > 供应商密钥，未设置独立密钥时继承供应商。自托管无密钥仍可用。云供应商无全局密钥时，仅有模型独立密钥的 LLM 可走动态 API Head；供应商级发现仍要求供应商级凭据。模型配置接口 POST /api/admin/providers/{provider_id}/models 和 PATCH /api/admin/providers/{provider_id}/models/{model_id} 支持仅写 api_key（省略/null 保留，空串清除并恢复继承），不返回明文；旧部署连接槽不接受模型密钥。供应商 URL 改变前必须清除所有独立模型密钥，避免旧凭据被转发到新地址；变更模型 ID/类型时显式替换或清除原独立密钥。
 
@@ -218,7 +218,7 @@ npm run verify
 
 本次只实现后端、API 类型与回归测试，不修改 UI 布局、组件、交互和视觉基线。模型密钥编辑、引用展示、实际推理测试等新增 UI 需先按 AGENTS.md 提交原型稿并获得明确批准。独立的模型真实推理探测与生产联调仍待开发/验证。
 
-## Provider 真实模型探测（后端已实现，待验证）
+## Provider 真实模型探测
 
 迁移 0033 持久化每个模型、每种探测模式的最新结果，记录模型/供应商版本、时间、状态和耗时，不保存测试 prompt、生成正文、工具参数、原始错误或凭据。管理员通过 GET/POST /api/admin/providers/{provider_id}/models/{model_id}/probes 查询或发起探测。POST 仅接受 {id: 32位小写十六进制请求标识, mode: "text" 或 "function", confirm: true}。不接受用户自定义 URL、模型、工具或 prompt。
 
@@ -230,7 +230,7 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 
 本次只实现后端、迁移、HTTP 契约及模拟 Native WebSocket/数据库回归测试。未修改任何 UI，后续先提供设计稿并取得明确批准。待 CI、部署迁移及真实供应商/Native Stage 联调；模拟测试不能代替实机生成验收。
 
-## Provider 工具续轮与 Thinking 探测（待验证，迁移 0034）
+## Provider 工具续轮与 Thinking 探测（迁移 0034）
 
 模型目录新增可空布尔 enable_thinking，管理员通过现有模型创建/编辑 API 设置；省略保留原值，显式 null 恢复官方适配器默认行为，true/false 请求启用/禁用。字段仅适用于托管 LLM，不允许 ASR 或旧固定连接槽设置。运行时使用原有 API LLM Stage 官方协议字段转换，路由签名绑定模型版本及开关，客户端应用 API Key 不持有上游配置。模型开关变化使旧路由及测试结果失效。DeepSeek 的 thinking + tools 仍受现有历史重放约束，不支持时明确拒绝，不暗中关闭 Thinking；其他模型是否实际支持需探测。
 
@@ -240,7 +240,7 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 
 此次需要 Console 迁移 0034，并使用一致版本的 Native Head 和 API LLM Worker 以识别新增的终态证据字段；建议在维护窗口更新，不混用新旧内部 Worker 协议。无任何 UI 页面、布局、交互或视觉基线修改；后续 UI 须先提交原型并获批准。CPU 协议、请求 trace、版本隔离和模拟 Realtime 续轮测试已编写，真实 Provider / Native 环境端到端验收仍待完成。
 
-## Provider 实际用量与账户余额（待验证，迁移 0035）
+## Provider 实际用量与账户余额（迁移 0035）
 
 迁移 0035 为 RealtimeSession 增加历史 provider_id / provider_model_id，创建 provider_usage_samples 请求级用量表；模型名称使用会话固定的 llm_model，不按当前应用配置反推历史，也不对旧记录猜测归属。Native API LLM Stage 在成功收到终止原因时标记远程请求完成，只传递供应商实际返回的 input/output token 数值（两项有效才计量）；缺失保留 null。Gateway 按会话及 Native request_ref 去重，PostgreSQL 唯一键防止重复写入。一次用户回复中的工具续轮等多个远程请求分别计数，同一请求的重复事件不重复计数。仅使用上游请求级快照，不采信客户端、聚合 response usage、重分词或 Native 本地估算。中断、失败、未收到终态、直连、管理员独立探测、旧版本未上报及写入失败的调用可能未计入；统计是本系统观察到的用量，不是完整供应商账单。无测量返回 null，不能按 0 token 或零费用解释。用量记录随原会话保留策略清理。此处未计算价格、缓存折扣或实际费用。
 
@@ -250,7 +250,7 @@ GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模�
 
 需先升级数据库及 Console，再同步升级 Native Head 以采集新增请求级标记；现有 API LLM Worker 保持官方推理适配器。未改 UI 页面、组件、布局、交互或视觉基线。新增界面仍需原型审核。回归测试覆盖请求去重、缺失用量、历史模型归属、租户隔离、会话清理、官方余额请求契约、模型凭据继承/隔离和轮换；真实供应商及部署验收待完成。
 
-## Managed API ASR：应用级远程识别（待验证，迁移 0036）
+## Managed API ASR：应用级远程识别（迁移 0036）
 
 新增 apps.asr_model_id（可空）及索引。具有托管 ASR 能力的全级联应用可绑定启用的 ASR 目录模型；GET /api/me/apps/available-api-asr-models 返回可选择的模型，AppInput/AppEdit/AppView 返回/接受 asr_model_id。旧客户端省略字段保留绑定；显式 null 恢复本地 ASR，切换流水线清除不兼容绑定。模型引用统计含 ASR，Provider 计数按应用去重；禁止删除或改变已引用模型的 kind。降级 0036 停用远程 ASR 应用，防止无意切换本地识别。
 
@@ -264,7 +264,7 @@ Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识�
 
 本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
 
-## API ASR 性能与 CPU Worker 运维（待验证）
+## API ASR 性能与 CPU Worker 运维
 
 远程 ASR 识别在 Native 提交边界以 perf_counter 记录开始和完成，清除客户端可能传入的私有计时字段；只有已验证的远程语音轮次才能进入 Judge。每个请求的 StageTiming 以 ASR 开始为统一原点，Stage 0 记录 omni_api_asr_completed 与 omni_api_asr_total_ms，后续 Judge/LLM/Talker/Code2Wav 延续同一时钟基准。该耗时包括 Head→UDS Worker、私有 resolver、音频转换、供应商请求及返回，不是纯供应商推理时间；整段转录的首输出与末输出同为转录完成，不是流式首字。请求级 trace whitelist 与 Gateway 合并保留有类型且有限的观测，不保存音频或转录正文。现有 PostgreSQL JSON trace 字段直接兼容，无新迁移。失败/空识别、未形成响应的轮次可能没有响应 trace，不能据此推算成功率或完整用量。TTFT/TTFA 仍使用 Gateway 原有输入关联口径。
 
@@ -272,7 +272,7 @@ Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在共
 
 新增 CPU 时钟/metadata、Gateway trace、Monitor inventory、Stage Control Agent 及维护保护测试；旧 GPU 阶段不受影响。真实 ASR 模型转录-only 探测、失败/无响应轮次独立 ASR 统计、实时流式识别及实机验收仍待完成。新增 ASR 页面、控制按钮和指标显示仍必须先提交原型获批，本次未改 UI 组件、页面、样式及视觉基线。
 
-## API ASR 独立识别探测与响应无关统计（待验证，迁移 0037）
+## API ASR 独立识别探测与响应无关统计（迁移 0037）
 
 管理员沿用 POST /api/admin/providers/{provider_id}/models/{model_id}/probes，mode=asr、confirm=true、唯一 id、audio_pcm16（base64 的 16kHz 单声道 little-endian PCM16，0.25–10 秒、非全零）、expected_text（已知测试参考文本，1–256 字符）。只允许启用的托管 ASR 目录模型；不得把 LLM 目录项当 ASR。管理员明确确认音频会发送给所选供应商，请使用无个人隐私的已知测试短句，不上传真实生产通话。复用原 Provider probe 维护暂停/排空、共享互斥、冷却、幂等、审计及模型版本失效机制。诊断不创建 Gateway 生产会话、不产生 LLM/Judge/TTS 请求，也不计入生产用量。
 
@@ -304,13 +304,13 @@ docker logs --since 10m omniduplex-console-api-1 2>&1 | grep -F 'minimax_voice_s
 
 ## 供应商与 MCP 补充契约
 
-### Console v1.9 界面精简与 MCP 全局共享（待验证）
+### MCP 全局共享
 
-按已审核原型移除系统设置、审计日志、MCP 和模型供应商页面的冗余说明；MCP 注册不再选择共享范围，统一由管理员注册为全局服务，同一身份域的应用按需授权开放工具，默认不授权。连接及凭据继续加密入库，执行时复核应用、密钥及工具授权。保留原数据库字段，不新增迁移。CI 与实际部署验收待完成。
+MCP 注册不选择共享范围，统一由管理员注册为全局服务，同一身份域的应用按需授权开放工具，默认不授权。连接及凭据继续加密入库，执行时复核应用、密钥及工具授权。既有数据库字段保留；实际授权以服务端当前检查结果为准。
 
-### Provider 模型目录可靠性（待验证）
+### Provider 模型目录可靠性
 
-模型发现使用 5 秒异步总超时、1 MiB 响应上限，并在网络请求后复核管理员权限与供应商配置版本；配置已变更时拒绝返回旧目录。批量导入沿用统一事务锁顺序，拒绝未配置、停用和探测中的供应商，保留去重、500 模型上限及原子提交。未新增数据库迁移。CI 与实际供应商目录联调待验证。
+模型发现使用 5 秒异步总超时、1 MiB 响应上限，并在网络请求后复核管理员权限与供应商配置版本；配置已变更时拒绝返回旧目录。批量导入沿用统一事务锁顺序，拒绝未配置、停用和探测中的供应商，保留去重、500 模型上限及原子提交。模型可见性和实际供应商联调以对应目录能力及测试证据为准。
 
 硅基流动通过官方 sub_type 筛选识别 chat 和 speech-to-text。Xinference 使用 model_type、model_ability（audio2text），旧版 audio 描述尝试音频注册目录。DeepSeek 读取模型目录的类型和模态，也兼容仅含 LLM 的旧版列表契约。[硅基流动](https://api-docs.siliconflow.cn/docs/api/models-get) · [Xinference](https://inference.readthedocs.io/en/latest/models/index.html) · [DeepSeek](https://api-docs.deepseek.com/api/list-models/)
 

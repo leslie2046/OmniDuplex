@@ -44,7 +44,7 @@ X-OmniDuplex-User-Id: demo_42
 | --- | --- |
 | `model` 查询参数 · 可选 | 仅允许传一次。省略时从密钥绑定的应用解析。显式指定时须和应用一致。本文使用全级联应用，示例值为 `cascade`。 |
 | `protocol` 查询参数 | 使用 `od-v2`。省略时也使用此协议，其他值或重复参数会导致握手失败。 |
-| `diagnostics` 查询参数 · 可选 | 默认不订阅诊断事件。如需性能事件，可传 `diagnostics=performance`。 |
+| `diagnostics` 查询参数 · 可选 | 默认不订阅诊断事件。可按需指定 `performance`（性能）、`mcp`（服务端工具进度）、`reasoning`（公开思考摘要），例如 `diagnostics=performance,mcp`；订阅不授予额外权限。 |
 | `Authorization` 请求头 · 密钥接入必填 | 仅一个 Bearer 头。使用应用密钥，不传供应商凭据。密钥握手不可携带 Origin。请勿在浏览器代码、URL 或日志中写入密钥。 |
 | `X-OmniDuplex-User-Id` 请求头 · 可选 | 仅限密钥接入，最多一个。取值匹配 `[A-Za-z0-9_.:-]{1,128}`。使用不含个人资料的稳定标识。省略或填 `defaultUser` 时，计入该应用的同一个默认用户组。该字段只用于统计，不能授予权限。 |
 
@@ -71,7 +71,7 @@ Playground 使用登录态、同源 Cookie 和一次性短期票据。重连时�
 | 语音＋文本输入 `["text","audio"]` | 用 `input_audio_buffer.append` 发送音频，也可单独发送文字。仅需说话时可以只发音频。显式选择这两种输入模态时不附带视频帧。[查看格式与轮次](#audio) |
 | 允许客户端覆盖 | 本次连接可选输入模态及[打断策略](#interrupt)。仅文本输入时不启用语音打断。语音输入、仅文本输出时不请求语义打断。若应用默认启用语义打断，请显式选择立即打断或播放期间聆听。 |
 | 禁止客户端覆盖 | 省略输入模态和语义打断请求。即使客户端构造请求，网关也会拒绝这两项显式覆盖。权限在应用中配置，不能通过会话自行开启。 |
-| 继承配置 | 省略输入模态和语义打断请求时沿用应用策略。纯文本使用 `turn_detection: null` 和 `output_modalities: ["text"]`。语义打断可继承应用设置。 |
+| 继承配置 | 省略输入模态和语义打断请求时沿用应用策略。纯文本使用 `turn_detection: null` 和 `output_modalities: ["text"]`。语义打断可继承应用设置。纯文本的文字策略与语音判停独立。 |
 
 更改输入模态或启停语义打断请重新连接。Playground 的输入模式在「开始通话」旁设置，内部协商字段不对应用密钥客户端开放。
 
@@ -117,7 +117,7 @@ python -m pip install websockets==15.0.1
 | `type` · string | 本文使用 `realtime`。语音输入还需明确协商 16 kHz PCM 格式。 |
 | `model` · string | 可省略，传入时应与应用绑定的公开模式一致。 |
 | `input_modalities` string[] · 可选 | 首次配置时指定[输入模态](#input)。可选 ["text"] 或 ["text","audio"]。省略保留旧行为。仅应用允许覆盖时可指定，拒绝空数组、重复值、未知模态和单独的 ["audio"]。 |
-| `overlap_policy` string · 可选 | [打断策略](#interrupt)。可选 `barge_in_on_speech`、`listen_only` 或 `semantic_interrupt`。语义打断仅可在允许覆盖且支持该能力的语音会话中首次配置。省略时沿用应用策略，纯文本输入不触发语音打断。 |
+| `overlap_policy` string · 可选 | [打断策略](#interrupt)。可选 `barge_in_on_speech`、`listen_only` 或 `semantic_interrupt`。语义打断仅可在允许覆盖且支持该能力的会话中首次配置。省略时沿用应用策略；仅文本输入支持独立文字打断，不触发语音判停。 |
 | `output_modalities` · string[] | 仅文本用 `["text"]`，语音及其转写用 `["audio"]`。只能选一个值，切换输出不会关闭麦克风。 |
 | `audio` · object | 在 `input.format` 和 `output.format` 分别声明 16 kHz 和 24 kHz 的 PCM 格式。[查看语音示例](#audio) |
 | `turn_detection` · object 或 null | 服务端轮次判停。显式声明仅文本输入时可省略或传 null。语音应用可继承已设置的轮次策略。[查看语音配置](#audio) |
@@ -181,6 +181,7 @@ python -m pip install websockets==15.0.1
 | `speech_text_buffer.updated` | 按请求 ID 更新[文字播报](#speech)状态。先核对 `session.omniduplex_speech`。 |
 | `response.created` `response.output_text.delta` | 开始回复，按 response_id 匹配并按顺序拼接文本 delta，避免把完整终稿再拼一次。 |
 | `response.output_audio.delta` | 解码 Base64 音频并排队。音频字幕事件 `response.output_audio_transcript.delta` 应独立处理；两种增量保留必要的归属与播放数据，不带 Native 重复阶段/请求 Trace 快照。需要性能信息请订阅 `diagnostics=performance` 或读取响应终态摘要。 |
+| `response.reasoning_summary_text.delta` `response.reasoning_summary_text.done` | 仅 `reasoning` 订阅、当前授权 API LLM 实际公开的可展示摘要。按 response_id/segment_id 关联，不混入回复/TTS/日志；无事件不代表关闭思考。 |
 | `response.function_call_arguments.done` | 参数收齐后校验函数名与参数。只执行本连接注册的[客户端函数](#tools)。 |
 | `output_audio_buffer.cleared` | 停止对应播放，丢弃队列和迟到帧。 |
 | `response.done` | 读取 response.status。completed 表示本次生成完成，cancelled 表示取消，failed 时检查 status_details.reason。工具可能触发续答，播放器也可能仍有余量。 |
@@ -349,8 +350,8 @@ if session.get("omniduplex_speech") in ("buffered", "incremental"):
 
 | 策略 | 用户插话时的行为 |
 | --- | --- |
-| 立即打断 `barge_in_on_speech` | 满足连续发声条件后中止原回复。使用服务端 VAD 时将 `interrupt_response` 设为 true。 |
-| 播放期间聆听 `listen_only` | 保留当前播放并接收新输入。使用服务端 VAD 时将 `interrupt_response` 设为 false。 |
+| 立即打断 `barge_in_on_speech` | 满足连续发声条件后中止原回复。Cascade 已授权有效策略为立即打断时同步非空 VAD 的 `interrupt_response=true`。 |
+| 播放期间聆听 `listen_only` | 保留当前播放并接收新输入。Cascade 已授权有效策略为聆听时同步非空 VAD 的 `interrupt_response=false`。明确 `turn_detection: null` 不启用 VAD。 |
 | 语义打断 `semantic_interrupt` | 由服务端判断插话是否需要打断。客户端可以临时降音。确认取消时停止播放，确认恢复时恢复音量。 |
 
 普通文字在已确认的语义策略下，与非流式 ASR 完整转写使用同一最终 RJ；IJ 仅在流式 ASR 增量期间用于提前打断。RJ YES 时如有旧回复则取消，开始新回复；NO 保留旧回复且本次不回答。文字输入的 `overlap.decision` / `text_listen` 按 `metadata.input_item_id` 关联被忽略消息，客户端不应等待新回复或自动重发。播放期间聆听的排队行为不变；详见[文字打断协议](https://github.com/leslie2046/OmniDuplex/blob/main/docs/REALTIME_WIRE.md#文字打断)。
@@ -438,7 +439,7 @@ if session.get("omniduplex_speech") in ("buffered", "incremental"):
 | --- | --- |
 | `response_id` · string | 下行音频所属的回复 ID。每条回复单独累计，新回复重新计时。 |
 | `item_id` · string | 使用下行音频对应的对话项 ID，不能用用户输入项的 ID 代替。 |
-| `played_ms` · integer | 当前回复实际播放到的位置，单位毫秒。先播放 200 ms，再播放 120 ms，第二次应报 320。 |
+| `played_ms` · integer | 当前回复实际播放到的位置，按累计 PCM 样本换算毫秒并向下取整，跨分片保留余量。先播放 200 ms，再播放 120 ms，第二次应报 320。 |
 | `committed_ms` · integer | 允许服务端计入历史的累计进度。按已播放的位置递增提交，不超过 played_ms。通常两者填同一数值。 |
 
 ### 什么时候发送
@@ -523,7 +524,7 @@ Playground 在支持并确认切换的全级联连接中可以切换文字和语
 
 ### 首次配置未生效
 
-先检查应用是否允许客户端覆盖。关闭时请省略输入模态和语义打断参数。检查输入数组、打断策略和播放确认是否冲突。仅文本输入不能发音频或请求语义打断。不要反复重发被拒绝的配置。
+先检查应用是否允许客户端覆盖。关闭时请省略输入模态和语义打断参数。检查输入数组、打断策略和播放确认是否冲突。仅文本输入不能发音频；文字语义打断须按首次已授权文字策略协商，不请求语音判停。不要反复重发被拒绝的配置。
 
 旧版网关可能不识别输入模态和语义打断参数。未收到匹配的 [session.updated 确认](#interrupt) 时请停止上传，核对网关和推理服务版本。
 

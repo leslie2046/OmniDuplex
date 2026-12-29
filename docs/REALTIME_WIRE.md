@@ -7,14 +7,12 @@ Head 私有协议及 Provider WebSocket。参考 [OpenAI Realtime GA 客户端�
 
 ## 唯一协议及订阅
 
-**本版是破坏性协议升级。** 只支持 od-v2，省略 protocol 同样为 od-v2；
-`protocol=legacy` 拒绝。不再双发、转译或容忍历史事件别名。升级 Native Head、
-Console API、Console Web 和测试客户端为同一批，旧 SDK 必须重新适配，独立 WebUI
-已不维护，不保证兼容。
+**当前只支持 od-v2。** 省略 protocol 同样为 od-v2；
+`protocol=legacy` 拒绝。不再双发、转译或容忍历史事件别名。Native Head、Console API、Console Web 和 SDK 应使用匹配的 OD-v2 版本。内部 Native WebUI 不属于公共 Gateway 兼容承诺。
 
 ```
 wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2
-wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance,mcp
+wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance,mcp,reasoning
 ```
 
 协议参数和诊断订阅在认证前严格解析，同一连接内不可更改；不影响应用 Key、
@@ -47,7 +45,7 @@ Console Playground 明确请求三类诊断；普通 SDK 不订阅即可保持�
 正整数 `max_output_tokens`（仍受应用/模型限制）以及 PCM format、嵌套
 `audio.input.turn_detection`。冲突的旧/新字段明确拒绝。
 `["audio"]` 映射为 OmniDuplex 的音频及对应文本；`["text"]` 为纯文本输出。
-输入模态独立配置的 SDK 权限不在本批范围，见 #320。
+Cascade SDK 可在首次、尚未提交输入且应用允许覆盖时指定 `input_modalities: ["text"]` 或 `["text", "audio"]`，与输出模态独立协商；锁定应用应省略该字段。仅文本输入禁发音频，输入模式/语义打断策略变更需重连。见 [文字打断](#文字打断) 与 [Android SDK](../sdk/android/README.md)。
 
 Cascade 应用允许客户端覆盖打断策略时，有效 `overlap_policy=listen_only`
 或 `barge_in_on_speech` 分别同步非空 VAD 对象的 `interrupt_response=false/true`，
@@ -129,7 +127,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | console.mcp.started / completed | 服务端已授权工具的运行状态 | 可订阅，不影响执行或续轮 |
 | Native 私有 Stage I/O、签名路由、ASR/preflight 观测 | 服务器内部 | 不转发、不允许客户端注入 |
 
-被动重叠治理验收：在已更新 Native Head 的专用测试 App 选择播放期间聆听，等待一段语音回复期间保持静音，再开口并完成会话，导出 Playground Realtime 事件。同一响应/输入/gate 上下文内连续 `drop / silence_or_noise` 或已知无关联 `listen / policy_listen_only` 仅首条及状态变化通知，不依赖逐帧累计时长；身份、配置、语音边缘、播放 gate、终态变化后首条保留。`semantic_interrupt_restore`、text_*、真正打断、未知形状、明确归属判定以及播放 ACK 不合并。固定上游 emitter 验证覆盖真实 producer、217 个合成帧/9 状态段、不同会话、归属切换与语义恢复。
+被动重叠治理验收：在已更新 Native Head 的专用测试 App 选择播放期间聆听，等待一段语音回复期间保持静音，再开口并完成会话，导出 Playground Realtime 事件。同一响应/输入/gate 上下文内连续 `drop / silence_or_noise` 或已知无关联 `listen / policy_listen_only` 仅首条及状态变化通知，不依赖逐帧累计时长；身份、配置、语音边缘、播放 gate、终态变化后首条保留。`semantic_interrupt_restore`、text_*、真正打断、未知形状、明确归属判定以及播放 ACK 不合并。
 
 音频和音频字幕增量：Gateway 在服务端观察完整 Native 事件后，仅对 `response.output_audio.delta` 与 `response.output_audio_transcript.delta` 去除 `vllm_omni.stage_metrics` 和 `vllm_omni.omniduplex_request_trace` 的重复快照；保留 `omniduplex_input_item_id`、其他归属字段、PCM/delta、格式、播放 cursor / epoch / audio_text_marks、终态摘要及原服务端采集。需要实时阶段耗时使用 `diagnostics=performance` 的 `console.performance.first_packet / response / ignored`，不从媒体包估算；Console 与 Android 的关联/ACK 无需改变，直连 Head 的内部 Native WebUI 仍可用其独立 Native 指标，非 Gateway OD-v2 SDK 公共承诺。测试脚本对 Gateway 媒体包中重新出现的两个重快照报 `redundant_media_trace_snapshot`。导出日志的媒体占位不等于线上 Base64 字节，重放比较仅度量同一导出 JSON 口径。
 
@@ -161,7 +159,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 `text_listen` 表示无需回复，可在对应消息下显示「已忽略」。多条文字一起被忽略时，`metadata.ignored_input_item_ids` 按消息顺序列出本组 ID。单条只返回 `metadata.input_item_id`。迟到的判定只标记原消息，不修改新输入的等待状态。
 
-判断和排队期间可以继续发送普通文字。每条消息使用新的 `item.id`，按顺序发送对应的 `conversation.item.create` 和一次 `response.create`。若上一组还在等待，新消息会使旧判定失效，最新请求按会话策略一起处理仍未回答的消息。客户端保留各条消息，只用匹配当前输入 ID 的事件更新等待提示。旧请求的 `text_cancelled` 不代表已删除消息，不要重发。收到旧版本的 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
+判断和排队期间可以继续发送普通文字。每条消息使用新的 `item.id`，按顺序发送对应的 `conversation.item.create` 和一次 `response.create`。若上一组还在等待，新消息会使旧判定失效，最新请求按会话策略一起处理仍未回答的消息。客户端保留各条消息，只用匹配当前输入 ID 的事件更新等待提示。旧请求的 `text_cancelled` 不代表已删除消息，不要重发。收到 `response_already_active` 时，用户消息可能已被接收，不应自动重发。
 
 ## 文字播报
 
@@ -205,9 +203,9 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 - Native 源码/构建 CI：使用 Dockerfile.unified 固定 pin，应用实际补丁并执行
   `OMNI_WIRE_PINNED_SOURCE=/path/to/pinned/vllm_omni PYTHONPATH=plugins python -m unittest discover -s tests -p test_realtime_wire_projection.py -v`。
   使用 pinned 投影与真实 typed event serializer，执行静音 append 分支，不需 GPU。
-- 两个无参数验收/性能入口根据原有 `.env.test` 自动选择唯一 od-v2；分别
+- 无参数验收/性能入口根据原有 `.env.test` 自动选择唯一 od-v2；分别
   按需订阅 performance 并记录每类上下行包数、UTF-8 JSON 字节，按会话检查实际
   ACK、输出样式、Item/Response 归属、事件终态与并发。不再接受旧别名、仅文本
   回复中的语音转写、空 quota 通知。性能测试检查静音不逐帧产生无关联 listen。
   原有预算、费用确认和自动停止策略保持。仍需升级同批组件后用授权测试应用现场验证。
-  不包含其他会话独立开发中的 C03 并发取消用例。
+  C03 并发取消已纳入 `all`，亦可单独运行 `cancel`；条件、预算与判定见 [共享测试配置](REALTIME_TEST_CONFIG.md#c03-并发取消)。

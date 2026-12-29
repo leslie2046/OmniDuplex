@@ -2,11 +2,11 @@
 
 ### 会话设置
 
-Native Cascade 设置页支持原生 Semantic VAD 灵敏度及语音打断策略，设置在重新连接后生效。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py、session/emitter.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。WebUI 按已播完音频包对应的服务端累计时长确认 ACK；延迟提交前保留上一轮 assistant 历史位置，避免 ACK 被判定过期；生成结束不等于播放结束。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
+Native Cascade 设置页支持原生 Semantic VAD 灵敏度及语音打断策略，设置在重新连接后生效。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py、session/emitter.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。WebUI 按已播完音频包对应的服务端累计时长确认 ACK；延迟提交前保留上一轮 assistant 历史位置，避免 ACK 被判定过期；生成结束不等于播放结束。手动取消仍可用。该实现不是未经修改的官方 Runtime；通过原生单元测试不代表真实 GPU 和物理播放验收。本地原生流式 ASR 未纳入当前生产路径；受管 API 流式 ASR 独立支持，验证见 V02/V04。不得以提交后转写冒充实时 partial。
 
-### 原生流式 ASR 独立验证（实验性）
+### 本地原生流式 ASR 独立验证（冻结的实验路径）
 
-新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](../REALTIME_ASR.md)。正式 unified/stages Compose 强制 OMNI_STREAMING_ASR=0，避免旧 .env.pipeline 或 shell 中的 1 意外启动实验路径。此前实验集成访问 Headless OmniStageModelConfig.hf_config 导致 Head 初始化失败；该集成冻结，独立 ASR 测试脚本保留。
+[Qwen3ASRRealtimeGeneration 独立实验](../REALTIME_ASR.md) 保留用于研究，不进入正式部署。unified/stages Compose 强制 `OMNI_STREAMING_ASR=0`。
 
 ### 自动化验收
 
@@ -30,14 +30,13 @@ python3 scripts/native-smoke.py
 python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 ```
 
-第二条严格流式 ASR 验收目前预期尚不能通过；不得用提交后的转写替代。当前上游固定版本的 Cascade 是 turn-commit-only，Qwen3-ASR 尚未接入该 Runtime 的实时增量音频/转写通道。需要上游原生支持或明确设计新的模型适配，不能伪造 partial 事件。
+第二条仅针对本地 Native 直连实验路径，不是受管 API 流式 ASR 的验收；当前不预期通过，不得用提交后的转写替代。当前上游固定版本的 Cascade 是 turn-commit-only，Qwen3-ASR 尚未接入该 Runtime 的实时增量音频/转写通道。需要上游原生支持或明确设计新的模型适配，不能伪造 partial 事件。
 
 ### 验证标准
 
-- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 搭配 1.7B Judge 曾报告成功启动，Code2Wav 显存预算为 3%。升级到 Qwen3.5-4B Judge 后需重新实测。
 - 启动和导入检查不能代替真实语音、协议及模型兼容性测试。
 - 记录 TTFT、TTFA、ASR partial/final 延迟、打断至停止播放延迟、工具成功率、音频连续性，区分收到首音频包与实际首播。
-- 实现后将对应部分移入已有功能；实测通过后再标记验收完成。
+- 开发和人工验收状态由 GitHub Project 与关联 Issue 独立维护，不在本文重复记录进度。
 
 ## 2.0 验证矩阵
 
@@ -47,11 +46,11 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 | --- | --- | --- |
 | 同代重注册 | 排空后逐个重启 ASR、Judge、LLM、Talker、Code2Wav | 保存前后容器 ID、进程启动时间、GPU PID、权重加载日志、路由快照。仅目标变化，恢复后完成两轮有声应答。 |
 | 入口与 Master | 分别中断会话入口及 Master，记录旧 Worker 存活、连接和新代注册 | 前者要求模型 PID 不变且无重载，旧请求回收。后者若只能整代恢复，记录限制并保留保护。禁止用显存总量单独判断。 |
-| 混合会话 | 确认可用容量至少为两路后，交错本地与 API 音频，使用不同音色和提示词，交换取消方，覆盖 listen_only、allow_overlap、增量 TTS、纯文本及工具续推 | 核对两路共用的四种副本 ID、实际后端、首末帧及取消记录。无串音、串历史、迟到帧或误取消。单路容量下只验证拒绝。 |
+| 混合会话 | 确认可用容量至少为两路后，交错本地与 API 音频，使用不同音色和提示词，交换取消方，覆盖 listen_only、barge_in_on_speech、增量 TTS、纯文本及工具续推 | 核对两路共用的四种副本 ID、实际后端、首末帧及取消记录。无串音、串历史、迟到帧或误取消。单路容量下只验证拒绝。 |
 | 共享资源竞争 | 两个网关同时抢最后一个 Talker 名额，注入握手失败、重复关闭和心跳过期 | 仅一个预留成功，超时回收且不重复释放。单独停本地 LLM 后 API 仍能接入。 |
 | 网关等价 | 回放浏览器票据、SDK、撤权、ASR 路由确认、MCP、播放反馈及 Trace，注入伪造路由头、过期票据和配置滞后 | 无越权、无内部字段泄漏、无错误改派，事件顺序及结束原因可核对，撤权时限不劣于原有约定。 |
 
-性能对照使用相同音频、静音、模型与并发梯度，经旧 Relay 和新 Gateway 分组回放。预热排除，按组报告样本数、失败率、P50/P95/P99、CPU、显存和队列。客户端从最终 transcript 到首文本、首音频包分别计算直连客户端观测延迟（不作为 Gateway TTFT、TTFA），另记用户停说到首播及打断到停播。用同一 Trace 关联，跨机时钟未校准不得报告单向延迟。建议同机门槛为转发 P95 ≤ 1 ms、P99 ≤ 3 ms，TTFA 和打断 P95 相对旧路径增量各 ≤ 5 ms。缺少采样或未达标则保持旧入口。
+性能对照采用[统一 Gateway 性能脚本](REALTIME_PERFORMANCE.md)，固定音频、静音、模型、并发与实际应用配置，预热排除，报告有效样本数、失败率及 P50/P95/max。实际 CPU、显存、队列及物理播放另取样。跨主机只比较各自时钟内的跨度，不用未校准时间戳推断单向延迟。
 
 ## 双会话取消检查
 
@@ -92,7 +91,7 @@ CI 在 PostgreSQL 上通过两个独立连接池争抢同一地址的最后一�
 
 ### 前置条件及命令
 
-推荐使用[两个测试程序共享的 .env.test](REALTIME_TEST_CONFIG.md)，配置一次后只需运行
+推荐使用[测试程序共享的 .env.test](REALTIME_TEST_CONFIG.md)，配置一次后只需运行
 `python scripts/realtime-acceptance.py`。以下显式 CLI 为高级模式，保留原有行为，
 不读取配置文件；因此不会误用已有授权和 Key。
 
@@ -171,7 +170,7 @@ python scripts/realtime-acceptance.py \
 | F01 | 客户端 Function Calling | 初次手动文本响应按会话回读策略校验；语义模式允许仅当前输入/当前会话、无旧响应的 text_judging → text_released → response.created，忽略/取消/异常/错序不能通过，工具结果续答不接受新文本判定；只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。真实供应商故障注入与量化放行仍不在在线 runner 范围。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。新增统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，18个现场用例（R01 为受控模拟供应商），独立 R01 和 J01–J03 离线结果。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 固定十项兼容套件（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。真实供应商故障注入与 M01 量化放行仍不在在线判定 runner 范围；独立性能脚本已提供真实样本测量，量化阈值与验收证据另行确定。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮 N+3 连接上限、4轮2连接、2轮1连接；Full 固定十项及预算。统一 all：见 [一次配置，一键统一验收](REALTIME_TEST_CONFIG.md#一次配置一键统一验收)，18个现场用例（R01 为受控模拟供应商），独立 R01 和 J01–J03 离线结果。既有 smoke 通过不覆盖语音和工具专项。
 
 ### V04 定速输出离线夹具（不调用真实 TTS）
 

@@ -1,6 +1,6 @@
 # Native vLLM Realtime ASR (experimental validation)
 
-This is an isolated upstream vLLM ASR service, NOT yet integrated into the Omni Duplex pipeline.
+This is an isolated upstream vLLM local streaming ASR experiment, not a supported Cascade deployment path. Local streaming integration was closed as not planned ([#221](https://github.com/leslie2046/OmniDuplex/issues/221)); supported managed API streaming ASR is separate ([API ASR](docs/API_ASR.md)).
 The existing Cascade ASR stage remains unchanged. Do not run both on a GPU without budgeting
 the extra model weights and KV cache. The script uses the existing backend image and native
 Qwen3ASRRealtimeGeneration class; it does not implement ASR inference.
@@ -22,19 +22,14 @@ sh scripts/_realtime-asr.sh stop
 The start script and smoke test default to Qwen3-ASR-0.6B. For 1.7B, override ASR_MODEL at start, --model in the smoke test, and OMNI_STREAMING_ASR_MODEL in the Cascade environment.
 The smoke test fails unless a nonempty transcription.delta is received before final commit.
 
-Integration blocker: the current Cascade plugin advertises supports_turn_commit_only and
-uses CommitBuffer. Its plan_append rejects non-final payloads. A model architecture override
-alone cannot change this behavior. The next integration must connect live audio to the native
-ASR stream, use Smart Turn as finalization authority, route exactly one final transcript through
-the existing Judge and LLM, and preserve cancellation, session isolation and listen_only.
-Do not emit fake partial events or bypass Judge by using the current text-only path.
+An architecture override alone does not provide a safe streaming path. If a future local experiment is reopened, it must preserve Head/Smart Turn finalization, exactly one final transcript, cancellation, session isolation and actual partial evidence. Do not emit fake partial events or bypass Judge.
 
 References: https://docs.vllm.ai/en/latest/serving/online_serving/speech_to_text/
 and https://docs.vllm.ai/en/stable/models/supported_models/
 
 ## Experimental Cascade integration
 
-**Frozen integration:** official unified and stages Compose configurations now force `OMNI_STREAMING_ASR=0`. A stale `.env.pipeline` setting of 1 previously triggered `OmniStageModelConfig.hf_config` access during headless initialization and crashed Head. The experimental adapter is retained for future development, not supported for deployment. Standalone ASR experiments remain available through `scripts/_realtime-asr.sh` and `scripts/realtime-asr-smoke.py`. The original batch ASR remains the production path.
+**Frozen integration:** official unified and stages Compose configurations now force `OMNI_STREAMING_ASR=0`. A stale `.env.pipeline` setting of 1 previously triggered `OmniStageModelConfig.hf_config` access during headless initialization and crashed Head. The experimental adapter is retained for future development, not supported for deployment. Standalone ASR experiments remain available through `scripts/_realtime-asr.sh` and `scripts/realtime-asr-smoke.py`. The local batch ASR remains the supported local path. Managed API streaming is independently selected and implemented.
 
 Audio is sent to the official Realtime socket as accepted PCM arrives, while native Smart Turn retains commit authority. The final text is used only for an exact matching committed payload; merged, empty, timed-out or failed turns use existing batch ASR. The final text enters the configured chat_yes_no Judge or LLM, never partial text. Logs report whether a genuine delta preceded commit. Partial WebUI events and streaming-specific Stage timing are not implemented yet. GPU validation, cancellation, overlap, multi-session and tool regression are required. The official upstream segment duration may be five seconds; use long speech for the strict precommit test. Do not expose the ASR socket publicly.
 
