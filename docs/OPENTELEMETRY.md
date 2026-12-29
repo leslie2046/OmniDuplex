@@ -256,7 +256,10 @@ API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase
 
 ### Console Gateway 热路径诊断（API TTS 性能专项）
 
-现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才启用。每个事件循环共享一份聚合器和50ms lag采样器，最多32个诊断会话。每个约10秒的窗口或最后一条诊断会话退出时输出一条精简 Docker stdout `Gateway hotpath timing {…}`（version=3），不再重复每会话相同的全局 lag 和细粒度同步步骤。持续会话跨窗口时相同随机 `diagnostic_ref` 配合递增 `window`；在观测群组中，将每次实际周期鉴权的数值汇总至同窗口 `authorization`（启动/完成次数，wake/queue/run/return total/max），不再为每条会话重复输出独立性能摘要；实际授权、撤权及既有业务/安全事件不变。ref仅标识观察群组，不是用户/会话ID、API Key 或授权证明。TTS Worker 没有共同请求标识，只能按时间窗做群体对照。无新环境变量、协议、数据库或 Provider 请求；不改变周期鉴权/版本核对、撤销、转发及持久化行为。
+现有公共 OD-v2 `diagnostics=performance` 订阅且应用实际绑定 API TTS 时才启用。每个事件循环共享一份聚合器和50ms lag采样器，最多32个诊断会话。每个约10秒的窗口或最后一条诊断会话退出时输出一条精简 Docker stdout `Gateway hotpath timing {…}`（INFO 时 version=4、detail=compact；DEBUG 时维持原 version=3 完整分段），不再重复每会话相同的全局 lag 和细粒度同步步骤。持续会话跨窗口时相同随机 `diagnostic_ref` 配合递增 `window`；在观测群组中，将每次实际周期鉴权的数值汇总至同窗口 `authorization`（启动/完成次数，wake/queue/run/return total/max），不再为每条会话重复输出独立性能摘要；实际授权、撤权及既有业务/安全事件不变。ref仅标识观察群组，不是用户/会话ID、API Key 或授权证明。TTS Worker 没有共同请求标识，只能按时间窗做群体对照。无新环境变量、协议、数据库或 Provider 请求；不改变周期鉴权/版本核对、撤销、转发及持久化行为。
+
+- 默认 INFO 摘要保留窗口/群组/并发、帧及持久化计数、CPU/cgroup、loop lag count/max、Resolver handler count/max、周期鉴权和持久化执行/恢复等待的核心指标。细粒度同步及 await/Resolver 阶段、峰值同区间 CPU 等只在 DEBUG 完整结构中输出。Console API 可通过 Uvicorn 已有 `UVICORN_LOG_LEVEL=debug` 或启动参数 `--log-level debug` 临时启用（须传给 API 容器并重启，排查后恢复 info；DEBUG 同时启用 Uvicorn 其他调试日志，应限制访问和使用窗口）。仍然仅一个窗口一条，不增加正式协议信息或持久化字段；未观测字段缺省。
+- Console API 保留 WebSocket [accepted]、拒绝、关闭及异常/鉴权失败日志，仅去除 websockets 库与 accepted 重复的 INFO `connection open` 记录；不全局关闭 uvicorn 日志。
 
 - `counts` 是所有参与诊断会话的固定帧/持久化batch/行计数；`sessions` 是当期加入/退出及峰值并发。同步细项精简为 Native上行校验/编码、下行投影、Trace观察和Stage IO观察，保留真实 count、wall总量/峰值、同次wall峰值的thread CPU、CPU总量和峰值本地相对位置；不会把不同调用的峰值配对。超过20/100ms次数仅非零时输出。
 - `await` 保留发送及Trace/Stage/Tool IO持久化等待。原 `asyncio.to_thread` 的派发排队、执行、完成至调用方恢复独立计量；现在额外记录执行阶段真实工作线程CPU，**不是DB纯耗时**。单次调用可能跨窗口，在完成窗口归集。同步CPU、I/O等待、嵌套阶段及并行累计不相加。
@@ -264,7 +267,7 @@ API LLM 的 `llm.request.timing.finished` 固定 body 为 `API LLM request phase
 - `resolver` 汇总该loop观察群组存续期间完成的成功、已鉴权TTS Resolver原有输入/排队/lookup/返回和完整handler计时，包括同loop其他已授权请求，并不逐请求关联会话。原 Resolver HTTP响应和 Worker 日志不变。没有授权或成功样本不添加指标。
 - 日志不含消息、音频、Prompt、工具参数、用户/应用/会话ID、密钥或URL；无需修改 Collector 过滤规则。循环lag和其他相邻指标不能据相关性断定因果，也不做跨组件的绝对时钟相减。
 
-热路径日志变更仅需升级 Console API；连接池退役逻辑同时更新时须升级 TTS API Worker。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
+热路径日志变更仅需升级 Console API；连接池退役逻辑同时更新时须升级 TTS API Worker。完整分段排障时先明确启用 DEBUG，通常无需开启。选择空闲测试窗口，以既有 `.env.test` 的全 API 级联性能 runner（10路、一轮）运行，保留报告；推理服务器按本次UTC窗口读取：
 
 ```bash
 docker logs --timestamps --since 5m omniduplex-console-api-1 2>&1 |

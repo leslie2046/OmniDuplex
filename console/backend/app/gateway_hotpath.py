@@ -131,6 +131,33 @@ class _Window:
                 "authorization": dict(self.authorization)}
 
 
+def compact_summary(summary):
+    """Project only core operational counters; full v3 remains DEBUG-only.
+
+    Missing values stay missing, not zero. No per-call data or new measurement.
+    """
+    result = {key: summary[key] for key in (
+        "diagnostic_ref", "window", "window_start_epoch_ms", "window_end_epoch_ms",
+        "elapsed_ms", "sessions", "counts", "cpu", "cgroup_cpu", "authorization",
+    )}
+    result.update(version=4, detail="compact")
+    result["loop_lag"] = {key: summary["loop_lag"][key] for key in
+                          ("count", "wall_max_ms") if key in summary["loop_lag"]}
+    result["resolver"] = {
+        name: {key: value[key] for key in ("count", "wall_max_ms") if key in value}
+        for name, value in summary["resolver"].items() if name == "handler_ms"
+    }
+    result["await"] = {
+        name: {key: value[key] for key in ("count", "wall_max_ms", "cpu_total_ms")
+               if key in value}
+        for name, value in summary["await"].items()
+        if name in ("trace_persist_run", "trace_persist_return",
+                    "stage_io_persist_run", "stage_io_persist_return",
+                    "tool_io_persist_run", "tool_io_persist_return")
+    }
+    return result
+
+
 class _Sampler:
     def __init__(self, loop):
         self.loop = loop
@@ -141,8 +168,13 @@ class _Sampler:
         self.task = loop.create_task(self.run())
 
     def emit(self, logger):
+        summary = self.window.summary(self.ref, self.sequence)
+        # Keep one record per window, even with DEBUG enabled. The original
+        # version 3 detail schema is retained for explicit troubleshooting.
+        if not logger.isEnabledFor(logging.DEBUG):
+            summary = compact_summary(summary)
         logger.info("Gateway hotpath timing %s", json.dumps(
-            self.window.summary(self.ref, self.sequence), separators=(",", ":")))
+            summary, separators=(",", ":")))
 
     async def run(self):
         while True:
