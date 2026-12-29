@@ -38,12 +38,13 @@ EDITS = [
 ]
 # Keep the old patch recognizable for a base image with the previous hook.
 LEGACY_PUMP = EDITS[3][1]
-PUMP = (
+PREVIOUS_PUMP = (
     "                idle = self._audio_idle_states.get(session_id)\n"
     "                if idle is not None:\n"
     "                    idle.observe(event)\n"
     "                await self._send_event(session_id, event, handle=handle)\n"
 )
+PUMP = PREVIOUS_PUMP.replace("idle.observe(event)", "idle.observe(event, asyncio.get_running_loop().time())")
 PUMP_START = (
     "        close_reason = \"session_closed\"\n"
     "        try:\n"
@@ -64,7 +65,10 @@ def patch_source(source):
     if EDITS[0][1] in source:
         if all(after in source for _, after in EDITS):
             return source
-        # Upgrade exactly the recognized previous version, never a partial patch.
+        # Upgrade exactly either recognized shipped predecessor, never a partial patch.
+        if (PREVIOUS_PUMP in source
+                and all(after in source for i, (_, after) in enumerate(EDITS) if i != 3)):
+            return source.replace(PREVIOUS_PUMP, PUMP, 1)
         if (LEGACY_PUMP in source and PUMP_START in source
                 and all(after in source for i, (_, after) in enumerate(EDITS) if i not in (3, len(EDITS)-1))):
             return source.replace(LEGACY_PUMP, PUMP, 1).replace(PUMP_START, PUMP_START_PATCHED, 1)
