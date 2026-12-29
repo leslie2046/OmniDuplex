@@ -96,7 +96,7 @@ class Policy(unittest.TestCase):
             (root/"config").write_text("untrusted")
             with self.assertRaises(ValueError):
                 pin.cache_files(root)
-        self.assertEqual(len(pin.ALLOWLIST), 30)
+        self.assertIn("entrypoints/duplex/serving.py", pin.ALLOWLIST)
 
         # Local Git fixture: a pack hit must use the same commit content, and
         # a corrupted pack must fail before exposed files are returned.

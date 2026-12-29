@@ -36,7 +36,45 @@ EDITS = [
     "        idle = self._audio_idle_states.get(attachment.handle.session_id)\n        if idle is not None and is_input(command):\n            idle.touch(asyncio.get_running_loop().time())\n        if after_seq is not None:\n            self._pending_session_updates[attachment.handle.session_id]"
   ]
 ]
-# JSON above contains only string pairs, also valid Python list syntax.
+# Keep the old patch recognizable for a base image with the previous hook.
+LEGACY_PUMP = EDITS[3][1]
+PUMP = (
+    "                idle = self._audio_idle_states.get(session_id)\n"
+    "                if idle is not None:\n"
+    "                    idle.observe(event)\n"
+    "                await self._send_event(session_id, event, handle=handle)\n"
+)
+PUMP_START = (
+    "        close_reason = \"session_closed\"\n"
+    "        try:\n"
+    "            async for event in handle.events():\n"
+)
+PUMP_START_PATCHED = (
+    "        close_reason = \"session_closed\"\n"
+    "        self._audio_idle_states.setdefault(session_id, InputIdle(\n"
+    "            self._audio_idle_timeout_s, asyncio.get_running_loop().time()))\n"
+    "        try:\n"
+    "            async for event in handle.events():\n"
+)
+EDITS[3][1] = PUMP
+EDITS.append([PUMP_START, PUMP_START_PATCHED])
+
+
+def patch_source(source):
+    if EDITS[0][1] in source:
+        if all(after in source for _, after in EDITS):
+            return source
+        # Upgrade exactly the recognized previous version, never a partial patch.
+        if (LEGACY_PUMP in source and PUMP_START in source
+                and all(after in source for i, (_, after) in enumerate(EDITS) if i not in (3, len(EDITS)-1))):
+            return source.replace(LEGACY_PUMP, PUMP, 1).replace(PUMP_START, PUMP_START_PATCHED, 1)
+        raise RuntimeError("Incomplete existing input idle patch")
+    for before, after in EDITS:
+        if source.count(before) != 1:
+            raise RuntimeError("Unsupported upstream input idle hook: " + before[:100])
+        source = source.replace(before, after)
+    return source
+
 
 def patch():
     spec = importlib.util.find_spec("vllm_omni.entrypoints.duplex.serving")
@@ -44,16 +82,11 @@ def patch():
         raise RuntimeError("Cannot locate duplex serving module")
     path = Path(spec.origin)
     source = path.read_text()
-    if EDITS[0][1] in source:
-        if not all(after in source for _, after in EDITS):
-            raise RuntimeError("Incomplete existing input idle patch")
-        return
-    for before, after in EDITS:
-        if source.count(before) != 1:
-            raise RuntimeError("Unsupported upstream input idle hook: " + before[:100])
-        source = source.replace(before, after)
-    compile(source, str(path), "exec")
-    path.write_text(source)
+    updated = patch_source(source)
+    compile(updated, str(path), "exec")
+    if updated != source:
+        path.write_text(updated)
+
 
 if __name__ == "__main__":
     patch()
