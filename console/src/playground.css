@@ -131,7 +131,7 @@
 .pgToolGrants li:last-child { border-bottom:0;padding-block-end:0 }
 .pgToolGrants small { display:block }
 .pgToolGrants li>small { flex:none }
-.pgOverrideFields label { display:grid;gap:var(--od-space-2) }
+.pgOverrideFields label,.pgOverrideFields .odOverrideGroup { display:grid;gap:var(--od-space-2) }
 .pgOverrideActions { justify-content:flex-end }
 @media(min-width:1141px){ .studio.expanded { grid-template-columns:minmax(0,1fr) minmax(280px,28%) } }
 @media(max-width:700px) {
