@@ -36,6 +36,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | API | Cascade、流式 API ASR、本地 Response Judge、API LLM/TTS；其余配置和提示词与 Local 相同。两组性能对照使用同一音频/提示词和相同客户端限制。 |
 
 仅 smoke/concurrency/capacity/tools/history/recovery/cancel 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；playback 仅需 Local；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
+F01（tools）沿用基础 App 的有效打断策略。显式 response.create 的完整文本在语义打断模式会先发布关联当前输入的 text_judging / text_released；验收脚本严格校验会话、当前 user item、无旧响应、顺序和语义，text_listen / text_cancelled 为 FAIL，text_fallback 为 BLOCKED，不作为函数成功证据。工具输出续答不接受新的用户文本判定。报告 checks.tool_text_decisions 只记录初次/续答阶段的固定类别计数，不保存文本、ID 或凭据。独立复测：OD_ACCEPTANCE_SUITE=tools OD_ACCEPTANCE_MAX_TURNS=2 OD_ACCEPTANCE_MAX_CONNECTIONS=1 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py（现有已授权 .env.test；2轮1连接，真实模型可能计费）。
 
 旧 `.env.test` 迁移：将原来的 `OD_ACCEPTANCE_VOICE_API_KEY`、`OD_ACCEPTANCE_BATCH_API_KEY` 对应到 Local，`OD_ACCEPTANCE_STREAMING_API_KEY` 对应到 API，`OD_ACCEPTANCE_TOOL_API_KEY` 对应到基础 Key。确认所选 App 后删除四行及进程环境中的同名变量。为避免静默换目标，旧项留空或与对应新值相同可通过；相关旧项非空且不一致会报 `env_test_migrate_…`，在任何连接前停止，绝不自动采用旧值。只检查本次所选验收套件相关 Key；性能 runner 始终只读取所选性能 App 的新变量。不要覆盖已有文件或输出真实 Key。
 
