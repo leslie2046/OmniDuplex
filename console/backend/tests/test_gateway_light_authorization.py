@@ -128,7 +128,7 @@ def test_admitted_gateway_skips_directory_and_decrypt(grant_store):
 
 
 @pytest.mark.parametrize("mutation", [
-    "key_revoked", "key_expired", "key_disabled", "key_generation", "owner_disabled",
+    "key_revoked", "key_expired", "key_disabled", "key_generation",
     "owner_issuer", "app_disabled", "app_version", "app_asr_binding", "app_tts_binding",
     "asr_disabled", "tts_disabled", "provider_disabled", "provider_version", "provider_issuer",
     "asr_version", "tts_voice_revision", "tts_deleted", "asr_credential_corrupt",
@@ -148,7 +148,6 @@ def test_monitor_revokes_on_authoritative_change(grant_store, mutation):
         elif mutation == "key_expired": key.expires_at = now()-timedelta(seconds=1)
         elif mutation == "key_disabled": key.enabled = False
         elif mutation == "key_generation": key.generation += 1
-        elif mutation == "owner_disabled": owner.status = "disabled"
         elif mutation == "owner_issuer": owner.issuer = "other"
         elif mutation == "app_disabled": app.enabled = False
         elif mutation == "app_version": app.version += 1
@@ -181,6 +180,11 @@ def test_browser_actor_and_tenant_revocation(grant_store):
     engine, cfg, grant = grant_store
     browser = replace(grant, key_id=None, browser_user_id=2, session_digest=digest("fixture-session"))
     assert gateway.still_authorized(engine, cfg, browser)
+    with Session(engine) as db, db.begin():
+        db.get(User, 1).status = "disabled"
+    assert gateway.still_authorized(engine, cfg, browser)
+    assert gateway.still_authorized(engine, cfg, grant)
+    assert legacy(engine, cfg, grant)
     with Session(engine) as db, db.begin():
         db.get(User, 2).status = "disabled"
     assert not gateway.still_authorized(engine, cfg, browser)

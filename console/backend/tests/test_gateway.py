@@ -208,8 +208,8 @@ def test_session_log_scope_and_filters(setup):
         assert issued["key"]["prefix"] not in response.text and "key_id" not in response.text
         assert owner.get(f"{root}/{other}/sessions").json()["total"] == 0
         nonowner = owner.get(url, params={"q": "ses_00"}).json()
-        assert nonowner["total"] == 1 and nonowner["items"][0]["key_name"] is None
-        assert owner.get(url, params={"q": "OFFICE"}).json()["total"] == 0
+        assert nonowner["total"] == 1 and nonowner["items"][0]["key_name"] == "office_1"
+        assert owner.get(url, params={"q": "OFFICE"}).json()["total"] == 1
     finally:
         engine.dispose()
 
@@ -535,7 +535,7 @@ def test_shared_playground_actor_and_private_messages(setup, gateway):
     aid = app["id"]
     path = "/api/me/apps/" + aid
     assert pending.post("/v1/realtime/tickets", json={"app_id": aid}).status_code == 403
-    assert visitor.get(path + "/keys").status_code in (403, 404)
+    assert visitor.get(path + "/keys").json() == []
     engine = create_engine(setup.database_url.get_secret_value())
     try:
         with Session(engine) as db, db.begin():
@@ -566,9 +566,9 @@ def test_shared_playground_actor_and_private_messages(setup, gateway):
                 first_id, second_id = first.id, second.id
             first_url = f"/api/me/sessions/{first_id}"
             assert visitor.get(first_url).json()["can_read_messages"]
-            assert not owner.get(first_url).json()["can_read_messages"]
-            assert owner.get(first_url + "/messages").status_code == 403
-            assert bystander.get(first_url + "/messages").status_code == 403
+            assert owner.get(first_url).json()["can_read_messages"]
+            assert owner.get(first_url + "/messages").json() == visitor.get(first_url + "/messages").json()
+            assert bystander.get(first_url + "/messages").json() == visitor.get(first_url + "/messages").json()
             assert owner.get(first_url + "/responses").is_success
             assert visitor.post("/auth/logout").status_code == 204
             assert_closed(a, reason="revoked")
@@ -739,3 +739,40 @@ def test_direct_speech_through_authenticated_socket_and_history(setup, browser):
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
+def test_disabled_creator_does_not_revoke_shared_key_or_peer_browser(setup, gateway):
+    proxy, model = gateway
+    admin, creator, peer = (signin(setup, sub) for sub in ("owner", "creator", "peer"))
+    for client in (creator, peer):
+        assert change(admin, profile(client), "approve").is_success
+    app = legacy_app(setup, creator, {"name": "shared-runtime", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    key = peer.post(root + "/keys", json={"name": "shared"}).json()
+    sdk_headers = {"authorization": "Bearer " + key["secret"]}
+    def browser(client):
+        assert client.post("/v1/realtime/tickets", json={"app_id": app["id"]}).status_code == 204
+        return {"origin": setup.origin, "cookie": "; ".join(f"{k}={v}" for k,v in client.cookies.items())}
+    with proxy.websocket_connect("/v1/realtime", headers=browser(creator)) as own, \
+            proxy.websocket_connect("/v1/realtime", headers=browser(peer)) as shared, \
+            proxy.websocket_connect("/v1/realtime", headers=sdk_headers) as sdk:
+        for ws in (own, shared, sdk):
+            verify_stream(ws, model)
+        assert change(admin, profile(creator), "disable").is_success
+        assert_closed(own, reason="revoked")
+        assert creator.get(root + "/keys").status_code == 401
+        assert peer.get(root + "/keys").json()[0]["status"] == "active"
+        for ws in (shared, sdk):
+            ws.send_json({"type": "response.create"})
+            assert ws.receive_json() == {"type": "response.create"}
+        with proxy.websocket_connect("/v1/realtime", headers=browser(peer)) as fresh:
+            verify_stream(fresh, model)
+        with proxy.websocket_connect("/v1/realtime", headers=sdk_headers) as fresh:
+            verify_stream(fresh, model)
+        assert change(admin, profile(peer), "disable").is_success
+        assert_closed(shared, reason="revoked")
+        sdk.send_json({"type": "response.create"})
+        assert sdk.receive_json() == {"type": "response.create"}
+        assert admin.post(root + "/keys/" + key["key"]["id"] + "/revoke").is_success
+        assert_closed(sdk)

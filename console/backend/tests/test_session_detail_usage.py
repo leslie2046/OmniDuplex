@@ -47,7 +47,7 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
         assert detail.is_success
         assert detail.json() == {
             "id":"ses_yesterday", "app_id":app["id"], "app_name":"Scoped app", "source":"sdk", "status":"ended",
-            "app_version":1, "can_read_messages":False, "user_username":"defaultUser", "model":None,
+            "app_version":1, "can_read_messages":True, "user_username":"defaultUser", "model":None,
             "duration_seconds":12, "end_reason":"client_closed", "active":False, "parameters":None,
             "started_at":yesterday.isoformat().replace("+00:00", "Z"), "ready_at":None,
             "ended_at":(yesterday+timedelta(seconds=12)).isoformat().replace("+00:00", "Z")
@@ -68,7 +68,7 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
     assert pending.get("/api/me/sessions/ses_today").status_code == 403
 
 
-def test_session_messages_are_owner_only_and_separate_from_trace(setup):
+def test_session_messages_are_issuer_shared_and_separate_from_trace(setup):
     import asyncio
     from sqlalchemy import select
     from app.models import RealtimeMessage
@@ -109,8 +109,8 @@ def test_session_messages_are_owner_only_and_separate_from_trace(setup):
         assert not writer.dropped
     asyncio.run(write())
     url = "/api/me/sessions/" + sid
-    assert admin.get(url+"/messages").status_code == 403
-    assert admin.get(url).json()["can_read_messages"] is False
+    assert admin.get(url+"/messages").json() == owner.get(url+"/messages").json()
+    assert admin.get(url).json()["can_read_messages"] is True
     assert "private " not in admin.get(url+"/responses").text
     detail = owner.get(url).json()
     assert detail["parameters"] == params and detail["can_read_messages"]

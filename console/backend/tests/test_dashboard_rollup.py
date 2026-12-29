@@ -144,24 +144,24 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
         assert result["session_history_scope"] == "issuer"
         assert result["total"] == 2
         assert {row["id"] for row in result["rows"]} == {"own-browser-sess", "other-sdk-private-sess"}
-    # The existing personal application list remains personal for the first-use CTA.
-    assert [a0["id"] for a0 in views["first"]["apps"]] == [a["id"]]
-    assert views["empty"]["apps"] == []
-    assert all(not row["owner"] for row in views["empty"]["rows"])
+    # All active users share the same issuer application directory.
+    for result in views.values():
+        assert {row["id"] for row in result["apps"]} == {row["id"] for row in expected_catalog}
+        assert all(row["owner"] for row in result["rows"])
     assert {row["id"]: row["user_id"] for row in views["admin"]["rows"]} == {
         "own-browser-sess": uid_a, "other-sdk-private-sess": uid_b,
     }
     assert {row["id"]: row["user_id"] for row in views["first"]["rows"]} == {
-        "own-browser-sess": uid_a, "other-sdk-private-sess": None,
+        "own-browser-sess": uid_a, "other-sdk-private-sess": uid_b,
     }
-    assert all(row["user_id"] is None for row in views["empty"]["rows"])
+    assert {row["user_id"] for row in views["empty"]["rows"]} == {uid_a, uid_b}
     assert {row["id"]: row["user_username"] for row in views["admin"]["rows"]} == {
         "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": "defaultUser",
     }
     assert {row["id"]: row["user_username"] for row in views["empty"]["rows"]} == {
-        "own-browser-sess": None, "other-sdk-private-sess": "defaultUser",
+        "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": "defaultUser",
     }
-    assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 0
+    assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 1
     for client in (admin, first, second, empty):
         filtered = client.get(endpoint, params={"app_id": b["id"]}).json()
         assert (filtered["sessions"], filtered["browser_sessions"], filtered["sdk_sessions"]) == (1, 0, 1)
@@ -202,18 +202,26 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
         assert pending.get(other_root + suffix).status_code == 403
         assert disabled.get(other_root + suffix).status_code == 401
         assert stranger.get(other_root + suffix).status_code == 401
+    for suffix in ("messages", "stage-io/" + "a"*64 + "/2", "tool-io/" + "b"*32,
+                   "history-round?response_ref=" + "c"*64):
+        for client in (admin, first, second, empty):
+            assert client.get(foreign_root+suffix).status_code == 404
+            assert client.get(foreign_root+suffix).json() == client.get(unknown_root+suffix).json()
+        assert pending.get(other_root+suffix).status_code == 403
+        assert disabled.get(other_root+suffix).status_code == 401
+        assert stranger.get(other_root+suffix).status_code == 401
     assert first.get(other_root + "responses").json()["items"][0]["stages"] == {"0": {"omni_observed_first_ms": 17}}
     assert first.get(other_root + "mcp-calls", params={"response_ref": f"{2:064x}"}).json()["total"] == 1
     for ref in (f"{1:064x}", f"{3:064x}", "f"*64):
         mismatch = first.get(other_root + "mcp-calls", params={"response_ref": ref})
         assert mismatch.status_code == 404 and mismatch.json() == {"detail": "response_missing"}
     assert first.get(foreign_app).status_code == 404
-    assert first.get(app_root + "/sessions").json()["items"][0]["key_name"] is None
-    assert first.get(app_root + "/sessions", params={"q": "private-sdk-name"}).json()["total"] == 0
+    assert first.get(app_root + "/sessions").json()["items"][0]["key_name"] == "private-sdk-name"
+    assert first.get(app_root + "/sessions", params={"q": "private-sdk-name"}).json()["total"] == 1
     assert second.get(app_root + "/sessions").json()["items"][0]["key_name"] == "private-sdk-name"
-    assert first.get(app_root + "/keys").status_code == 404
+    assert first.get(app_root + "/keys").is_success
     assert first.post("/v1/realtime/tickets", json={"app_id": b["id"]}).status_code == 204
-    assert first.delete(app_root + "?version=1").status_code == 404
+    assert first.delete(app_root + "?version=1").status_code == 204
     assert first.delete(other_root + "responses").status_code == 405
     assert first.get("/api/admin/audit-events").status_code == 403
     assert pending.get(endpoint).status_code == 403

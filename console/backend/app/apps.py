@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import case, delete, func, literal, or_, select, update
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
@@ -151,12 +151,6 @@ def key_view(key):
                    expires_at=key.expires_at, revoked_at=key.revoked_at, status=status)
 
 
-def revoke_owner_keys(db, owner_id):
-    ids = select(Application.id).where(Application.owner_id == owner_id)
-    db.execute(update(ApiKey).where(ApiKey.app_id.in_(ids), ApiKey.revoked_at.is_(None))
-               .values(revoked_at=now()))
-
-
 def app_view(item, count, mcp_count, creator, *, today_sessions=None, today_active_users=None, today_sdk_default_groups=None, today_p50_ttfa_ms=None):
     return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
@@ -182,7 +176,7 @@ def active_count():
                                        or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
 
 
-def event(db, item, action, before=None, key=None, *, actor=None):
+def event(db, item, action, before=None, key=None, *, actor):
     # Audit only opaque identifiers and safe state, never the secret or user-entered text.
     ref = item.id + ("/" + key.id if key else "")
     state = {
@@ -193,7 +187,7 @@ def event(db, item, action, before=None, key=None, *, actor=None):
         state += " binding=" + item.provider_model_id
     if action in {"app.create", "app.update"} and item.asr_model_id:
         state += " asr=" + item.asr_model_id
-    db.add(Audit(actor_id=actor.id if actor else item.owner_id, user_id=item.owner_id, action=action,
+    db.add(Audit(actor_id=actor.id, user_id=item.owner_id, action=action,
                  request_id=secrets.token_hex(16), before=before,
                  after=ref + " " + state))
 
@@ -221,19 +215,7 @@ def router(database, current, cfg):
     def shared_write(app_id: str, actor: User = Depends(active), db: Session = Depends(database)):
         return shared_application(db, actor, app_id, lock=True)
 
-    def owned(app_id: str, user: User = Depends(active), db: Session = Depends(database)):
-        item = db.scalar(select(Application).filter_by(id=app_id, owner_id=user.id))
-        if not item:
-            raise HTTPException(404, "app_missing")
-        return item
-
-    def owned_write(app_id: str, user: User = Depends(active), db: Session = Depends(database)):
-        item = db.scalar(select(Application).filter_by(id=app_id, owner_id=user.id).with_for_update())
-        if not item:
-            raise HTTPException(404, "app_missing")
-        return item
-
-    def owned_key(key_id: str, item: Application = Depends(owned_write), db: Session = Depends(database)):
+    def shared_key(key_id: str, item: Application = Depends(shared_write), db: Session = Depends(database)):
         key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id).with_for_update())
         if not key:
             raise HTTPException(404, "key_missing")
@@ -403,8 +385,6 @@ def router(database, current, cfg):
              actor: User = Depends(active), db: Session = Depends(database)) -> AppView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
-        if actor.id != item.owner_id and value.enabled != item.enabled:
-            raise HTTPException(403, "owner_required")
         before = item.model + (" enabled" if item.enabled else " disabled")
         if item.provider_model_id:
             before += " binding=" + item.provider_model_id
@@ -449,10 +429,10 @@ def router(database, current, cfg):
         return save(db, item, "app.update", actor, before)
 
     @api.delete("/{app_id}", status_code=204)
-    def remove(version: int = Query(ge=1), item: Application = Depends(owned_write), db: Session = Depends(database)):
+    def remove(version: int = Query(ge=1), item: Application = Depends(shared_write), actor: User = Depends(active), db: Session = Depends(database)):
         if version != item.version:
             raise HTTPException(409, "app_stale")
-        event(db, item, "app.delete")
+        event(db, item, "app.delete", actor=actor)
         db.delete(item)
         db.commit()
 
@@ -639,12 +619,8 @@ def router(database, current, cfg):
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
-        # App ownership and credentials are unchanged. Do not expose another
-        # owner's key name, including through search or counts.
-        own_app = actor.id == item.owner_id
-        query = select(log, ApiKey.name if own_app else literal(None), state)
-        if own_app:
-            query = query.outerjoin(ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id))
+        query = select(log, ApiKey.name, state).outerjoin(
+            ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id))
         query = query.where(log.app_id == item.id, log.user_id == item.owner_id)
         if source:
             query = query.where(log.source == source)
@@ -652,14 +628,12 @@ def router(database, current, cfg):
             query = query.where(state == status)
         if term := q.strip():
             matches = log.id.icontains(term, autoescape=True)
-            if own_app:
-                matches = or_(matches, ApiKey.name.icontains(term, autoescape=True))
+            matches = or_(matches, ApiKey.name.icontains(term, autoescape=True))
             query = query.where(matches)
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()
-        visible_actors = {row.browser_user_id or row.user_id for row, _, _ in rows if row.source == "browser"
-                          and (actor.role == "admin" or actor.id == (row.browser_user_id or row.user_id))}
+        visible_actors = {row.browser_user_id or row.user_id for row, _, _ in rows if row.source == "browser"}
         usernames = dict(db.execute(select(User.id, User.username)
                                     .where(User.id.in_(visible_actors), User.issuer == actor.issuer)).all())
         stamp = now()
@@ -673,7 +647,7 @@ def router(database, current, cfg):
         ])
 
     @api.get("/{app_id}/keys")
-    def keys(item: Application = Depends(owned), db: Session = Depends(database)) -> list[KeyListItem]:
+    def keys(item: Application = Depends(shared), db: Session = Depends(database)) -> list[KeyListItem]:
         usage = (select(RealtimeSession.key_id, func.max(RealtimeSession.started_at).label("last_used"))
                  .where(RealtimeSession.app_id == item.id, RealtimeSession.source == "sdk")
                  .group_by(RealtimeSession.key_id).subquery())
@@ -682,7 +656,7 @@ def router(database, current, cfg):
         return [KeyListItem(**key_view(key).model_dump(), last_used_at=used)
                 for key, used in db.execute(rows)]
 
-    def issue(db, item, value, previous=None):
+    def issue(db, item, value, actor, previous=None):
         if not item.enabled:
             raise HTTPException(409, "app_disabled")
         if value.expires_at and value.expires_at <= now():
@@ -696,30 +670,30 @@ def router(database, current, cfg):
                      prefix=secret[:16], enabled=previous.enabled if previous else True, **value.model_dump())
         db.add(key)
         event(db, item, "key.rotate" if previous else "key.create",
-              previous.id if previous else None, key)
+              previous.id if previous else None, key, actor=actor)
         db.commit()
         return Issued(key=key_view(key), secret=secret, replaced=key_view(previous) if previous else None)
 
     @api.post("/{app_id}/keys", status_code=201)
-    def create_key(value: KeyInput, item: Application = Depends(owned),
-                   db: Session = Depends(database)) -> Issued:
-        return issue(db, item, value)
+    def create_key(value: KeyInput, item: Application = Depends(shared_write),
+                   actor: User = Depends(active), db: Session = Depends(database)) -> Issued:
+        return issue(db, item, value, actor)
 
     @api.post("/{app_id}/keys/{key_id}/rotate", status_code=201)
-    def rotate(value: KeyInput, key: ApiKey = Depends(owned_key), item: Application = Depends(owned),
-               db: Session = Depends(database)) -> Issued:
-        return issue(db, item, value, key)
+    def rotate(value: KeyInput, key: ApiKey = Depends(shared_key), item: Application = Depends(shared_write),
+               actor: User = Depends(active), db: Session = Depends(database)) -> Issued:
+        return issue(db, item, value, actor, key)
 
     @api.post("/{app_id}/keys/{key_id}/reset", status_code=201)
-    def reset_key(key: ApiKey = Depends(owned_key), item: Application = Depends(owned_write),
-                  db: Session = Depends(database)) -> Issued:
+    def reset_key(key: ApiKey = Depends(shared_key), item: Application = Depends(shared_write),
+                  actor: User = Depends(active), db: Session = Depends(database)) -> Issued:
         if key_view(key).status not in ("active", "disabled"):
             raise HTTPException(409, "key_inactive")
-        return issue(db, item, KeyInput(name=key.name, expires_at=key.expires_at), key)
+        return issue(db, item, KeyInput(name=key.name, expires_at=key.expires_at), actor, key)
 
     @api.patch("/{app_id}/keys/{key_id}")
-    def set_key_state(value: KeyState, key: ApiKey = Depends(owned_key), item: Application = Depends(owned_write),
-                      db: Session = Depends(database)) -> KeyView:
+    def set_key_state(value: KeyState, key: ApiKey = Depends(shared_key), item: Application = Depends(shared_write),
+                      actor: User = Depends(active), db: Session = Depends(database)) -> KeyView:
         if key_view(key).status in ("revoked", "expired"):
             raise HTTPException(409, "key_inactive")
         if value.enabled and not item.enabled:
@@ -729,25 +703,25 @@ def router(database, current, cfg):
             if not key.enabled:
                 # A quick re-enable must not revive a connection between gateway checks.
                 key.generation += 1
-            event(db, item, "key.enable" if key.enabled else "key.disable", key=key)
+            event(db, item, "key.enable" if key.enabled else "key.disable", key=key, actor=actor)
             db.commit()
         return key_view(key)
 
     @api.post("/{app_id}/keys/{key_id}/revoke")
-    def revoke(key: ApiKey = Depends(owned_key), item: Application = Depends(owned),
-               db: Session = Depends(database)) -> KeyView:
+    def revoke(key: ApiKey = Depends(shared_key), item: Application = Depends(shared_write),
+               actor: User = Depends(active), db: Session = Depends(database)) -> KeyView:
         if not key.revoked_at:
             key.revoked_at = now()
-            event(db, item, "key.revoke", key=key)
+            event(db, item, "key.revoke", key=key, actor=actor)
             db.commit()
         return key_view(key)
 
     @api.delete("/{app_id}/keys/{key_id}", status_code=204)
-    def delete_key(key_id: str, item: Application = Depends(owned_write), db: Session = Depends(database)):
+    def delete_key(key_id: str, item: Application = Depends(shared_write), actor: User = Depends(active), db: Session = Depends(database)):
         key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id).with_for_update())
         if not key:
             raise HTTPException(404, "key_missing")
-        event(db, item, "key.delete", key=key)
+        event(db, item, "key.delete", key=key, actor=actor)
         db.delete(key)
         db.commit()
 

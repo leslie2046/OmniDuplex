@@ -175,7 +175,7 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
   const userId=session.user.id
   const list=useQuery({queryKey:['apps',userId],queryFn:()=>request<Schema['AppView'][]>('/api/me/apps')})
   const apps=list.isError?[]:list.data??[]
-  const current=appId?apps.find(app=>app.id===appId):apps.find(app=>app.owner_id===userId)??apps[0]
+  const current=appId?apps.find(app=>app.id===appId):apps[0]
   const live=current?.enabled&&canConnectApp(current)
   const cascade=live&&current.model==='cascade'
   const endpoint=realtimeGatewayUrl(location.origin,'cascade')
@@ -215,7 +215,7 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
             navigate('/guide/'+encodeURIComponent(next))
             if(id!=='intro')history.replaceState(history.state,'',location.pathname+'#'+id)
           }}/>}
-        {current?.owner_id===userId&&<Button aria-label="管理当前应用密钥" href={'/apps/'+encodeURIComponent(current.id)+'/keys'}
+        {current&&<Button aria-label="管理当前应用密钥" href={'/apps/'+encodeURIComponent(current.id)+'/keys'}
           icon={<Icon name="KeyRound"/>}><span className="guideKeyLabel">管理密钥</span></Button>}
         {live&&<Button type="primary" href={'/playground/'+encodeURIComponent(current.id)} icon={<Icon name="Mic"/>}>在线调试</Button>}
       </div>

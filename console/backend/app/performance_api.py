@@ -229,16 +229,16 @@ def performance_router(database, current, cfg):
         state = ("open" if record.ended_at is None else
                  "ended" if record.end_reason in ("client_closed", "upstream_closed", "revoked") else "failed")
         stamp = now()
-        can_read = message_actor(record) == actor.id
         username = sdk_display_user(record)
-        if record.source == "browser" and (can_read or actor.role == "admin"):
-            username = db.scalar(select(User.username).where(User.id == message_actor(record)))
+        if record.source == "browser":
+            username = db.scalar(select(User.username).where(
+                User.id == message_actor(record), User.issuer == actor.issuer))
         return SessionDetail(id=record.id, app_id=record.app_id, app_name=app_name,
                              app_version=record.app_version, model=record.model, user_username=username,
                              active=not record.ended_at and bool(record.lease_until and record.lease_until > stamp),
                              duration_seconds=max(0, int(((record.ended_at or stamp)-record.started_at).total_seconds())),
                              end_reason=record.end_reason, parameters=record.connection_parameters,
-                             can_read_messages=can_read,
+                             can_read_messages=True,
                              source=record.source, status=state, started_at=record.started_at,
                              ready_at=record.ready_at, ended_at=record.ended_at)
 
@@ -246,8 +246,6 @@ def performance_router(database, current, cfg):
     def messages(session_id: str, response: Response, actor: User = Depends(current),
                  db: Session = Depends(database), page: int = Query(1, ge=1, le=1000000)) -> MessagePage:
         record = platform_trace_session(db, actor, session_id)
-        if message_actor(record) != actor.id:
-            raise HTTPException(403, "session_owner_required")
         response.headers["Cache-Control"] = "private, no-store"
         table = RealtimeSharedMessage if message_actor(record) != record.user_id else RealtimeMessage
         scope = table.session_id == record.id
@@ -257,7 +255,12 @@ def performance_router(database, current, cfg):
         speech_ids = set(db.scalars(select(RealtimeResponse.id).where(
             RealtimeResponse.session_id == record.id, RealtimeResponse.origin == "speech",
             RealtimeResponse.id.in_([item.id for item in items if item.role == "assistant"]))))
-        return MessagePage(total=total, items=history_messages(items, speech_ids))
+        result = MessagePage(total=total, items=history_messages(items, speech_ids))
+        if items and message_actor(record) != actor.id:
+            db.add(Audit(actor_id=actor.id, user_id=record.user_id, action="session.messages.read",
+                         after=record.id, request_id=secrets.token_hex(16)))
+            db.commit()
+        return result
 
     @api.get("/api/me/sessions/{session_id}/stage-io/{request_ref}/{stage_id}")
     def stage_io(session_id: str, response: Response,
@@ -265,8 +268,6 @@ def performance_router(database, current, cfg):
                  stage_id: str = Path(pattern=r"^(?:[0-9]|[12][0-9]|3[01])$"),
                  actor: User = Depends(current), db: Session = Depends(database)) -> StageIOView:
         record = platform_trace_session(db, actor, session_id)
-        if message_actor(record) != actor.id:
-            raise HTTPException(403, "session_owner_required")
         response.headers["Cache-Control"] = "private, no-store"
         row = db.get(RealtimeStageIO, (record.id, request_ref, stage_id))
         if row is None:
@@ -274,7 +275,7 @@ def performance_router(database, current, cfg):
         view = StageIOView.model_validate(read_stage_io(cfg, actor.issuer, row))
         if view.status != "unavailable":
             # Only identifiers and actor, never the contents, enter the audit.
-            db.add(Audit(actor_id=actor.id, user_id=actor.id, action="stage_io.read",
+            db.add(Audit(actor_id=actor.id, user_id=record.user_id, action="stage_io.read",
                          after=f"{record.id}/{request_ref}/{stage_id}", request_id=secrets.token_hex(16)))
             db.commit()
         return view
@@ -284,15 +285,13 @@ def performance_router(database, current, cfg):
                 request_id: str = Path(pattern=r"^[0-9a-f]{32}$"),
                 actor: User = Depends(current), db: Session = Depends(database)) -> ToolIOView:
         record = platform_trace_session(db, actor, session_id)
-        if message_actor(record) != actor.id:
-            raise HTTPException(403, "session_owner_required")
         response.headers["Cache-Control"] = "private, no-store"
         row = db.get(RealtimeToolIO, (record.id, request_id))
         if row is None:
             return ToolIOView(status="unavailable", fields=[])
         view = ToolIOView.model_validate(read_tool_io(cfg, actor.issuer, row))
         if view.status != "unavailable":
-            db.add(Audit(actor_id=actor.id, user_id=actor.id, action="tool_io.read",
+            db.add(Audit(actor_id=actor.id, user_id=record.user_id, action="tool_io.read",
                          after=f"{record.id}/{request_id}", request_id=secrets.token_hex(16)))
             db.commit()
         return view
@@ -334,13 +333,15 @@ def performance_router(database, current, cfg):
             .order_by(RealtimeMcpCall.started_at, RealtimeMcpCall.id).limit(257)).all()) if record.mcp_trace_enabled and ids else []
         if len(rows) > 64 or len(calls) > 256:
             return HistoryRound(group_id=group_id, complete=False, responses=[], messages=[], calls=[])
-        messages = []
-        if message_actor(record) == actor.id:
-            table = RealtimeSharedMessage if message_actor(record) != record.user_id else RealtimeMessage
-            keys = [*ids, *([input_ref] if input_ref else [response_ref])]
-            messages = list(db.scalars(select(table).where(table.session_id == record.id, table.id.in_(keys))
-                .order_by(table.observed_at, table.id)).all())
-            messages = history_messages(messages, {row.id for row in rows if row.origin == "speech"})
+        table = RealtimeSharedMessage if message_actor(record) != record.user_id else RealtimeMessage
+        keys = [*ids, *([input_ref] if input_ref else [response_ref])]
+        messages = list(db.scalars(select(table).where(table.session_id == record.id, table.id.in_(keys))
+            .order_by(table.observed_at, table.id)).all())
+        messages = history_messages(messages, {row.id for row in rows if row.origin == "speech"})
+        if messages and message_actor(record) != actor.id:
+            db.add(Audit(actor_id=actor.id, user_id=record.user_id, action="session.history.read",
+                         after=record.id, request_id=secrets.token_hex(16)))
+            db.commit()
         # A historical message-only orphan remains a message-only group.
         if not rows and not input_ref:
             group_id = "message:" + response_ref

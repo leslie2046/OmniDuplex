@@ -13,7 +13,7 @@ from time import monotonic
 from uuid import uuid4
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .access import now
 from .api_binding import resolve
@@ -58,7 +58,7 @@ def routes(engine, cfg, grant):
              .where(Application.id == grant.app_id, Application.version == grant.version,
                     Application.model == grant.model, Application.enabled,
                     User.id == grant.user_id, User.issuer == cfg.oidc_issuer,
-                    User.status == "active", McpServer.issuer == User.issuer,
+                    McpServer.issuer == User.issuer,
                     McpServer.enabled, McpTool.enabled))
     if grant.key_id:
         query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
@@ -66,8 +66,11 @@ def routes(engine, cfg, grant):
             ApiKey.generation == grant.key_generation,
             or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
     elif grant.session_digest:
-        query = query.join(LoginSession, LoginSession.user_id == User.id).where(
-            LoginSession.digest == grant.session_digest, LoginSession.expires > now())
+        actor = aliased(User)
+        query = query.join(LoginSession, LoginSession.digest == grant.session_digest).join(
+            actor, LoginSession.user_id == actor.id).where(
+            LoginSession.expires > now(), actor.id == (getattr(grant, "browser_user_id", None) or grant.user_id),
+            actor.issuer == cfg.oidc_issuer, actor.status == "active")
     else:
         return {}
     result = {}

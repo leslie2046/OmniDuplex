@@ -98,7 +98,7 @@ def test_strict_shape_redaction_byte_bound_and_partial():
     assert project(sample(stage="0", fields=[{"label": "输入", "value": "[音频]"}])) is not None
 
 
-def test_private_storage_owner_permissions_retention_and_encryption(setup):
+def test_storage_issuer_permissions_retention_and_encryption(setup):
     admin = signin(setup, "owner")
     member = signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
@@ -114,20 +114,20 @@ def test_private_storage_owner_permissions_retention_and_encryption(setup):
         row = prepared("ses_private", sample())
         persist(engine, setup, "ses_private", [row])
         url = f"/api/me/sessions/ses_private/stage-io/{row[0]}/2"
-        # Shared application owner/admin can see timing, not member's private input.
+        # Same-issuer active users may inspect recorded Stage IO.
         assert admin.get("/api/me/sessions/ses_private/responses").is_success
-        assert admin.get(url).status_code == 403
+        assert admin.get(url).status_code == 200
         output = member.get(url)
         assert output.status_code == 200 and output.headers["cache-control"] == "no-store"
         assert output.json()["fields"][0]["value"] == "系统提示词测试"
-        assert member.get(url.replace("ses_private", "ses_other")).status_code == 403
+        assert member.get(url.replace("ses_private", "ses_other")).json() == {"status":"unavailable","fields":[]}
         assert member.get(url.replace(row[0], "b"*64)).json() == {"status": "unavailable", "fields": []}
         with Session(engine) as db:
             saved = db.get(RealtimeStageIO, ("ses_private", row[0], "2"))
             assert saved.ciphertext.startswith("v1:") and "真实输出" not in saved.ciphertext
             events = db.scalars(select(Audit).where(Audit.action == "stage_io.read")).all()
-            assert len(events) == 1 and "真实输出" not in events[0].after
-            assert events[0].actor_id == member_id
+            assert len(events) == 2 and all("真实输出" not in e.after for e in events)
+            assert {e.actor_id for e in events} == {owner_id, member_id}
         # Stage content must never appear in ordinary performance or message routes.
         assert "系统提示词测试" not in member.get("/api/me/sessions/ses_private/responses").text
         assert "系统提示词测试" not in member.get("/api/me/sessions/ses_private/messages").text

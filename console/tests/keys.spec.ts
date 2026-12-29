@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 
 for(const role of ['user','admin']){
-  test('本人应用密钥筛选、详情与键盘返回 · '+role,async({page})=>{
-    const app={id:'local',name:'测试应用',enabled:true,model:'cascade',version:1}
+  test('同域共享应用密钥筛选、详情与键盘返回 · '+role,async({page})=>{
+    const app={id:'local',name:'测试应用',owner_id:42,creator:'共享应用创建者',enabled:true,model:'cascade',version:1}
     const date='2026-11-03T03:00:00Z'
     const key={id:'first',name:'生产环境',prefix:'od_sk_demoA',status:'active',
       created_at:date,expires_at:null,revoked_at:null,last_used_at:null}
@@ -47,8 +47,8 @@ for(const role of ['user','admin']){
 }
 
 
-test('API Key 无复制和重置入口，只显示一次完整值；停用、重新启用和删除仍有效',async({page})=>{
-  const app={id:'local',name:'应用',enabled:true,model:'cascade',version:1}
+test('非创建者 API Key 无复制和重置入口，只显示一次完整值；停用、重新启用和删除仍有效',async({page})=>{
+  const app={id:'local',name:'应用',owner_id:2,creator:'林舟',enabled:true,model:'cascade',version:1}
   const original={id:'k1',name:'生产',prefix:'od_sk_example',status:'active',created_at:'2026-01-01T00:00:00Z'}
   const full='od_demo_SYNTHETIC_NOT_A_VALID_KEY_ONLY_FOR_TEST'
   const issued={...original,id:'k2',name:'只显示一次',prefix:'od_demo_SYNTHETIC'}

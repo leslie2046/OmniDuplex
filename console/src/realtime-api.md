@@ -32,7 +32,7 @@ Authorization: Bearer <APP_API_KEY>
 <!-- 快速开始 auth -->
 ## 连接与鉴权
 
-在「应用 → 快速接入」确认接入地址和推理模式。使用受信任的 WSS 地址传输密钥。由应用所有者在「API 密钥」创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。
+在「应用 → 快速接入」确认接入地址和推理模式。使用受信任的 WSS 地址传输密钥。由当前登录域的已启用用户在「API 密钥」为应用创建并妥善保存密钥，完整值只显示一次。用服务端 WebSocket 客户端发起握手。
 
 ```http WebSocket 握手
 wss://console.example.com/v1/realtime?model=cascade&protocol=od-v2

@@ -5,8 +5,8 @@ const b={id:'app_sdk',name:'SDK 应用',owner:'同域成员',owned:false}
 const catalog=[{id:a.id,name:a.name},{id:b.id,name:b.name}]
 const stamp=new Date().toISOString()
 const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_id:app.id,app_name:app.name,
-  user_id:app.owned?1:role==='admin'?27:null,owner:app.owner,owned:app.owned,
-  user_username:app.owned?'demo':null,
+  user_id:app.owned?1:27,owner:app.owner,owned:app.owned,
+  user_username:app.owned?'demo':'同域成员',
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
@@ -18,7 +18,7 @@ async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[78
     calls++
     const p=new URL(r.request().url()).searchParams
     next=p
-    const apps=empty?[]:role==='admin'?[a,b]:[a]
+    const apps=empty?[]:[a,b]
     const app=p.get('app_id'), term=p.get('q')?.trim()
     const rows=[a,b].filter(x=>!term||x.name.includes(term)).map(x=>row(x,role))
     return r.fulfill({json:{session_history_scope:"issuer",platform_apps:catalog,apps,start:stamp.slice(0,10),end:stamp.slice(0,10),
@@ -49,7 +49,7 @@ for(const role of ['admin','user'] as const)test('平台汇总和明细共享同
   await expect(records).toBeVisible()
   await expect(records.getByRole('combobox')).toHaveCount(0)
   await expect(records.getByRole('columnheader')).toHaveText(['会话 ID','应用','用户','状态','开始时间','结束时间','操作'])
-  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(2)).toHaveText('—')
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(2)).toHaveText('同域成员')
   await expect(records.getByRole('row').filter({hasText:'浏览器应用'}).getByRole('cell').nth(2)).toHaveText('demo')
   const local=new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,19).replace('T',' ')
   await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(5)).toHaveText(local)

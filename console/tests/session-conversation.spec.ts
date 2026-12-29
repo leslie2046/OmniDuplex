@@ -161,7 +161,7 @@ test('同一输入的多个响应不重复用户气泡，分页后按 ID 绑定�
   await expect(chat.locator('.historyResponse').getByText('find_bikes')).toHaveCount(0)
 })
 
-test('只读追踪不请求他人正文，保留性能入口和键盘焦点',async({page})=>{
+test('服务端明确限制正文时不请求正文，保留性能入口及键盘焦点',async({page})=>{
   await fixture(page)
   const reads:string[]=[]
   page.on('request',request=>{if(request.url().includes('/messages?'))reads.push(request.url())})
