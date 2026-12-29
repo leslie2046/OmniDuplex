@@ -75,7 +75,7 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
     <div className="tools">{profile.features.map(f=><Tag key={f}>{f}</Tag>)}</div>
     {!fields.length&&!thinking.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
       <Row key={name} title={spec.rules[name]?.label??name} hint={(stage==="asr"||stage==="judge")?"配置参考 "+value:"默认值 "+value}><Tag>只读</Tag></Row>
-    ):!fields.length&&!thinking.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
+    ):!fields.length&&!thinking.length?null:<>
       <div className="cfgScroll"><small>关闭开关时沿用服务默认值。</small>
       {fields.map(({name,key,rule:r,configured})=>{
         const v=values[key]
@@ -243,7 +243,6 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   return <section className="panel cfgPipeline" onKeyDown={e=>{if(e.key==='Escape')setOpen(undefined)}}>
     <h2>流水线模型</h2>
     {stages.filter(stage=>stage!=='judge'||app.model!=='aura').map(stageRow)}
-    {api&&draft.asr_model_id&&<Notice>{asrs.data?.find(m=>m.id===draft.asr_model_id)?.profile?.model_properties?.asr_mode==="streaming"?"流式 ASR 在发声期间持续发送音频，Head 判停后完成本轮识别；失败不会回退到本地。":"远程 ASR 会向供应商发送整段语音，失败不会回退到本地。"}</Notice>}
     {api&&(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{if(llms.isError)void llms.refetch();if(asrs.isError)void asrs.refetch()}}>重试</Button>}/>}
     {api&&llms.isSuccess&&draft.provider_model_id&&!llmChoice&&<Notice>原绑定已不可用，请重新选择。</Notice>}
   </section>
@@ -415,7 +414,6 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
       {number('max_tool_rounds','最大调用轮数',1,5)}
       {number('tool_result_timeout_s','结果等待（秒）',1,120)}
       <Button type="link" onClick={()=>edit({max_tool_rounds:null,tool_result_timeout_s:null})}>恢复默认值</Button>
-      <Notice>模型按需调用已授权工具。客户端 Function 仍由客户端注册与执行。</Notice>
     </section></div>
   }
   const failure=defaults.isError||tab==='model'&&catalog.isError||tab==='tools'&&grants.isError

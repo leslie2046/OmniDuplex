@@ -41,9 +41,7 @@ function AsrChoice({value,onChange,models,local}:{local?:string;value:string;onC
   if(value&&!options.some(o=>o.value===value))options.push({value,label:'当前绑定不可用（请选择可用模型）'})
   return <><label>语音识别（ASR）<Select aria-label="语音识别（ASR）" value={value} options={options}
     loading={models.isFetching} onChange={onChange}/></label>
-    {models.isError&&<Alert type="error" message="ASR 模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>}
-    {value?<Notice>{models.data?.find(m=>m.id===value)?.profile?.model_properties?.asr_mode==="streaming"?"选择流式 ASR 会在发声期间持续发送音频，Head 判停后完成识别；失败不会自动回退。":"选择远程 ASR 会将提交的语音发送给该供应商。当前为整段转录；失败不会自动回退到本地 ASR。"}</Notice>:
-      <Notice>默认使用本地 ASR，保持原有语音识别路径。</Notice>}</>
+    {models.isError&&<Alert type="error" message="ASR 模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>}</>
 }
 function refreshProviderReferences(){
   void queries.invalidateQueries({queryKey:['providers']})
@@ -297,10 +295,10 @@ export default function Apps({session,route}:{session:Session;route:string}){
         <label>应用名称<Input required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:<Notice>{model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
+        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:model==='aura'?null:<Notice>端到端模式由独立实例提供，实时网关暂未开放。</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
-      </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
+      </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div></section></div></>:
     !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appListState">
       <span className="appListStateIcon"><Icon name="Blocks" size={24}/></span><h2>创建第一个应用</h2>
       <p>选择推理服务后，就可以调试对话并创建应用密钥。</p>
