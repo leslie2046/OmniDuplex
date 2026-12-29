@@ -14,6 +14,31 @@ except ImportError:
 YES_PROMPT = "请只回答两个汉字：你好。"
 NO_PROMPT = "嗯嗯，我在听。"
 OLD_PROMPT = "请朗读一到十的中文数字，逐个读，不要解释。"
+CONTROLS = ((False, True), (False, False), (True, True), (True, False))
+DECISIONS = frozenset(("text_judging", "text_released", "text_listen", "text_interrupt",
+                       "text_fallback", "text_cancelled"))
+
+
+def control_label(overlap, positive):
+    return ("overlap" if overlap else "idle") + ("_yes" if positive else "_no")
+
+
+def observe(record, event, phase):
+    """Bounded fixed counts only; observation never grants protocol success."""
+    kind = event.get("type")
+    cleanup = phase == "session_close"
+    if kind == "overlap.decision":
+        reason = event.get("reason")
+        label = reason if isinstance(reason, str) and reason in DECISIONS else "other"
+        counts = record["cleanup_decisions" if cleanup else "decisions"]
+        counts[label] = counts.get(label, 0) + 1
+    elif cleanup and isinstance(kind, str) and kind.startswith("response."):
+        record["cleanup_response_events"] += 1
+
+
+def step(session, record, phase):
+    record["phase"] = phase
+    session.phase = "judge_" + phase
 
 
 def config():
@@ -103,15 +128,21 @@ def require_text_only(e, require):
             "judge_text_unexpected_audio_input")
 
 
-async def run_control(session, require, *, overlap, positive):
-    label = ("overlap" if overlap else "idle") + ("_yes" if positive else "_no")
+async def run_control(session, require, *, overlap, positive, record):
+    label = control_label(overlap, positive)
+    session.judge_observation = lambda event, phase: observe(record, event, phase)
+    step(session, record, "readback")
     confirmed(session, require)
     old, old_input, decision, new = None, None, None, None
     if overlap:
+        step(session, record, "seed_submit")
         old_input = TextDecision(await send_text(session, OLD_PROMPT), None, require)
         old = OldResponse(session, require, old_input.iid)
+        step(session, record, "seed_generation")
     else:
+        step(session, record, "stimulus_submit")
         decision = TextDecision(await send_text(session, YES_PROMPT if positive else NO_PROMPT), None, require)
+        step(session, record, "await_final_decision")
     old_pcm_at_decision = None
     while True:
         e = await session.receive()
@@ -119,6 +150,7 @@ async def run_control(session, require, *, overlap, positive):
         kind = e["type"]
         if decision and decision.event(e):
             if decision.ignored:
+                step(session, record, "verify_ignored")
                 require(not positive and new is None, "judge_expected_reply")
                 # Definitive NO, not a timeout or generic listen notification.
                 if old:
@@ -127,6 +159,7 @@ async def run_control(session, require, *, overlap, positive):
                 else:
                     break
             if decision.released:
+                step(session, record, "verify_reply")
                 require(positive, "judge_expected_ignore")
             continue
         if old_input and not old_input.released and old_input.event(e):
@@ -143,8 +176,10 @@ async def run_control(session, require, *, overlap, positive):
             require(old_input.released, "judge_seed_not_released")
             if await old.event(e):
                 if decision is None and old.audio_bytes and old.nonzero_audio and old.transcript and not old.done:
+                    step(session, record, "stimulus_submit")
                     decision = TextDecision(await send_text(session, YES_PROMPT if positive else NO_PROMPT),
                                             old.rid, require)
+                    step(session, record, "await_final_decision")
                 if old.done:
                     old.record()
                     require(decision is not None, "judge_overlap_not_observed", blocked=True)
@@ -177,6 +212,7 @@ async def run_control(session, require, *, overlap, positive):
     # NO is a public, associated terminal decision, not a missing response.
     require((positive and new is not None and new.done and decision.done)
             or (not positive and decision.ignored), "judge_final_effect_missing")
+    step(session, record, "quiet_tail")
     try:
         async with asyncio.timeout(.55):
             while True:
@@ -187,6 +223,7 @@ async def run_control(session, require, *, overlap, positive):
                         "judge_late_or_extra_event")
     except TimeoutError:
         pass
+    step(session, record, "verified")
     session.ev.checks[label] = {"final_decision": "reply" if positive else "ignore",
                                "old_stream_cancelled": bool(old and old.status=="cancelled"),
                                "old_stream_completed": bool(old and old.status=="completed"),
@@ -196,6 +233,23 @@ async def run_control(session, require, *, overlap, positive):
 async def run_case(runner, ev, require):
     key = runner.voice_keys.get("streaming")
     require(bool(key), "judge_api_key_required", blocked=True)
-    for overlap, positive in ((False, True), (False, False), (True, True), (True, False)):
-        async with runner.session(ev, key=key, session_config=config(), expected_modalities=["audio"]) as session:
-            await run_control(session, require, overlap=overlap, positive=positive)
+    records = {control_label(overlap, positive): {
+        "status":"NOT_RUN", "phase":"not_started", "decisions":{},
+        "cleanup_decisions":{}, "cleanup_response_events":0,
+    } for overlap, positive in CONTROLS}
+    ev.checks["judge_controls"] = records
+    for overlap, positive in CONTROLS:
+        record = records[control_label(overlap, positive)]
+        record.update(status="RUNNING", phase="admission")
+        try:
+            async with runner.session(ev, key=key, session_config=config(), expected_modalities=["audio"]) as session:
+                await run_control(session, require, overlap=overlap, positive=positive, record=record)
+                record["phase"] = "closing"
+            record.update(status="PASS", phase="closed")
+        except BaseException as exc:
+            # Report status is observational; the original error propagates
+            # unchanged to the existing case classifier.
+            blocked = getattr(exc, "blocked", None)
+            record["status"] = ("BLOCKED" if blocked is True else
+                                "FAIL" if blocked is False else "INCOMPLETE")
+            raise

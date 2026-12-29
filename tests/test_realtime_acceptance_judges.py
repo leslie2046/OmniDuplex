@@ -72,6 +72,17 @@ class Fixture:
                             for e in old[6:]:
                                 await send(e)
                     elif text==judges.YES_PROMPT:
+                        if self.fault=="fallback_idle_yes":
+                            await decision("text_fallback",iid,rid)
+                            # Reproduce the deployed fallback release racing
+                            # the runner's graceful session cleanup.
+                            await decision("text_released",iid,rid)
+                            for e in voice_events("PRIVATE_FALLBACK_REPLY",sid+"-fallback")[:4]:
+                                await send(e)
+                            continue
+                        if self.fault=="unknown_reason":
+                            await decision("PRIVATE_ARBITRARY_REASON",iid,rid)
+                            continue
                         if self.fault=="false_ignore":
                             await decision("text_listen",iid,rid)
                             continue
@@ -105,6 +116,8 @@ class JudgesTests(unittest.IsolatedAsyncioTestCase):
             ("readback","BLOCKED","semantic_interrupt_unconfirmed"),
             ("missing_judge","FAIL","judge_decision_order"),
             ("fallback","BLOCKED","judge_final_decision_unconfirmed"),
+            ("fallback_idle_yes","BLOCKED","judge_final_decision_unconfirmed"),
+            ("unknown_reason","FAIL","judge_unexpected_text_decision"),
             ("foreign","FAIL","judge_foreign_decision"),
             ("false_ignore","FAIL","judge_expected_reply"),
             ("wrong_cancel","FAIL","judge_old_not_semantically_cancelled"),
@@ -125,9 +138,23 @@ class JudgesTests(unittest.IsolatedAsyncioTestCase):
                 if fault is None:
                     self.assertEqual(result["attempts"]["input_turns"],6)
                     self.assertEqual(result["attempts"]["graceful_close_acks"],4)
-                    self.assertEqual(len(result["checks"]),4)
+                    self.assertEqual(len(result["checks"]["judge_controls"]),4)
+                    self.assertTrue(all(r["status"]=="PASS" for r in result["checks"]["judge_controls"].values()))
                 if fault=="readback":
                     self.assertEqual(fixture.creates,0)
+                if fault=="fallback_idle_yes":
+                    records = result["checks"]["judge_controls"]
+                    self.assertEqual(records["idle_yes"]["status"],"BLOCKED")
+                    self.assertEqual(records["idle_yes"]["phase"],"await_final_decision")
+                    self.assertEqual(records["idle_yes"]["decisions"],{"text_judging":1,"text_fallback":1})
+                    self.assertEqual(records["idle_yes"]["cleanup_decisions"],{"text_released":1})
+                    self.assertGreater(records["idle_yes"]["cleanup_response_events"],0)
+                    self.assertTrue(result["checks"]["cleanup_late_response_observed"])
+                    self.assertTrue(all(records[key]["status"]=="NOT_RUN" for key in ("idle_no","overlap_yes","overlap_no")))
+                    self.assertNotIn("PRIVATE_FALLBACK_REPLY",json.dumps(result))
+                if fault=="unknown_reason":
+                    self.assertEqual(result["checks"]["judge_controls"]["idle_yes"]["decisions"].get("other"),1)
+                    self.assertNotIn("PRIVATE_ARBITRARY_REASON",json.dumps(result))
 
     def test_plan_and_disjoint_offline_coverage(self):
         args=runner.parser().parse_args(["--suite","judge","--mode","staging",
@@ -138,6 +165,11 @@ class JudgesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["selected_offline_cases"],["J01","J02","J03"])
         self.assertTrue(all(n for _,n in offline.GROUPS.values()))
         self.assertNotIn("J01",runner.CASES)
+        args=runner.parser().parse_args(["--suite","judge-text","--mode","staging",
+                                       "--max-turns","auto","--max-connections","auto","--dry-run"])
+        cases, turns, conns=runner.prepare(args)
+        self.assertEqual((cases,turns,conns),(("J04",),6,4))
+        self.assertEqual(runner.report_base(args,cases,turns,conns)["selected_offline_cases"],[])
 
 
 if __name__ == "__main__":

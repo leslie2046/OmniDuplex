@@ -130,9 +130,9 @@ class TextOverlap:
             verdict = judge_verdict(r.plugin.semantic_judge_text(output), yes_label=yes, no_label=no)
         except Exception as exc:
             log.warning("text overlap judge fallback exception_class=%s", type(exc).__name__)
-        self.bridge.post_text(turn, verdict)
+        self.bridge.post_text(turn, verdict, probe_finished_at=monotonic())
 
-    async def decide(self, turn, verdict):
+    async def decide(self, turn, verdict, *, probe_finished_at=None):
         if self.pending is not turn:
             return
         self.task = None
@@ -140,9 +140,27 @@ class TextOverlap:
         if self.r.run.closing or self.r.session.pending_user_source_ids() != turn.sources:
             return
         current = self.bridge.response_id()
-        if (turn.owner != self.bridge.owner() or current not in (None, turn.response_id)
-                or monotonic() >= turn.deadline
-                or (verdict is not Verdict.YES and verdict is not Verdict.NO)):
+        # Preserve the existing ordered fallback predicates. Emit one fixed
+        # classification only when a fallback is actually published; no
+        # prompt, verdict text, item ID, or new wire fields.
+        now = monotonic()
+        cause = None
+        if turn.owner != self.bridge.owner():
+            cause = "owner_changed"
+        elif current not in (None, turn.response_id):
+            cause = "response_changed"
+        elif now >= turn.deadline:
+            cause = "deadline_expired"
+        elif verdict is not Verdict.YES and verdict is not Verdict.NO:
+            cause = "unknown_verdict"
+        if cause is not None:
+            remaining = turn.deadline - now
+            bucket = ("expired" if remaining <= 0 else
+                      "remaining_le_500ms" if remaining <= .5 else "remaining_gt_500ms")
+            probe_budget = ("unknown" if probe_finished_at is None else
+                            "expired" if probe_finished_at >= turn.deadline else "within")
+            log.warning("text overlap judge fallback cause=%s budget=%s probe_budget=%s",
+                        cause, bucket, probe_budget)
             self._notify(turn, "fallback")
             return
         if verdict is Verdict.NO:
