@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, aliased
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
 from .apps import router, revoke_owner_keys
 from .config import Settings
+from .logging_filters import configure_connection_logging
 from .dashboard import dashboard_router
 from .performance_api import performance_router
 from .platform import effective, platform_router
@@ -100,6 +101,7 @@ class Event(BaseModel):
 
 
 def create_app(settings: Settings | None = None, *, transport=None):
+    configure_connection_logging()
     cfg = settings or Settings()
     engine = create_engine(cfg.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True)
 

@@ -55,7 +55,7 @@ class HotPathTests(unittest.IsolatedAsyncioTestCase):
         a,b=GatewayHotPath(True),GatewayHotPath(True)
         with patch.object(gateway_hotpath,"WINDOW_NS",20_000_000), \
              patch.object(gateway_hotpath,"INTERVAL",.005):
-            with self.assertLogs("uvicorn.error",logging.INFO) as logs:
+            with self.assertLogs("uvicorn.error",logging.DEBUG) as logs:
                 a.start();b.start()
                 sampler=a.sampler
                 gateway_hotpath.record_resolver(sampler, {
@@ -234,7 +234,7 @@ class HotPathTests(unittest.IsolatedAsyncioTestCase):
         return [x for x in visible if not x["type"].startswith("console.performance.")],audio
 
     async def test_actual_relay_same_wire_opt_in_and_audio_decode(self):
-        with self.assertLogs("uvicorn.error",logging.INFO) as logs:
+        with self.assertLogs("uvicorn.error",logging.DEBUG) as logs:
             enabled,audio=await self.exercise_relay(True)
         lines=[line.split("Gateway hotpath timing ",1)[1] for line in logs.output if "Gateway hotpath timing " in line]
         self.assertEqual(len(lines),1)
@@ -253,10 +253,26 @@ class HotPathTests(unittest.IsolatedAsyncioTestCase):
         with self.assertNoLogs("uvicorn.error",logging.INFO):
             disabled,_=await self.exercise_relay(False)
         self.assertEqual(enabled,disabled)
+        with self.assertLogs("uvicorn.error",logging.INFO) as compact_logs:
+            compact_visible,_=await self.exercise_relay(True)
+        compact_lines=[line.split("Gateway hotpath timing ",1)[1] for line in compact_logs.output
+                       if "Gateway hotpath timing " in line]
+        self.assertEqual(len(compact_lines),1)
+        compact=json.loads(compact_lines[0])
+        self.assertEqual(compact["version"],4)
+        self.assertEqual(compact["detail"],"compact")
+        self.assertEqual(compact["counts"]["upload_audio"],1)
+        self.assertEqual(compact["counts"]["download_audio"],1)
+        self.assertNotIn("sync",compact)
+        self.assertIn("trace_persist_run",compact["await"])
+        self.assertLess(len(compact_lines[0]),len(lines[0]))
+        self.assertEqual(compact_visible,enabled)
+        for text in ("PRIVATE_SESSION","PRIVATE_APP","PRIVATE_KEY","PRIVATE_ROUTE","PRIVATE_RESPONSE",audio):
+            self.assertNotIn(text,compact_lines[0])
         self.assertFalse(gateway_hotpath._loops)
 
     async def test_authorization_summary_aggregates_without_session_identity(self):
-        with self.assertLogs("uvicorn.error",logging.INFO) as logs:
+        with self.assertLogs("uvicorn.error",logging.DEBUG) as logs:
             await self.exercise_relay(True,monitor=True)
         hot=[json.loads(x.split("Gateway hotpath timing ",1)[1]) for x in logs.output if "Gateway hotpath timing " in x]
         auth=[json.loads(x.split("API TTS gateway authorization timing ",1)[1]) for x in logs.output

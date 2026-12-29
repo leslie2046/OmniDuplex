@@ -44,7 +44,7 @@ class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
               patch.object(gateway, "still_authorized", side_effect=[True, False]) as check,
               patch.object(gateway, "CHECK_INTERVAL", 0.005),
               patch.object(gateway, "RENEW_SECONDS", 60),
-              self.assertLogs("uvicorn.error", "INFO") as capture):
+              self.assertLogs("uvicorn.error", "DEBUG") as capture):
             result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant,
                 WireProfile(frozenset({"performance"}) if diagnostics else frozenset())), 2)
         self.assertEqual(result, ("revoked", 1008))
