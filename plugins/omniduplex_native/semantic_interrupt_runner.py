@@ -69,8 +69,10 @@ class RunnerSemanticInterrupt:
     def semantic_enabled(self):
         return self.r.session.runtime_config.get(RUNTIME) is True
 
-    def post_text(self, turn, verdict):
-        self._post("semantic_text_verdict", {"turn": turn, "verdict": verdict})
+    def post_text(self, turn, verdict, *, probe_finished_at):
+        # Private monotonic clock used only for bounded fallback diagnostics.
+        self._post("semantic_text_verdict", {"turn": turn, "verdict": verdict,
+                                             "probe_finished_at": probe_finished_at})
 
     def owner(self):
         return Owner(self.r.session.epoch, self.r.session.config_revision)

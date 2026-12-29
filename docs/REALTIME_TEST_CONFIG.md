@@ -187,3 +187,21 @@ OD_ACCEPTANCE_SUITE=judge OD_ACCEPTANCE_MAX_TURNS=10 OD_ACCEPTANCE_MAX_CONNECTIO
 ```
 
 可直接将这三个设置写入 .env.test，随后只运行原命令。仍须原有 OD_TEST_RUN=1、OD_TEST_CONFIRM_TARGET=1。先使用 OD_TEST_RUN=0 查看计划。推荐每用例60秒、全局300秒；若原文件配置了更低超时，需显式调整。J04 是公开文字判定事件和实际输出生命周期：空闲 YES/NO，旧有声生成中的 YES/NO。V04 保留流式语音正/负对照及原严格断言。真实模型对指定语句的判断可能与预期不同，这属于现场不通过/证据不足，不能靠离线 PASS、重复请求或放宽条件掩盖。J04 若旧生成过快结束，不能声称验证了重叠；必要时用既有受控环境另验证，不自动重试。批处理/流式音频最终私有 RJ、文本无 IJ 调用和 IJ KEEP/WAIT 的实际调用与结果在离线 Native 测试观察，OD-v2 不暴露私有标签；V02 的 batch/streaming ASR 差异仍保留。尚无独立现场 batch RJ 正/负专项；不以 J02 替代部署验证。全验收 all 自动包含 J04 与 J01–J03 离线结果、原 V04；固定预算的用户注意加6轮及4连接或设置 auto。原 Full/Smoke 不变。
+
+### J04 未确认判定排查
+
+J04 任一控制触发 fallback/cancelled 仍然 BLOCKED，后续未运行不能当失败；离线 J01–J03 与真实模型结果分别报告。新版报告的 `checks.judge_controls` 包含 idle_yes、idle_no、overlap_yes、overlap_no 各自状态、阶段、固定类别决策计数及关闭时的决策/响应计数。关闭期间收到 `text_released` 或模型响应不能令 fallback 通过。未运行控制为 NOT_RUN；计数不保留原文、原始 ID、音频或模型内容。
+
+Native Head 的 `text overlap judge fallback cause=<固定原因> budget=<固定区间> probe_budget=<状态>` 每次实际 fallback 最多记一行。原 1s deadline（含 Stage submit、结果、清理及 owner mailbox 消费）不改：
+- `cause=unknown_verdict`：最终标签不明确，或操作异常后没有得到明确标签；原有 exception_class 行可辨异常。不能由此假设实际输出是什么。
+- `cause=deadline_expired`：mailbox 消费时已超时。 `probe_budget=within` 表示 probe 完成早于 deadline、但 mailbox 消费越过它；`probe_budget=expired` 表示 probe 完成时已超时（包括 Stage提交/结果/清理总开销）。两者均不能据此推断具体模型质量。
+- `cause=owner_changed` / `response_changed`：旧所有权或响应已变化，不能对新响应使用陈旧决定。
+- `budget=expired/remaining_le_500ms/remaining_gt_500ms` 仅为 deadline 余量的固定区间；`probe_budget=unknown` 表示未提供探针完成时间（例如立即策略的直接内部调用）。不新增公开事件、不暴露私有标签文本，不重试、不改策略。
+
+只查 J04（避免另外执行 V04），沿用同一 .env.test 及 API staging App 的既有 SDK Key：
+
+```sh
+OD_ACCEPTANCE_SUITE=judge-text OD_ACCEPTANCE_MAX_TURNS=6 OD_ACCEPTANCE_MAX_CONNECTIONS=4 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+```
+
+`judge-text` 仅选择 J04，其他组不运行；先设置 OD_TEST_RUN=0 预览。或者继续使用原 `judge` 套件（J04 BLOCKED 时原有 fail-fast 停止 V04）。实际生成可能计费。升级 Native Head 仅为新增进一步诊断日志；测试脚本的新报告无需服务升级。已有旧日志或旧报告无法反推新增字段。

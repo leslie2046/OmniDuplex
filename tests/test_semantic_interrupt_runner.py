@@ -209,7 +209,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         await text.release()
         self.runner._start_response_from_committed_audio.assert_awaited_once()
 
-    async def judge_text(self, reply, *, stale=False, idle=False, drained=False):
+    async def judge_text(self, reply, *, stale=False, idle=False, drained=False, expired=False, response_changed=False, probe_expired=False):
         text = self.text_fixture("semantic_interrupt")
         if idle:
             self.session.active_response_id = None
@@ -239,7 +239,15 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         if stale:
             self.session.epoch += 1
             self.session.active_response_id = "resp-next"
-        await text.decide(**data)
+        if response_changed:
+            self.session.active_response_id = "resp-next"
+        if expired:
+            if probe_expired:
+                data["probe_finished_at"] = data["turn"].deadline + .005
+            with patch("omniduplex_native.semantic_interrupt_text.monotonic", return_value=data["turn"].deadline + .01):
+                await text.decide(**data)
+        else:
+            await text.decide(**data)
         self.assertFalse(text.ports)
         late = "old.r.auxiliary-semantic-text-" + uuid4().hex
         self.assertTrue(self.bridge.offer_error(late))
@@ -279,16 +287,55 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.runner._start_response_from_committed_audio.assert_not_called()
 
     async def test_text_unknown_or_stale_verdict_cannot_stop_or_discard(self):
-        await self.judge_text("WAIT")
+        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+            await self.judge_text("PRIVATE_RESULT_NOT_A_LABEL")
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("cause=unknown_verdict budget=remaining_", logs.output[0])
+        self.assertNotIn("PRIVATE_RESULT", logs.output[0])
+        self.assertNotIn("下一问", logs.output[0])
         self.assertEqual(self.events[-1]["reason"], "text_fallback")
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.session.reset_unanswered_user_items.assert_not_called()
 
     async def test_text_stale_verdict(self):
-        await self.judge_text("YES", stale=True)
+        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+            await self.judge_text("YES", stale=True)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("cause=owner_changed", logs.output[0])
+        self.assertNotIn("resp-next", logs.output[0])
         self.assertEqual(self.events[-1]["reason"], "text_fallback")
         self.assertEqual(self.session.active_response_id, "resp-next")
         self.session.reset_unanswered_user_items.assert_not_called()
+
+    async def test_text_expired_yes_logs_fallback_not_reply(self):
+        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+            await self.judge_text("YES", expired=True)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("cause=deadline_expired budget=expired probe_budget=within", logs.output[0])
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+        self.runner._start_response_from_committed_audio.assert_not_called()
+        self.session.reset_unanswered_user_items.assert_not_called()
+
+    async def test_text_probe_finished_after_deadline_logs_boundary(self):
+        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+            await self.judge_text("YES", expired=True, probe_expired=True)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("cause=deadline_expired budget=expired probe_budget=expired", logs.output[0])
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+        self.runner._start_response_from_committed_audio.assert_not_called()
+        self.session.reset_unanswered_user_items.assert_not_called()
+
+    async def test_text_response_changed_logs_fallback_not_reply(self):
+        with self.assertLogs("omniduplex_native.semantic_interrupt_text", "WARNING") as logs:
+            await self.judge_text("NO", response_changed=True)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("cause=response_changed", logs.output[0])
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertEqual(self.session.active_response_id, "resp-next")
+        self.session.reset_unanswered_user_items.assert_not_called()
+        self.runner._start_response_from_committed_audio.assert_not_called()
 
     async def test_text_pinned_create_during_playback_and_idle(self):
         import ast

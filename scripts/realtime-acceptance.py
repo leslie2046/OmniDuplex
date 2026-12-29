@@ -126,6 +126,7 @@ SUITES = {
     "fault": ("R01",),
     "interrupt": ("V04",),
     "judge": ("J04", "V04"),
+    "judge-text": ("J04",),
     "judge-offline": (),
     "playback": ("V05",),
     # Keep the historic ten-case Full stable; All adds the independently
@@ -843,6 +844,7 @@ class Session:
         self.phase = "session_update"
         self.policy_closed = False
         self.strict_cancel_tail = False
+        self.judge_observation = None
 
     async def send(self, kind, **fields):
         raw=json.dumps({"type":kind,"event_id":secrets.token_hex(12),**fields},
@@ -856,6 +858,8 @@ class Session:
         require(self.events <= MAX_EVENTS, "event_budget_exhausted")
         kind = event["type"]
         self.ev.events[kind if kind in SAFE_TYPES else "other"] += 1
+        if self.judge_observation is not None:
+            self.judge_observation(event, self.phase)
         require(kind not in RETIRED_TYPES, "retired_protocol_event")
         require(kind != "rate_limits.updated" or event.get("rate_limits") != [], "empty_rate_limit_event")
         if kind.startswith("console.performance."):
@@ -1266,7 +1270,7 @@ def prepare(args):
     cases = tuple(args.case) if args.case else SUITES[args.suite]
     require(len(set(cases)) == len(cases), "duplicate_case", blocked=True)
     all_cases = unified_all(args, cases)
-    require(args.suite not in ("judge", "judge-offline") or not args.case, "judge_suite_no_case_override", blocked=True)
+    require(args.suite not in ("judge", "judge-text", "judge-offline") or not args.case, "judge_suite_no_case_override", blocked=True)
     require(args.suite != "all" or all_cases, "unified_suite_no_case_override", blocked=True)
     if all_cases:
         require(args.mode == "staging" or (args.dry_run and not args.mode),
@@ -1302,7 +1306,7 @@ def prepare(args):
     planned_conn = sum(case_connections(c) for c in cases)
     for attr, planned in (("max_turns", planned_turns), ("max_connections", planned_conn)):
         if getattr(args, attr) == "auto":
-            require(all_cases or cases == ("R01",) or args.suite == "judge", "auto_budget_only_unified", blocked=True)
+            require(all_cases or cases == ("R01",) or args.suite in ("judge","judge-text"), "auto_budget_only_unified", blocked=True)
             setattr(args, attr, planned)
     for value, lo, hi in ((args.timeout, 1, 180), (args.global_timeout, 1, 600),
                           (args.release_wait, 0, 10), (args.max_turns, 0, 39 if all_cases else 32),

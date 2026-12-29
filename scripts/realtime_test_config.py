@@ -39,7 +39,7 @@ SUITE_KEYS = {
     "history": (KEYS[0],), "recovery": (KEYS[0],), "interrupt": (KEYS[2],), "playback": (KEYS[1],),
     "protocol": KEYS[:2], "voice": KEYS[1:], "full": KEYS, "all": KEYS + (INTERRUPT_KEY, FAULT_KEY),
     "fault": (FAULT_KEY,),
-    "judge": (KEYS[2],), "judge-offline": (),
+    "judge": (KEYS[2],), "judge-text": (KEYS[2],), "judge-offline": (),
 }
 
 
@@ -235,7 +235,7 @@ def load_config(kind, *, root=ROOT, environ=None):
             keys[R01_FIXTURE_TOKEN] = values.get(R01_FIXTURE_TOKEN,"")
             for reserved in (*KEYS, INTERRUPT_KEY):
                 keys.setdefault(reserved, values.get(reserved,""))
-        if suite == "judge":
+        if suite in ("judge", "judge-text"):
             values.setdefault("OD_ACCEPTANCE_MAX_TURNS","auto")
             values.setdefault("OD_ACCEPTANCE_MAX_CONNECTIONS","auto")
             values.setdefault("OD_ACCEPTANCE_TIMEOUT","60")
