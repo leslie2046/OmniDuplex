@@ -41,13 +41,24 @@ def test_console_api_import_with_only_packaged_plugins(tmp_path):
     cmd = """
 from pathlib import Path
 from app.main import create_app
+from app.model_schema import catalog
 from omniduplex_native import api_tts, api_tts_profile, provider_observation, otel_logs
 assert callable(create_app)
 assert api_tts.ADAPTERS and api_tts_profile.provider_catalog()
+# This is the actual lazy loader invoked by GET /api/me/apps/model-schema.
+models = catalog()
+from omniduplex_native import llm_thinking_profiles
+assert models.providers["deepseek"]["deepseek-flash"].llm_thinking_parameters
+# model_root resolves /srv/console in the real image (Docker RUN checks it).
+# Use the corresponding isolated service directory for the manifest test.
+profiles = llm_thinking_profiles.load_thinking_profiles(Path("app/providers"))
+assert llm_thinking_profiles.validate_overrides(
+    profiles["deepseek", "deepseek-flash"], {"enable_thinking": False}
+) == {"enable_thinking": False}
 assert not otel_logs.enabled()
 import os
 package = Path(os.environ['PYTHONPATH']) / 'omniduplex_native'
-for module in (api_tts, api_tts_profile, provider_observation, otel_logs):
+for module in (api_tts, api_tts_profile, provider_observation, otel_logs, llm_thinking_profiles):
     assert Path(module.__file__).parent == package
 """
     run = subprocess.run([sys.executable, "-s", "-c", cmd], cwd=service,

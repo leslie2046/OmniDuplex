@@ -37,3 +37,4 @@
 !plugins/omniduplex_native/otel_logs.py
 
 !plugins/omniduplex_native/asr_model_profiles.py
+!plugins/omniduplex_native/llm_thinking_profiles.py
