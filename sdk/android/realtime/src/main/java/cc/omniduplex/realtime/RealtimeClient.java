@@ -181,7 +181,7 @@ public final class RealtimeClient implements AutoCloseable {
         final Map<String, StringBuilder> text = new HashMap<>();
         final Set<String> textDone = new HashSet<>(), callIds = new HashSet<>();
         Reply(Output output, boolean ackOnly) { this.output = output; this.ackOnly = ackOnly; }
-        long expectedMs() { return rate > 0 ? Math.round(samples * 1000.0 / rate) : 0L; }
+        long expectedMs() { return rate > 0 ? samples * 1000L / rate : 0L; }
     }
     private static final class Call {
         final String responseId;

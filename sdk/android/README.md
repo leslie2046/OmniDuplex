@@ -219,3 +219,5 @@ onError 给出稳定错误码，不返回握手响应体、异常原文或认证
   只有实际 service capability 确认的路由可用，不宣称完整 OpenAI Realtime 兼容。
 - 本 SDK 包含编译验证的非 UI Java 消费者示例；如果需要独立 Demo App 的交互界面，应先按仓库视觉原型审批
   规则设计审核。上面的非 UI Java 示例可直接用于现有 Android 应用。
+
+播放回执的 played_ms/committed_ms 均为实际累计 PCM 帧换算的整毫秒向下取整（单响应固定采样率）；自定义播放器不得四舍五入或按包分别取整，亦不得将排队时长当作已播放。

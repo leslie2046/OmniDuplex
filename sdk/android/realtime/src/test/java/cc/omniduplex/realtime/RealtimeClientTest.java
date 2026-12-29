@@ -233,6 +233,21 @@ public class RealtimeClientTest {
         assertNotNull(client.sendText("next"));
     }
 
+    @Test public void fractionalPcmAckUsesCumulativeFloor() throws Exception {
+        start(voiceOptions()); confirm(config());
+        created("fractional",json()); audio("fractional",new byte[62]);
+        assertEquals(62,observer.audio.poll(5,TimeUnit.SECONDS).length);
+        audio("fractional",new byte[62]);
+        assertEquals(62,observer.audio.poll(5,TimeUnit.SECONDS).length);
+        assertFalse(client.acknowledgePlayback(new PlaybackProgress("fractional","item_fractional",3)));
+        assertTrue(client.acknowledgePlayback(new PlaybackProgress("fractional","item_fractional",2)));
+        assertEquals(2,peer.take("playback.ack").getLong("committed_ms"));
+        terminal("fractional","completed");
+        assertEquals("fractional:completed",observer.done.poll(5,TimeUnit.SECONDS));
+        playbackReceipt("fractional",2); observer.event("playback.acknowledged");
+        assertNotNull(client.sendText("next"));
+    }
+
     @Test public void speechHasOwnSequenceAndPlaybackCompletion() throws Exception {
         start(voiceOptions()); JSONObject cfg = config().put("omniduplex_speech","incremental"); confirm(cfg);
         String id = client.speak("通知"); assertNotNull(id);

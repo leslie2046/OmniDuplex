@@ -13,12 +13,12 @@ public class AndroidAudioCursorTest {
         assertEquals(4800, cursor.observe(4200, 4800));
     }
 
-    @Test public void roundCumulativeBoundaryNotEachFragment() {
+    @Test public void floorCumulativeBoundaryNotEachFragment() {
         PlaybackHeadCursor cursor = new PlaybackHeadCursor(24000);
-        assertEquals(1, cursor.roundedMs(31));
-        assertEquals(3, cursor.roundedMs(62));
-        assertEquals(4, cursor.roundedMs(93));
+        assertEquals(1, cursor.floorMs(31));
+        assertEquals(2, cursor.floorMs(62));
         assertEquals(3, cursor.floorMs(93));
+        assertEquals(12386, cursor.floorMs(297277));
     }
 
     @Test public void wrapsUnsignedHeadWithoutRegressing() {

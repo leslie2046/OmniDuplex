@@ -133,7 +133,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 全级联（Cascade）的普通文字消息和语音输入遵循同一应用打断策略。发送带唯一 `item.id` 的用户 `conversation.item.create`（内容为 `input_text`），再发送一次 `response.create`。没有正在生成或尚未播完的回复时，语义打断策略仍执行一次最终 RJ，其他策略直接走原文字请求路径。播放期间无需先清空音频、取消回复或伪造播放回执。直接播报仍使用下节的独立协议。
 
-仅文字输入可在允许覆盖的应用首次更新时指定 `input_modalities: ["text"]`，保留 `turn_detection: null`。可沿用应用策略，或在允许覆盖时同次指定 `overlap_policy`。使用语音输出时按实际播放进度发送 `playback.ack`，包括尾包。等待 `session.updated` 确认再发送。仅文字输入配置了明确策略时，网关校验新版 Head 的 `session.text_overlap_policy` 并回显生效的 `session.overlap_policy`。未确认时拒绝建连。语音＋文字输入沿用原有语音策略协商。
+仅文字输入可在允许覆盖的应用首次更新时指定 `input_modalities: ["text"]`，保留 `turn_detection: null`。可沿用应用策略，或在允许覆盖时同次指定 `overlap_policy`。使用语音输出时按实际播放进度发送 `playback.ack`，包括尾包。累计实际 PCM 帧的时长按毫秒向下取整（跨分片保留小数余量，不能逐包取整或四舍五入），与服务端 sent_ms 同口径；禁止上报超过已收到的音频。等待 `session.updated` 确认再发送。仅文字输入配置了明确策略时，网关校验新版 Head 的 `session.text_overlap_policy` 并回显生效的 `session.overlap_policy`。未确认时拒绝建连。语音＋文字输入沿用原有语音策略协商。
 
 - 立即打断（`barge_in_on_speech`）收到已提交的文字后立即中断旧回复并回答。
 - 播放期间聆听（`listen_only`）等待旧回复生成结束、任务退出和实际播放完成，再自动回答。单独收到 `response.done` 不代表客户端已播完。
