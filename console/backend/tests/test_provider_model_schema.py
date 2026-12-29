@@ -230,3 +230,55 @@ def test_thinking_sampling_views_match_effective_validation(inherited):
         # explicit app toggle; we never silently remove the saved value.
         cleared = SessionDefaults(llm_thinking_parameters={"enable_thinking": enabled})
         validate_parameters(cleared, "cascade", "deepseek", "deepseek-flash", thinking=enabled)
+
+
+def test_local_asr_default_identity_is_declared_and_not_catalog_order():
+    from app.asr_parameters import local_asr_model, validated_local_asr
+    from app.protocol import NATIVE_MODEL
+    from unittest.mock import patch
+    assert local_asr_model() == NATIVE_MODEL == "Qwen/Qwen3-ASR-0.6B"
+    older = "Qwen/Qwen3-ASR-1.7B"
+    with patch("app.asr_parameters.local_asr_profile", return_value=((older, NATIVE_MODEL), {})):
+        assert local_asr_model() == NATIVE_MODEL
+    with patch("app.asr_parameters.local_asr_profile", return_value=((older,), {})):
+        import pytest
+        with pytest.raises(ValueError, match="undeclared"):
+            local_asr_model()
+    assert validated_local_asr({"temperature": 0, "max_tokens": 256}) == {"temperature": 0, "max_tokens": 256}
+
+
+def test_local_tts_style_capability_is_exact_and_saved_values_are_not_normalized():
+    from app.protocol import validate_local_tts_style
+    from app.session_defaults import SessionDefaults
+    from unittest.mock import patch
+    small = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+    large = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    defaults = SessionDefaults(tts_instruct="Speak gently")
+    for model, supported in [(small, False), (large, True)]:
+        with patch("app.protocol.NATIVE_TTS_MODEL", model):
+            catalog.cache_clear()
+            try:
+                assert ("tts_instruct" in catalog().profiles["cascade_tts"].parameters) is supported
+                assert "tts_instruct" in catalog().profiles["tts"].parameters
+                validate_local_tts_style(None)
+                validate_local_tts_style("   ")
+                if supported:
+                    validate_local_tts_style(defaults.tts_instruct)
+                else:
+                    with pytest.raises(ValueError, match="unsupported_local_tts_instructions"):
+                        validate_local_tts_style(defaults.tts_instruct)
+                assert defaults.tts_instruct == "Speak gently"
+            finally:
+                catalog.cache_clear()
+
+
+def test_explicit_local_deployment_model_selection(monkeypatch):
+    from app.protocol import _local_model
+    models = ("0.6B", "1.7B")
+    monkeypatch.delenv("OMNI_LOCAL_ASR_MODEL", raising=False)
+    assert _local_model("OMNI_LOCAL_ASR_MODEL", models) == "0.6B"
+    monkeypatch.setenv("OMNI_LOCAL_ASR_MODEL", "1.7B")
+    assert _local_model("OMNI_LOCAL_ASR_MODEL", models) == "1.7B"
+    monkeypatch.setenv("OMNI_LOCAL_ASR_MODEL", "")
+    with pytest.raises(ValueError, match="unsupported OMNI_LOCAL_ASR_MODEL"):
+        _local_model("OMNI_LOCAL_ASR_MODEL", models)

@@ -1,6 +1,7 @@
 """Public realtime JSON protocol. Never derive a network target from a frame."""
 
 import json
+import os
 
 from .api_route_proof import (
     ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, LOCAL_ASR_PROOF, LOCAL_ASR_ACK, redact,
@@ -12,7 +13,24 @@ LOCAL_MODELS_FIELD = "omniduplex_local_models"
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 SEMANTIC_INTERRUPT = "omniduplex_semantic_interrupt"
 PUBLIC_MODEL = "cascade"
-NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
+def _local_model(name, models):
+    value = os.environ.get(name, models[0])
+    if value not in models:
+        raise ValueError(f"unsupported {name}")
+    return value
+
+
+NATIVE_MODEL = _local_model("OMNI_LOCAL_ASR_MODEL", (
+    "Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B"))
+NATIVE_TTS_MODEL = _local_model("OMNI_LOCAL_TTS_MODEL", (
+    "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"))
+
+
+def validate_local_tts_style(value):
+    if isinstance(value, str) and value.strip():
+        from omniduplex_native.api_tts_profile import local_tts_supports_instructions
+        if not local_tts_supports_instructions(NATIVE_TTS_MODEL):
+            raise ValueError("unsupported_local_tts_instructions")
 AURA_MODEL = "aura"
 from .e2e_session import MODEL as E2E_MODEL, NATIVE_MODEL as E2E_NATIVE_MODEL
 NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2", E2E_MODEL: E2E_NATIVE_MODEL}

@@ -496,6 +496,12 @@ def router(database, current, cfg):
                 validated_asr(p.preset_id if p else None, m.model_id if m else None, defaults.asr_parameters or {})
         except ValueError:
             raise HTTPException(422, "unsupported_asr_parameters") from None
+        if item.model == "cascade" and not item.tts_model_id:
+            from .protocol import validate_local_tts_style
+            try:
+                validate_local_tts_style(defaults.tts_instruct)
+            except ValueError:
+                raise HTTPException(422, "unsupported_local_tts_instructions") from None
         if not defaults.supported_for(item.model):
             raise HTTPException(422, "unsupported_session_defaults")
         binding = resolve(db, cfg, item) if (

@@ -15,12 +15,12 @@ native_qwen3_tts:
       max_length: 1000
       description: 描述合成语音的语气、情绪和播报风格。
       example: 用温和、清晰的语气朗读，句末自然停顿。
-  models: &qwen3_customvoice_models
-    Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice:
+  models:
+    Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice: &qwen3_customvoice_17b
       voice_source: "system"
       default_voice: "vivian"
       source: "https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/master/config.json"
-      voices:
+      voices: &qwen3_customvoice_voice_ids
         - "serena"
         - "vivian"
         - "uncle_fu"
@@ -30,6 +30,15 @@ native_qwen3_tts:
         - "sohee"
         - "eric"
         - "dylan"
+    Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice:
+      voice_source: "system"
+      default_voice: "vivian"
+      source: "https://github.com/QwenLM/Qwen3-TTS#model-list"
+      voices: *qwen3_customvoice_voice_ids
+      # Qwen's inference implementation explicitly omits instruct for 0b6.
+      # This restriction is for the selected Native model, not the API
+      # vLLM adapter's pre-existing generic contract.
+      unsupported_parameters: [instructions]
 
 vllm:
   preset_id: vllm
@@ -44,7 +53,8 @@ vllm:
   preconnect_mode: transport
   timeout: 120
   parameters: *qwen3_customvoice_parameters
-  models: *qwen3_customvoice_models
+  models:
+    Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice: *qwen3_customvoice_17b
 
 qwen_realtime:
   preset_id: qwen

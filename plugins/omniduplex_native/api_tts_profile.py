@@ -87,10 +87,16 @@ def voice_profile(provider, model, *, catalog=None):
 def parameter_rules(provider, model, voice=None, *, catalog=None):
     if catalog is None:
         catalog = provider_catalog()
-    rules = {**catalog.get(provider, {}).get("parameters", {}),
-             **voice_profile(provider, model, catalog=catalog).get("parameters", {})}
+    profile = voice_profile(provider, model, catalog=catalog)
+    rules = {**catalog.get(provider, {}).get("parameters", {}), **profile.get("parameters", {})}
+    explicitly_unsupported = profile.get("unsupported_parameters", ())
     return {key: rule for key, rule in rules.items()
-            if "voices" not in rule or voice in rule["voices"]}
+            if key not in explicitly_unsupported and ("voices" not in rule or voice in rule["voices"])}
+
+
+def local_tts_supports_instructions(model):
+    """Use the exact loaded Native model's published parameter declaration."""
+    return "instructions" in parameter_rules("native_qwen3_tts", model)
 
 
 def resolve_parameters(provider, model, voice, overrides, *, catalog=None):

@@ -250,7 +250,14 @@ OMNI_INCREMENTAL_TTS=1
 sh scripts/pipeline.sh e2e pull
 ```
 
-保留已有 HF_CACHE、端口和 GPU 配置。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
+保留已有 HF_CACHE、端口和 GPU 配置。两个 Cascade 入口的本地 ASR 和 TTS 默认改为 0.6B；在推理主机 `.env.pipeline` 与 Console 主机 `.env.console` 使用相同显式选型（未设置取下列默认）：
+
+```dotenv
+OMNI_LOCAL_ASR_MODEL=Qwen/Qwen3-ASR-0.6B
+OMNI_LOCAL_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+```
+
+也可分别选择 `Qwen/Qwen3-ASR-1.7B` 和 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，无须另改 YAML；Talker 和 Code2Wav 强制选用同一 TTS 模型。0.6B CustomVoice 支持预置音色和语言，但不支持风格提示词；历史应用显式设置的风格参数不自动删除，升级前请核对，保留该能力时选择 1.7B，否则明确清除应用（及服务默认）的风格设置。未安装权重时先在维护窗口预下载。切换须排空会话、更新 Native 与 Console API/Web 镜像、整组 stop/start，不允许独立重启某个模型 Stage 混用新旧选型。AURA、独立实验与 API 供应商绑定不变。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
 
 ### 4. 启动 Pipeline
 
@@ -258,7 +265,7 @@ sh scripts/pipeline.sh e2e pull
 
 | 命令参数 | 架构 |
 | --- | --- |
-| `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
+| `cascade_judge_9b` | Qwen3-ASR-0.6B + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
 | `cascade` | 全级联共享部署（本地与 API 来源） |
 | `e2e` | MiniCPM-o 4.5 原生端到端 |
 | `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |

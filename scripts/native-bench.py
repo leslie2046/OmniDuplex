@@ -188,7 +188,7 @@ async def run(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url", default="ws://127.0.0.1:8090/v1/realtime")
-    p.add_argument("--model", default="Qwen/Qwen3-ASR-1.7B")
+    p.add_argument("--model", default="Qwen/Qwen3-ASR-0.6B")
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--wav")

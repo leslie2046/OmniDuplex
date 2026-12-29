@@ -49,7 +49,7 @@ case "${1:-}" in
     case "${2:-minicpmo}" in
       minicpmo) OMNI_PROFILE=minicpmo; OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
       aura) echo "AURA single-container deployment was removed. Use sh scripts/pipeline.sh aura start." >&2; exit 2 ;;
-      cascade_judge_9b) OMNI_PROFILE=cascade_judge_9b; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
+      cascade_judge_9b) OMNI_PROFILE=cascade_judge_9b; OMNI_MODEL=Qwen/Qwen3-ASR-0.6B ;;
       *) echo 'Unknown profile' >&2; exit 2 ;;
     esac
     export OMNI_PROFILE OMNI_MODEL

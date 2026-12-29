@@ -9,6 +9,7 @@ const reasons=new Map<string,string>([
   ['authorization_error','暂时无法校验通话权限，请稍后重试；持续出现时请联系管理员。'],
   ['asr_route_unconfirmed','推理服务未确认语音识别（ASR）路由，请检查应用的 ASR 配置后重连。'],
   ['llm_route_unconfirmed','推理服务未确认语言模型（LLM）路由，请检查应用的 LLM 配置后重连。'],
+  ['unsupported_local_tts_instructions','当前本地 0.6B TTS 不支持语音风格指令，请清除已有风格覆盖或选择 1.7B 后重连。'],
   ['tts_route_unconfirmed','推理服务未确认语音合成（TTS）路由，请检查应用的 TTS 配置后重连。'],
   ['unsupported_turn_detection','推理服务拒绝了轮次检测参数，请确认推理服务支持该配置后重连。'],
   ['playground_turn_unconfirmed','推理服务未确认临时轮次参数，请恢复应用配置或更新推理服务后重连。'],

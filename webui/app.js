@@ -21,6 +21,7 @@ try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.h
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
 const nativeCascade=()=>backendKey==="nativecascade";
 const nativeAura=()=>backendKey==="aura"&&deployment?.nativeRuntime===true;
+const smallLocalTts=()=>nativeCascade()&&deployment?.tts_model==="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice";
 const nativeApiLlm=()=>nativeCascade()&&deployment?.llmBackend==="api";
 const nativeSamplingDefaults={nativeTemperature:"0.7",nativeMaxTokens:"1024",nativeTopP:"0.8",nativeTopK:"20",nativeMinP:"0",nativePresencePenalty:"1.5",nativeRepetitionPenalty:"1",nativeHistoryTurns:""};
 const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":nativeAura()?$("prompt").defaultValue:"你是一个自然、简洁的中文语音助手。";
@@ -800,6 +801,7 @@ function readNativeCascadeSession(){
 }
 async function connect(){
  if(ws||$("connect").disabled)return;
+ if(smallLocalTts()&&$("ttsInstruct").value.trim()){say("当前 0.6B TTS 不支持风格指令。请清除已保存提示词或切回 1.7B。");return;}
  if(uiCapabilities().historyLimit&&!$("nativeHistoryTurns").validity.valid){
    openInvalidSetting("llm","nativeHistoryTurns","历史轮数须为 0–1000 的整数。");
    return;
@@ -1086,7 +1088,7 @@ function updateTtsStyle(save=false){
  if(save)preference("ttsInstruct",value);
 }
 const storedTtsInstruct=preference("ttsInstruct");
-$("ttsInstruct").value=storedTtsInstruct===null?ttsPresets.calm:storedTtsInstruct.slice(0,1000);
+$("ttsInstruct").value=storedTtsInstruct===null?(smallLocalTts()?"":ttsPresets.calm):storedTtsInstruct.slice(0,1000);
 $("ttsStyle").onchange=()=>{
  const style=$("ttsStyle").value;
  if(style==="custom"){
@@ -1097,7 +1099,13 @@ $("ttsStyle").onchange=()=>{
  if(Object.hasOwn(ttsPresets,style)){$("ttsInstruct").value=ttsPresets[style];updateTtsStyle(true);}
 };
 $("ttsInstruct").oninput=()=>updateTtsStyle(true);
-$("ttsReset").onclick=()=>{$("ttsInstruct").value=ttsPresets.calm;updateTtsStyle(true);};
+$("ttsReset").onclick=()=>{$("ttsInstruct").value=smallLocalTts()?"":ttsPresets.calm;updateTtsStyle(true);};
+if(smallLocalTts()){
+  for(const option of $("ttsStyle").options)option.disabled=option.value!=="default";
+  $("ttsInstruct").readOnly=true;
+  $("ttsReset").textContent="清除不受支持的风格指令";
+  $("ttsDetails").querySelector("summary").textContent="0.6B 不支持风格指令";
+}
 updateTtsStyle();
 
 const lengthPrompts={short:"默认简洁回答，但用户指定字数或要求详细时必须尽可能满足。",auto:"回答长度遵循用户要求；明确指定字数、段落或详细程度时尽可能满足，不擅自缩短。讲故事应有背景、人物、情节发展、冲突、高潮和结局；长篇任务不要过早结束。简单问题简洁回答。",detail:"默认充分展开解释，提供具体细节和例子；明确指定字数时尽可能满足。",long:"默认采用长篇完整回答，故事包含完整情节和结局，详细问题充分展开；仍遵循用户明确要求。"};

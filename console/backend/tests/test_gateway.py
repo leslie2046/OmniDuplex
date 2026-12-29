@@ -378,6 +378,8 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
 def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
     from app.config import Settings
 
+    # This regression specifically exercises a real inherited style override.
+    monkeypatch.setattr("app.protocol.NATIVE_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
     monkeypatch.setenv("OD_SESSION_DEFAULTS", json.dumps({"cascade": {
         "temperature": 0, "top_k": -1, "tts_speaker": "Ryan", "tts_language": "English",
         "tts_instruct": "Slow", "history_turns": 0, "max_tool_rounds": 2,
@@ -408,6 +410,7 @@ def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
             assert session["turn_detection"]["candidate_silence_ms"] == 620
             extra = session["extra_body"]
             assert extra["tts_speaker"] == expected and extra["tts_language"] == "English"
+            assert extra["tts_instruct"] == "Slow"
             assert extra["cascade_history_turns"] == 0 and extra["cascade_max_tool_rounds"] == 2
             assert extra["tool_result_timeout_s"] == 13
 

@@ -791,7 +791,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   page.on('request',req=>{if(['PATCH','PUT'].includes(req.method())&&req.url().includes('/api/me/apps'))persistentWrites.push(req.url())})
   await localLlmCatalog(page,{features:['文本生成'],parameters:['temperature','max_tokens']})
   await page.route('**/api/me/apps/model-schema',route=>route.fulfill({json:{profiles:{
-    'cascade':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker']}},
+    'cascade':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker','tts_language','tts_instruct']},cascade_tts:{parameters:['tts_speaker','tts_language','tts_instruct']}},
     rules:{temperature:{min:0,max:2,step:.05},max_tokens:{min:1,max:4096,step:1},tts_speaker:{length:64}}}}))
   await page.route('**/api/me/apps/app_demo/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[
     {id:'1',name:'orders__lookup',server:'客服',available:true,selected:true},

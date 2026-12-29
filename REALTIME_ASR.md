@@ -5,7 +5,7 @@ The existing Cascade ASR stage remains unchanged. Do not run both on a GPU witho
 the extra model weights and KV cache. The script uses the existing backend image and native
 Qwen3ASRRealtimeGeneration class; it does not implement ASR inference.
 
-Qwen3-ASR-0.6B is the default streaming model; 1.7B remains an optional candidate. The batch Cascade ASR stays at 1.7B.
+Qwen3-ASR-0.6B is the default streaming model; 1.7B remains an optional candidate. The supported batch Cascade now defaults to 0.6B; local streaming remains frozen.
 The upstream native implementation has used five-second audio segments; check the installed
 version rather than assuming low-latency partial output for short turns.
 

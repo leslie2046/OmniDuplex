@@ -1,1 +1,1 @@
-{"backend":"nativecascade","model":"Qwen/Qwen3-ASR-1.7B","judge":true}
+{"backend":"nativecascade","model":"Qwen/Qwen3-ASR-0.6B","tts_model":"Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice","judge":true}

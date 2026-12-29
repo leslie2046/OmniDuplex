@@ -37,7 +37,7 @@ from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_
 from omniduplex_native.tool_parser import parser_name_for_config
 from omniduplex_native.tool_parser_config import supports_streaming_speech
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared, use_api
-from omniduplex_native.api_tts_profile import parameter_rules, voice_profile
+from omniduplex_native.api_tts_profile import local_tts_supports_instructions, parameter_rules, voice_profile
 from omniduplex_native.api_tts_routes import (
     TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, tts_route_for_update,
 )
@@ -99,6 +99,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.codec = 4
         self.api_tts_stage = None
         self.tts_default_voice = "Vivian"
+        self.local_tts_model = None
+        self.local_tts_instructions_supported = True
         local_tts = parameter_rules("native_qwen3_tts", None)
         self.tts_default_language = local_tts["language"]["default"]
         self.tts_default_instruct = local_tts["instructions"]["default"]
@@ -145,10 +147,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.talker_runtime_config = None
         if talker is not None:
             model = talker.model_config.model
+            self.local_tts_model = model
+            self.local_tts_instructions_supported = local_tts_supports_instructions(model)
             self.tts_default_voice = voice_profile("native_qwen3_tts", model).get("default_voice", "Vivian")
             rules = parameter_rules("native_qwen3_tts", model, self.tts_default_voice)
             self.tts_default_language = rules["language"]["default"]
-            self.tts_default_instruct = rules["instructions"]["default"]
+            self.tts_default_instruct = rules.get("instructions", {}).get("default", "")
         if api_stage_enabled(self.llm):
             self.data_plane.parser_name = "openai_api"
         else:
@@ -464,6 +468,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             updated[key] = extra.get(key, current.get(key, default))
             if not isinstance(updated[key], str) or len(updated[key]) > (1000 if key == "tts_instruct" else 128):
                 raise DuplexRuntimeConfigError("Invalid " + key)
+        # Do not silently accept a style instruction that the actual 0.6B
+        # Talker cannot execute. Existing API TTS routes keep their own
+        # signed provider-model parameters; the local Talker is not used.
+        if (TTS_INFO not in updated and not getattr(self, "local_tts_instructions_supported", True)
+                and updated["tts_instruct"].strip()):
+            raise DuplexRuntimeConfigError("tts_instruct is unsupported for the loaded local TTS model")
         max_rounds = extra.get("cascade_max_tool_rounds", current.get("max_tool_rounds", 5))
         if type(max_rounds) is not int or not 1 <= max_rounds <= 5:
             raise DuplexRuntimeConfigError("Invalid cascade_max_tool_rounds")

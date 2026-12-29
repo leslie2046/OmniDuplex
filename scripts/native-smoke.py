@@ -129,7 +129,7 @@ async def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="ws://127.0.0.1:8090/v1/realtime")
-    parser.add_argument("--model", default="Qwen/Qwen3-ASR-1.7B")
+    parser.add_argument("--model", default="Qwen/Qwen3-ASR-0.6B")
     parser.add_argument("--text", default="你好，请简短介绍自己。")
     parser.add_argument("--wav")
     parser.add_argument("--require-streaming-asr", action="store_true")

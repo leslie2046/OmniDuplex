@@ -46,6 +46,8 @@ case "$*" in
   "inspect --format {{.State.Health.Status}} worker-"*) echo healthy ;;
   "inspect --format "*io.omniduplex.api-worker*) echo 1 ;;
   "inspect --format "*io.omniduplex.api-asr*) echo "${MOCK_HEAD_ASR:-${OMNI_ASR_API_ENABLED:-0}}" ;;
+  "inspect --format "*io.omniduplex.local-asr-model*) echo "${MOCK_HEAD_LOCAL_ASR:-$OMNI_LOCAL_ASR_MODEL}" ;;
+  "inspect --format "*io.omniduplex.local-tts-model*) echo "${MOCK_HEAD_LOCAL_TTS:-$OMNI_LOCAL_TTS_MODEL}" ;;
   "inspect --format "*io.omniduplex.api-tts-topology*) echo "${MOCK_HEAD_TTS_TOPOLOGY:-shared}" ;;
   "inspect --format "*io.omniduplex.api-tts*) echo "${MOCK_HEAD_TTS:-${OMNI_TTS_API_ENABLED:-0}}" ;;
   "inspect --format "*'{{.State.Health.Status}}'*)

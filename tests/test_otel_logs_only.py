@@ -68,7 +68,7 @@ class LogsOnlyTests(unittest.TestCase):
                             "omniduplex_native.inference_capacity": module("omniduplex_native.inference_capacity",
                                 configure_native=lambda *_:False),
                             "omniduplex_native.local_models": module("omniduplex_native.local_models",
-                                configure=lambda *_:None),
+                                configure=lambda *_:None,select_cascade_models=lambda *_:False),
                             "omniduplex_native.verify_listen_only": module("omniduplex_native.verify_listen_only",
                                 verify_startup=lambda:None),
                             "omniduplex_native.cascade": module("omniduplex_native.cascade",register=lambda:None),

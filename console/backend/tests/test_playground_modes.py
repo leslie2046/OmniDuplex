@@ -113,8 +113,15 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
     async def test_default_dedicated_local_gateway(self):
         await asyncio.wait_for(self.exercise("text", False, dedicated=True), timeout=2)
 
+    async def test_small_local_tts_accepts_voice_without_style_and_rejects_unsupported_style(self):
+        # Same actual gateway relay and hot-output assertions as the existing
+        # 1.7B matrix; only the selected model's real capability changes.
+        await asyncio.wait_for(self.exercise("voice", True, output_only=True, local_size="0.6B"), 2)
+        await asyncio.wait_for(self.exercise("voice", True, local_size="0.6B", reject_style=True), 2)
+
     async def exercise(self, input_mode, initial_audio, api_asr=False, api_llm=False, api_tts=False,
-                       wrong_tts_ack=False, old_head=False, dedicated=False, semantic=None, output_only=False, turn=None, wrong_turn=False, wrong_turn_value=None):
+                       wrong_tts_ack=False, old_head=False, dedicated=False, semantic=None, output_only=False, turn=None, wrong_turn=False, wrong_turn_value=None,
+                       local_size="1.7B", reject_style=False):
         llm = Box(id="llm", worker_route="managed", connection_ref="model:f", model_id="f") if api_llm else None
         asr = Box(worker_route="speech", connection_ref="asr:f", model_id="f") if api_asr else None
         tts = Box(worker_route="odt_"+"e"*60, connection_ref="tts:f", model_id="f") if api_tts else None
@@ -139,7 +146,9 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         client, native, outgoing = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
         messages, synthesis = [], []
         applied_audio = initial_audio
-        local_tts = {"tts_speaker": "Serena", "tts_instruct": "温柔朗读"}
+        local_tts = {"tts_speaker": "Serena"}
+        if local_size == "1.7B" or reject_style:
+            local_tts["tts_instruct"] = "温柔朗读"
         applied_tts = {}
         first, change, reverse = rid(), rid(), rid()
         response_number = 0
@@ -239,7 +248,8 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         cfg = settings(shared_cascade=False, cascade_managed_upstream=None,
                        api_llm_resolve_token="", api_asr_resolve_token="", api_tts_resolve_token="") if dedicated else settings()
-        with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "validate_choice"):
+        with (patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "validate_choice"),
+              patch("app.protocol.NATIVE_TTS_MODEL", f"Qwen/Qwen3-TTS-12Hz-{local_size}-CustomVoice")):
             task = asyncio.create_task(gateway.relay(socket, Upstream(), None, cfg, grant))
             try:
                 initial = browser_open(first, input_mode, initial_audio)
@@ -254,6 +264,11 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 if turn:
                     initial["session"]["extra_body"][START]["turn"] = turn
                 await client.put(initial)
+                if reject_style:
+                    self.assertEqual(await task, ("unsupported_local_tts_instructions", 1008))
+                    self.assertEqual(messages, [])
+                    self.assertTrue(outgoing.empty())
+                    return
                 if turn:
                     created = await outgoing.get()
                     self.assertEqual(created["type"], "session.created")

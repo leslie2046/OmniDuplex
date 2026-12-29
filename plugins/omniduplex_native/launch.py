@@ -22,12 +22,13 @@ def main():
 def run_config(config):
     from omniduplex_native.api_profile import prepare_profile, write_profile
     from omniduplex_native.inference_capacity import configure_native
-    from omniduplex_native.local_models import configure
-    configure(config)  # Take actual declared local models before any API placeholder injection.
+    from omniduplex_native.local_models import configure, select_cascade_models
     try:
+        model_changed = select_cascade_models(config, os.environ)
+        configure(config)  # Take actual selected local models before API placeholder injection.
         capacity_changed = configure_native(config, sys.argv)
         profile_dir = prepare_profile(config, sys.argv)
-        if capacity_changed and profile_dir is None:
+        if (capacity_changed or model_changed) and profile_dir is None:
             profile_dir = write_profile(config, sys.argv)
     except (ValueError, KeyError, IndexError):
         raise SystemExit("Invalid deployment profile or stage sampling defaults") from None

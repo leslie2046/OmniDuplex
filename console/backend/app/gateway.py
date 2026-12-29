@@ -55,7 +55,7 @@ logger = logging.getLogger("uvicorn.error")
 # Expose only stable Gateway-owned categories to authenticated Playground
 # connections. Never surface exceptions, provider text or addressing details.
 BROWSER_CLOSE_REASONS = frozenset({
-    "asr_route_unconfirmed", "authorization_error", "invalid_frame", "lease_expired",
+    "asr_route_unconfirmed", "authorization_error", "invalid_frame", "unsupported_local_tts_instructions", "lease_expired",
     "llm_route_unconfirmed", "revoked", "semantic_interrupt_unavailable",
     "tts_route_unconfirmed", "upstream_closed", "upstream_error",
     "playground_turn_unconfirmed", "playground_turn_unavailable",
@@ -492,6 +492,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             attach_tts(event, grant.tts_binding, key, values)
         elif overrides is not None:
             raise ValueError("api_tts_binding_required")
+        elif grant.model == "cascade":
+            from .protocol import validate_local_tts_style
+            validate_local_tts_style(extra.get("tts_instruct"))
     tool_io = ToolIOWriter(engine, cfg, grant.id) if cfg.mcp_executor_enabled else None
     if tool_io is not None and hot.enabled:tool_io.hotpath=hot
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue, tool_io.observe) if tool_io else None
@@ -630,6 +633,8 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
             except (ValueError, RecursionError) as error:
+                if str(error) == "unsupported_local_tts_instructions":
+                    return "unsupported_local_tts_instructions", 1008
                 if str(error) == "playground_turn_unavailable":
                     return "playground_turn_unavailable", 1008
                 if str(error) == "semantic_interrupt_route_unavailable":

@@ -31,7 +31,7 @@ ASR 另须落实以下专项约束与性能考虑：
 
 Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers` YAML 声明构建能力；Native 镜像打包该目录，必须与 Console 使用兼容版本的声明。新增已验证的流式模型需声明确切 `model`、`asr_mode: streaming`、已实现的 `adapter` 和参数规则。没有已验证的适配器实现则不能声明可用。当前编译适配器注册表只有火山 JSON Realtime 模式；适配器仍独立校验其官方地址、认证、协议参数字段与响应，不由 YAML 导入任意代码或客户端指定地址。签名 descriptor 保持原字段；其 streaming 模型 ID 必须全局唯一、准确拼写并绑定合法供应商。对已声明流式 ID 的错误参数、伪造供应商或大小写变体，不能走 HTTP batch，也绝不重传录音。既有非流式供应商的合法自定义模型继续使用 HTTP 适配器。
 
-本地 ASR 可调参数由 `models.yaml` 的 `profiles.local_asr.models` 与 `asr_parameters` 声明；Head 仍校验实际加载模型身份与签名一致。当前只验证现有单一模型；如扩展多模型，需要可验证的逐路实际模型身份后再开放对应选项，不把模型名称猜测当成已支持。
+本地 ASR 可调参数由 `models.yaml` 的 `profiles.local_asr.models` 与 `asr_parameters` 声明；Head 仍校验实际加载模型身份与签名一致。共享/本地 Cascade 默认 Qwen/Qwen3-ASR-0.6B；同时保留原 1.7B 的明确参数声明，以便识别模型身份；Gateway 签名仍固定为当前部署内部模型标识，不根据目录顺序猜测实际模型，旧本地部署须使用成套对应版本。两者都按现有整段 ASR 轮次运行，不开启本地流式实验。实际签名参数仍核对 Head 加载模型，切换时需配套升级 Console API 与 Native Head/Stage 0 ASR；GPU 加载、准确率、实测性能由部署验收确认。
 
 ## 火山实时识别接口
 
