@@ -144,3 +144,57 @@ def test_text_overlap_is_independent_of_vad(policy, override):
     assert update(settings, {"instructions": "next"})["extra_body"]["omniduplex_text_overlap"] == policy
     with pytest.raises(ValueError):
         update(SessionPolicy("cascade", {}, sdk=True), {"extra_body": {"omniduplex_text_overlap": policy}})
+
+
+@pytest.mark.parametrize("default", [None, "semantic_interrupt", "listen_only", "barge_in_on_speech"])
+@pytest.mark.parametrize("override,interrupt", [("listen_only",False),("barge_in_on_speech",True)])
+@pytest.mark.parametrize("nested", [False, True])
+def test_effective_override_synchronizes_vad_bit(default, override, interrupt, nested):
+    defaults = {} if default is None else {"overlap_policy":default}
+    policy = SessionPolicy("cascade", defaults, sdk=True)
+    detector = {"type":"server_vad", "create_response":False, "interrupt_response":not interrupt,
+                "silence_duration_ms":789}
+    encoded = {"audio":{"input":{"turn_detection":detector}}} if nested else {"turn_detection":detector}
+    result = update(policy,{"overlap_policy":override, **encoded})
+    assert result["overlap_policy"] == override
+    assert result["turn_detection"] == {**detector,"interrupt_response":interrupt}
+    assert result["turn_detection"]["create_response"] is False
+    assert SEMANTIC_INTERRUPT not in result.get("extra_body", {})
+    assert "turn_detection" not in update(policy,{"instructions":"next"})
+    replacement = "barge_in_on_speech" if not interrupt else "listen_only"
+    with pytest.raises(ValueError, match="turn_detection_required_for_overlap_override"):
+        update(policy,{"overlap_policy":replacement})
+    changed = update(policy,{"overlap_policy":replacement,"turn_detection":dict(detector)})
+    assert changed["turn_detection"] == {**detector,"interrupt_response":not interrupt}
+
+@pytest.mark.parametrize("default", ["listen_only", "barge_in_on_speech"])
+def test_locked_app_controls_vad_bit(default):
+    policy = SessionPolicy("cascade", {"allow_override":False,"overlap_policy":default}, sdk=True)
+    result = update(policy,{"overlap_policy":"listen_only" if default != "listen_only" else "barge_in_on_speech",
+        "turn_detection":{"type":"server_vad", "create_response":False}})
+    assert result["overlap_policy"] == default
+    assert result["turn_detection"]["interrupt_response"] is (default == "barge_in_on_speech")
+    assert result["turn_detection"]["create_response"] is False
+
+
+def test_implicit_or_disabled_detector_is_not_invented_without_voice_negotiation():
+    policy = SessionPolicy("cascade", {}, sdk=True)
+    assert "turn_detection" not in update(policy,{"overlap_policy":"listen_only"})
+    with pytest.raises(ValueError, match="turn_detection_required_for_overlap_override"):
+        update(policy,{"overlap_policy":"barge_in_on_speech"})
+    policy = SessionPolicy("cascade", {}, sdk=True)
+    voice = update(policy,{"input_modalities":["text","audio"],"overlap_policy":"listen_only"})
+    assert voice["turn_detection"] == {"type":"semantic_vad", "interrupt_response":False}
+    update(policy,{"turn_detection":None})
+    with pytest.raises(ValueError, match="turn_detection_required_for_overlap_override"):
+        update(policy,{"overlap_policy":"listen_only"})
+    text = update(SessionPolicy("cascade", {}, sdk=True),{"overlap_policy":"barge_in_on_speech","turn_detection":None})
+    assert text["turn_detection"] is None
+    assert text["extra_body"]["omniduplex_text_overlap"] == "barge_in_on_speech"
+
+
+def test_invalid_override_and_conflicting_detectors_rejected():
+    for fields in ({"overlap_policy":"unrecognized","turn_detection":{"type":"server_vad"}},
+                   {"overlap_policy":"listen_only","turn_detection":None,"audio":{"input":{"turn_detection":{"type":"server_vad"}}}}):
+        with pytest.raises(ValueError):
+            update(SessionPolicy("cascade", {}, sdk=True), fields)

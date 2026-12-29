@@ -209,10 +209,16 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
         assert client.patch(root+"/configuration",json={"version":view["version"],"defaults":{
             "overlap_policy":APP_POLICY,"allow_override":True,
         }}).is_success
-        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
-            ws.send_json({**OPEN,"session":{**OPEN["session"],"overlap_policy":"barge_in_on_speech"}})
-            assert ws.receive_json()["session"].get(SEMANTIC_INTERRUPT) is not True
-            assert received[-1]["session"]["overlap_policy"] == "barge_in_on_speech"
+        for override, interrupt in (("barge_in_on_speech", True), ("listen_only", False)):
+            with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+                ws.send_json({**OPEN,"session":{**OPEN["session"],"overlap_policy":override,
+                    "turn_detection":{"type":"server_vad", "interrupt_response":not interrupt, "create_response":False}}})
+                ack = ws.receive_json()["session"]
+                assert ack.get(SEMANTIC_INTERRUPT) is not True
+                assert ack["overlap_policy"] == override
+                assert ack["turn_detection"] == {"type":"server_vad", "interrupt_response":interrupt, "create_response":False}
+                assert received[-1]["session"]["turn_detection"] == ack["turn_detection"]
+                assert received[-1]["session"]["overlap_policy"] == override
 
         for policy in ("barge_in_on_speech","listen_only"):
             view = client.get(root+"/defaults").json()

@@ -321,6 +321,10 @@ class SessionPolicy:
 
         app_mode = values.get("vad_mode", "semantic_vad")
         smart = self.defaults.smart_turn if self.model == "cascade" and app_mode == "semantic_vad" else None
+        effective_overlap = session.get("overlap_policy")
+        sync_overlap = (self.model == "cascade" and "overlap_policy" in session) or ("overlap_policy" in values and (first or locked))
+        if sync_overlap and self.model == "cascade":
+            self._normalize_turn(session)
         if smart is not None or app_semantic:
             # The pinned Native contract accepts both locations. Apply app
             # policy to either form before forwarding a single canonical value.
@@ -417,12 +421,25 @@ class SessionPolicy:
             session["playback_commit_policy"] = "ack_only"
             session.setdefault("extra_body", {})[SEMANTIC_WIRE_FIELD] = True
 
-        # A locked/default overlap strategy must also control VAD interruption.
-        # Text-only sessions explicitly set turn_detection=null; keep that intact.
-        if "overlap_policy" in values and (first or locked):
-            policy = session.get("overlap_policy", values["overlap_policy"])
+        # The effective allowed strategy drives the Native VAD interruption
+        # bit, even when a semantic app default was removed from ``values``
+        # and replaced by a client's non-semantic strategy. Do not touch null
+        # (model-owned turns), text policy, or unrelated updates.
+        if sync_overlap and not app_semantic and self.text_policy is None:
+            policy = session.get("overlap_policy", values.get("overlap_policy"))
             if policy not in ("listen_only", "barge_in_on_speech"):
                 raise ValueError("invalid_overlap_policy")
+            if "turn_detection" not in session:
+                # Native omission leaves the detector unchanged. A later
+                # policy-only update could otherwise diverge from the actual
+                # detector, so require its explicit configuration rather than
+                # replaying an unacknowledged previous candidate.
+                if (self.model == "cascade" and not first and effective_overlap is not None
+                        and not (locked and "overlap_policy" in values)):
+                    raise ValueError("turn_detection_required_for_overlap_override")
+                if (self.model == "cascade" and first
+                        and (playground_voice_input or self.input_modalities == ["text", "audio"])):
+                    session["turn_detection"] = {"type": app_mode}
             if isinstance(session.get("turn_detection"), dict):
                 session["turn_detection"]["interrupt_response"] = policy == "barge_in_on_speech"
 
