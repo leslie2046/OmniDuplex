@@ -1,6 +1,6 @@
 # Realtime 自动测试：共享配置与单命令入口
 
-三个独立测试程序共享仓库根目录的本地 `.env.test`，配置一次后无需重复传参。均仅使用统一 Realtime od-v2 协议，自动拼接受限的协议和诊断参数，不新增部署环境变量；扩展验收套件仅新增下表中本地测试进程配置。必须同步升级服务端及测试脚本，旧协议不受支持。报告 v2 新增按方向/事件类型的 JSON 消息数和 UTF-8 字节（上行发送尝试，不含 WS/TLS），不记录原始内容。前者验证功能及协议，后者对比性能；通过一个不能代替另一个。
+功能验收、全链路性能、TTS、流式 ASR final、API LLM 文本及独立 VAD 专项共用仓库根目录的本地 `.env.test`。在线入口仅使用统一 OD-v2 公共协议，自动拼接受限的协议/诊断参数；独立 VAD 为本地 Native CPU 回放，不连接 Gateway。配置仅影响测试进程，不修改部署。报告 v2 的网络计数按 JSON 消息类型和 UTF-8 字节（上行发送尝试，不含 WS/TLS），不记录原始内容。功能正确性、性能及真实设备验收相互独立。
 
 ## 首次配置
 
@@ -36,7 +36,11 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | API | Cascade、流式 API ASR、本地 Response Judge、API LLM/TTS；其余配置和提示词与 Local 相同。两组性能对照使用同一音频/提示词和相同客户端限制。 |
 
 仅 smoke/concurrency/capacity/tools/history/recovery/cancel 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；playback 仅需 Local；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
-F01（tools）沿用基础 App 的有效打断策略。显式 response.create 的完整文本在语义打断模式会先发布关联当前输入的 text_judging / text_released；验收脚本严格校验会话、当前 user item、无旧响应、顺序和语义，text_listen / text_cancelled 为 FAIL，text_fallback 为 BLOCKED，不作为函数成功证据。工具输出续答不接受新的用户文本判定。报告 checks.tool_text_decisions 只记录初次/续答阶段的固定类别计数，不保存文本、ID 或凭据。独立复测：OD_ACCEPTANCE_SUITE=tools OD_ACCEPTANCE_MAX_TURNS=2 OD_ACCEPTANCE_MAX_CONNECTIONS=1 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py（现有已授权 .env.test；2轮1连接，真实模型可能计费）。
+F01（tools）沿用基础 App 的有效打断策略，其严格语义/工具事件判定见 [验证矩阵](VALIDATION.md#当前版本用例与判定)。独立复测（已有授权 `.env.test`，2轮1连接，真实模型可能计费）：
+
+```sh
+OD_ACCEPTANCE_SUITE=tools OD_ACCEPTANCE_MAX_TURNS=2 OD_ACCEPTANCE_MAX_CONNECTIONS=1 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+```
 
 旧 `.env.test` 迁移：将原来的 `OD_ACCEPTANCE_VOICE_API_KEY`、`OD_ACCEPTANCE_BATCH_API_KEY` 对应到 Local，`OD_ACCEPTANCE_STREAMING_API_KEY` 对应到 API，`OD_ACCEPTANCE_TOOL_API_KEY` 对应到基础 Key。确认所选 App 后删除四行及进程环境中的同名变量。为避免静默换目标，旧项留空或与对应新值相同可通过；相关旧项非空且不一致会报 `env_test_migrate_…`，在任何连接前停止，绝不自动采用旧值。只检查本次所选验收套件相关 Key；性能 runner 始终只读取所选性能 App 的新变量。不要覆盖已有文件或输出真实 Key。
 
@@ -46,13 +50,13 @@ F01（tools）沿用基础 App 的有效打断策略。显式 response.create �
 - **C02 / capacity**：独立、空闲且实际网关会话上限为 N（1–16）的测试目标才运行；以下是 N=1 示例，`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=3`。不调整现网容量。
 - **R02 / recovery**：同样必须是独立、空闲且实际网关会话上限为 N（1–16）的 staging 目标；以下是 N=1 示例；不要求另外把 Native Head 或 Stage 并发设为1。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入；若仍收到 Gateway capacity_exhausted/1013，或在未取得 session.created 时收到明确 Native Head `resource_exhausted`（精确 `duplex_session_capacity_exhausted: limit=N`，只允许在异常断开后），在35秒观察窗口后再尝试一次。首次占槽拒绝仍必须是 Gateway/1013；其他错误不算已知暂态。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
 - **V04 / interrupt**：沿用 API App 的流式 ASR、允许客户端覆盖且支持语义打断，独立 SDK 会话明确协商语义策略；最多4次生成机会、2连接（2次显式 create，另外2次保留自动语音机会预算）。需两份用户授权、不同的16kHz mono PCM16 WAV 0.3–10秒及对应实际转写：`OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR`、`OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR`。正例明确要求停止旧回复并提出新问题（例如“等一下，我有个新问题……”）；负例为附和或请继续（例如“嗯，我在听，请继续。”）。使用实际录音的准确文本，不猜测标准值。两段均应给真实 partial 和仍活跃的旧生成留出时间；没有观察到所需重叠时 BLOCKED、不自动加长提示或补跑。严格验证同一输入的提前取消、新语音回复和负例不中断；仅客户端协议/合成 PCM 证据，不证明物理播放、私有 Judge KEEP/WAIT 分类或量化误断率。真实 fixture 未配置时网络前 BLOCKED。
-- **V05 / playback**：复用 Local App 的现有非流式 ASR WAV/参考转写，不新增 Key 或音频配置。两轮语音、同一连接，每轮最多15秒回复 PCM，先验证上一轮完整生成、最终累计 SDK 播放 ACK，再开始下一次录音，禁止迟到旧输出；只验证可观察的回执与下一轮生命周期，不代表物理扬声器已经播完。运行 `OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py`，若需要更长的观察时限可使用现有 per-case timeout（例如60s），不提高生成预算。
+- **V05 / playback**：复用 Local App 的非流式 ASR WAV/参考转写，无新增 Key。运行 `OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py`，两轮/一连接，完整判定、PCM 与回执口径见 [V05](VALIDATION.md#v05-连续语音--播放回执回归)。
 - **R01 / fault**：专用 staging App 与受控 localhost HTTP/SSE 模拟 LLM，验证实际部署 Gateway/Native/API LLM Worker 的故障隔离（配置见下文）。离线回归仍独立；不验证真实供应商宕机或生产故障。
 
 其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。独立 `capacity` 不混入原 full；新版 `all` 支持实际容量 N。
 V04 在高吞吐真实 TTS 超过安全观察窗口时，可按 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 在同宿主机启动短时、仅 loopback、专用凭据的测试 TTS fixture；只更改专用测试 App 的 TTS 绑定并在测试后恢复。保持真实 ASR/Judge/LLM 和原预算；不要求增加 `.env.test` 变量或真实供应商凭据。
 
-性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
+按 `.env.test.example` 配置的性能对照使用并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；显式 CLI 默认值不同，见 [性能对照](REALTIME_PERFORMANCE.md#一键对照)。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
 
 ## 执行
 
@@ -74,7 +78,7 @@ python scripts/realtime-tts-performance.py
 
 完整 `full` 在全局安全和预算满足后，会独立标记仅因缺样本、专用凭据或应用前置能力而阻塞的用例，并在确认会话已关闭时继续其他无依赖用例；整套依然 BLOCKED，不自动重试，也不会吞掉真实失败。默认 smoke 及其他专项保留 fail-fast。
 
-每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 保留 report.json、turns.csv、stages.csv、summary.csv，并新增 analysis.csv、milestones.csv，自动按真实缓存/WS/ASR 观测分组。无需调整命令、应用或新增环境变量；旧服务端相关字段缺失则标 unknown，不尝试自动补齐四种状态。
+每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 包含 report.json、turns.csv、stages.csv、summary.csv、analysis.csv、milestones.csv，自动按真实缓存/WS/ASR 观测分组。无需调整命令、应用或新增环境变量；旧服务端相关字段缺失则标 unknown，不尝试自动补齐四种状态。
 
 ## 安全与高级用法
 
@@ -89,7 +93,7 @@ python scripts/realtime-tts-performance.py
 
 ## 一次配置，一键统一验收
 
-推荐已具备原三个专用测试 App/SDK Key、授权 WAV 和转写参考的开发环境选择 `all`。只修改本地 `.env.test`，不需要逐个运行 suite：
+建议已具备三个基础专用测试 App/SDK Key、授权 WAV、转写参考及下述专项夹具的开发环境选择 `all`。只修改本地 `.env.test`，不需要逐个运行 suite：
 ```dotenv
 OD_ACCEPTANCE_SUITE=all
 OD_ACCEPTANCE_EXPECT_CAPACITY=5
@@ -111,9 +115,9 @@ V04 在统一验收中使用单独的测试 App，原 API 测试 App 保持真�
 ```
 无需额外参数或另一终端启动 fixture。原 `full` 十项行为不变。统一 `all` 运行18个现场用例（R01为受控模拟 Provider 的部署集成，不代表实际供应商故障）；R01 未配置单独阻塞，V04 的原有严格断言不变。同时自动运行 J01/J02/J03 确定性 Native 判定检查（与现场结果分开），并自动尝试隔离 R01 本地 HTTP/SSE 故障夹具（使用已安装的 `~/.venvs/omniduplex-offline-test` 或当前 Python；缺依赖报告 BLOCKED，不自动安装）。本地测试不算真实供应商通过。总结果未覆盖实时项仍是 BLOCKED；真实 FAIL 始终优先、不能假装全绿。JSON 报告区分 `implemented_online_status`、现场通过数量、`offline_cases` 和 `unverified_live_cases`，不记录凭据或音频正文。缺单项前置条件仅阻塞相应项；全局鉴权、预算、清理或真实断言失败仍停止后续实测。
 
-### C03 并发取消（已实现，待真实验收）
+### C03 并发取消
 
-统一 all 自动运行 C03，复用既有基础测试 App/SDK Key、仅文本及允许客户端覆盖，无额外 Key/录音/定速 TTS。必须为独占 staging、至少两路会话容量。脚本请求每轮最多192输出 token（这是客户端请求，不代表实际供应商账单上限），最多3轮/2连接、无重试。双路分别收到非空、已关联的文本增量后立即只对 A 的 response_id 发 cancel；A 必须收到实际 Native 的 client_cancelled 终态，逐个校验取消时部分文本/终态与原 response/item，B 必须在 A 取消确认后继续同一原回复的非空增量并精确答完，A 同一 WebSocket 再次精确回答新校验码。两路完整生命周期与有限迟到输出窗口、后续旧ID围栏；不声称GPU调度或物理音频播放。无实际重叠或取消后 peer 增量证据时 BLOCKED，不因已有 response.created 而 PASS；仅已确认两路关闭、没有未知错误、所有尝试均有严格终态的一般证据不足可继续后续独立 all 项。独立 suite=cancel 可调试，仍需同一授权和3轮/2连接预算。未对真实模型实际执行。
+统一 all 自动运行 C03，复用既有基础测试 App/SDK Key、仅文本及允许客户端覆盖，无额外 Key/录音/定速 TTS。必须为独占 staging、至少两路会话容量。脚本请求每轮最多192输出 token（这是客户端请求，不代表实际供应商账单上限），最多3轮/2连接、无重试。双路分别收到非空、已关联的文本增量后立即只对 A 的 response_id 发 cancel；A 必须收到实际 Native 的 client_cancelled 终态，逐个校验取消时部分文本/终态与原 response/item，B 必须在 A 取消确认后继续同一原回复的非空增量并精确答完，A 同一 WebSocket 再次精确回答新校验码。两路完整生命周期与有限迟到输出窗口、后续旧ID围栏；不声称GPU调度或物理音频播放。无实际重叠或取消后 peer 增量证据时 BLOCKED，不因已有 response.created 而 PASS；仅已确认两路关闭、没有未知错误、所有尝试均有严格终态的一般证据不足可继续后续独立 all 项。独立 suite=cancel 可调试，仍需同一授权和3轮/2连接预算。实际人工验收范围以 Project 和对应 Issue 的现场证据为准。
 
 C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：一旦已发送关联 A response_id 的 cancel，Gateway 会过滤后续 granular `response.output_text.*` / `response.content_part.*` / `response.output_item.*`，仍转发原 `conversation.item.done` 与 `response.done`。因此仅已观察有效输出且确已定向取消的 A 接受这一终态组合；要求同一原 item/response、相互完全一致的终态快照、实际文本为已观察前缀的合法延伸、明确取消原因、无后续增量。B、恢复问答及普通回复仍严格要求完整生命周期。取消与正常完成竞态只能 BLOCKED，不能 PASS；报告以 `gateway_guarded_cancel_terminal` 布尔值标记这一合法投影。
 
@@ -158,9 +162,9 @@ C03 的主动取消遵循当前 OD-v2 Gateway SharedSession 防迟到策略：�
 
 ### API LLM 文本性能专项
 
-`python scripts/realtime-llm-performance.py` 复用现有 `.env.test`（API App Key、并发、重复、warmup、预算、`OD_PERF_MAX_OUTPUT_TOKENS`，默认128）。无需 WAV、新 Key 或新增环境变量，忽略通用 OD_PERF_PROFILE，只用 API App。前提：专用实际绑定 API LLM 的测试应用、无工具/MCP/外部知识库、允许客户端纯文本输出、手动 response.create 和输出 token 上限；提示词仅为中性测试，不应引入外部副作用。公开 SDK 不暴露上游 route/model proof，应用身份由操作者确认，报告标明 operator_configured_not_verified；Gateway 内部仍确认本应用实际授权路由。实际 text-only session.updated 或无工具、输出 cap 回读不满足即在生成前停止，不自动换 App/模型。
+`python scripts/realtime-llm-performance.py` 复用现有 `.env.test`（API App Key、并发、重复、warmup、预算、`OD_PERF_MAX_OUTPUT_TOKENS`，默认128）。无需 WAV、新 Key 或新增环境变量，忽略通用 OD_PERF_PROFILE，只用 API App。前提：专用实际绑定 API LLM 的测试应用、有效文字打断策略为立即打断或播放期间聆听（不启用最终 RJ 的语义策略）、无工具/MCP/外部知识库、允许客户端纯文本输出、手动 response.create 和输出 token 上限；提示词仅为中性测试，不应引入外部副作用。公开 SDK 不暴露上游 route/model proof，应用身份由操作者确认，报告标明 operator_configured_not_verified；Gateway 内部仍确认本应用实际授权路由。实际 text-only session.updated 或无工具、输出 cap 回读不满足即在生成前停止，不自动换 App/模型。
 
-每轮固定长度独立校验文本（并发/轮次编号不同），传入 conversation.item.create，确认其 added 后显式发 response.create。只接受有相同响应与输出 item 的纯文本增量和完整终态；拒绝工具、音频、串轮、错误或不同文本，不自动重试。普通 typed text Cascade 直达 Stage2；不经过 ASR、VAD、Judge、TTS。反复测试复用同一 Realtime session，历史会增长，不将不同轮视为空白会话。用户必须确认已独占试验环境、无副作用工具及检索，明确真实 LLM 供应商可能计费；请求 token cap 不是供应商账单上限。
+每轮固定长度独立校验文本（并发/轮次编号不同），传入 conversation.item.create，确认其 added 后显式发 response.create。只接受有相同响应与输出 item 的纯文本增量和完整终态；拒绝工具、音频、串轮、错误或不同文本，不自动重试。上述非语义策略的普通 typed text Cascade 直达 Stage2，不经过 ASR、VAD、Judge、TTS；脚本不覆盖应用的打断策略，若启用了语义打断可能运行 RJ，不属于纯 LLM 样本。反复测试复用同一 Realtime session，历史会增长，不将不同轮视为空白会话。用户必须确认已独占试验环境、无副作用工具及检索，明确真实 LLM 供应商可能计费；请求 token cap 不是供应商账单上限。
 
 客户端 response.create 本地发送→首个非空白文本增量为 TTFT；同时报告首次用户文本发送→首文本、response.create→完成、首文本→完成。Gateway TTFT 是 Gateway 自己输入观测→首文本，response.created→done 另列，Stage2 使用匹配 response/input trace 的原生请求首/总，不混时钟。缺失 trace 时保留客户端成功样本但 status=partial，意外 Stage 或错误关联失败。报告 token_source=response_usage/native_stage 的明确计数，分别统计，不将字符或含推理/缓存未知的计数冒充实际可见生成 TPS；无观察值为 null。报告 `test-results/llm-performance/run-*/report.json`、`turns.csv`，均脱敏。默认 dry-run；确认后：
 ```sh
@@ -187,13 +191,13 @@ J01（文本最终 RJ）、J02（音频 final RJ）、J03（流式 partial IJ）
 OD_ACCEPTANCE_SUITE=judge OD_ACCEPTANCE_MAX_TURNS=10 OD_ACCEPTANCE_MAX_CONNECTIONS=6 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
 ```
 
-可直接将这三个设置写入 .env.test，随后只运行原命令。仍须原有 OD_TEST_RUN=1、OD_TEST_CONFIRM_TARGET=1。先使用 OD_TEST_RUN=0 查看计划。推荐每用例60秒、全局300秒；若原文件配置了更低超时，需显式调整。J04 是公开文字判定事件和实际输出生命周期：空闲 YES/NO，旧有声生成中的 YES/NO。V04 保留流式语音正/负对照及原严格断言。真实模型对指定语句的判断可能与预期不同，这属于现场不通过/证据不足，不能靠离线 PASS、重复请求或放宽条件掩盖。J04 若旧生成过快结束，不能声称验证了重叠；必要时用既有受控环境另验证，不自动重试。批处理/流式音频最终私有 RJ、文本无 IJ 调用和 IJ KEEP/WAIT 的实际调用与结果在离线 Native 测试观察，OD-v2 不暴露私有标签；V02 的 batch/streaming ASR 差异仍保留。尚无独立现场 batch RJ 正/负专项；不以 J02 替代部署验证。全验收 all 自动包含 J04 与 J01–J03 离线结果、原 V04；固定预算的用户注意加6轮及4连接或设置 auto。原 Full/Smoke 不变。
+可直接将这三个设置写入 .env.test，随后只运行原命令。仍须原有 OD_TEST_RUN=1、OD_TEST_CONFIRM_TARGET=1。先使用 OD_TEST_RUN=0 查看计划。推荐每用例60秒、全局300秒；若原文件配置了更低超时，需显式调整。J04 是公开文字判定事件和实际输出生命周期：空闲 YES/NO，旧有声生成中的 YES/NO。V04 保留流式语音正/负对照及原严格断言。真实模型对指定语句的判断可能与预期不同，这属于现场不通过/证据不足，不能靠离线 PASS、重复请求或放宽条件掩盖。J04 若旧生成过快结束，不能声称验证了重叠；必要时用既有受控环境另验证，不自动重试。批处理/流式音频最终私有 RJ、文本无 IJ 调用和 IJ KEEP/WAIT 的实际调用与结果在离线 Native 测试观察，OD-v2 不暴露私有标签；V02 的 batch/streaming ASR 差异仍保留。尚无独立现场 batch RJ 正/负专项；不以 J02 替代部署验证。全验收 all 自动包含 J04 与 J01–J03 离线结果、原 V04；固定预算依据所选套件的实际计划，`all` 可设 auto；Full/Smoke 不包含 J04。
 
 ### J04 未确认判定排查
 
 J04 的空闲负例使用「这条是备注，不用回复。」，重叠负例使用「嗯，我只是附和，这条不用回复。」（不用回复不等于停止旧播放）。原「嗯嗯，我在听。」保留为独立、可选的人工模型质量观察：新建仅文本输入＋音频输出的语义打断会话，发送该原句，观察关联的 text_released/text_listen，记录实际判断；尤其空闲时它可能表示邀请开口，不能规定一定 NO。此观察不自动运行、不计入 J04、需要操作者另行授权真实请求。
 
-每个控制独立会话；只有已取得明确、正确关联但相反的最终判定（judge_expected_reply/ignore），且确认该会话显式关闭、关闭阶段未收到服务器错误或冲突的决定/协议事件时，才继续剩余控制。在报告中保留其 FAIL、reason 及 session_close_confirmed；总体仍 FAIL。J04 触发 fallback/cancelled 仍为 BLOCKED（已有其他控制失败时总体 FAIL），认证、传输、协议、预算、超时及不确定关闭仍停止后续控制，后续未运行不能当失败；离线 J01–J03 与真实模型结果分别报告。新版报告的 `checks.judge_controls` 包含 idle_yes、idle_no、overlap_yes、overlap_no 各自状态、阶段、固定类别决策计数及关闭时的决策/响应计数。关闭期间收到 `text_released` 或模型响应不能令 fallback 通过。未运行控制为 NOT_RUN；计数不保留原文、原始 ID、音频或模型内容。
+每个控制独立会话；只有已取得明确、正确关联但相反的最终判定（judge_expected_reply/ignore），且确认该会话显式关闭、关闭阶段未收到服务器错误或冲突的决定/协议事件时，才继续剩余控制。在报告中保留其 FAIL、reason 及 session_close_confirmed；总体仍 FAIL。J04 触发 fallback/cancelled 仍为 BLOCKED（已有其他控制失败时总体 FAIL），认证、传输、协议、预算、超时及不确定关闭仍停止后续控制，后续未运行不能当失败；离线 J01–J03 与真实模型结果分别报告。报告的 `checks.judge_controls` 包含 idle_yes、idle_no、overlap_yes、overlap_no 各自状态、阶段、固定类别决策计数及关闭时的决策/响应计数。关闭期间收到 `text_released` 或模型响应不能令 fallback 通过。未运行控制为 NOT_RUN；计数不保留原文、原始 ID、音频或模型内容。
 
 Native Head 的 `text overlap judge fallback cause=<固定原因> budget=<固定区间> probe_budget=<状态>` 每次实际 fallback 最多记一行。原 1s deadline（含 Stage submit、结果、清理及 owner mailbox 消费）不改：
 - `cause=unknown_verdict`：最终标签不明确，或操作异常后没有得到明确标签；原有 exception_class 行可辨异常。不能由此假设实际输出是什么。
@@ -207,7 +211,7 @@ Native Head 的 `text overlap judge fallback cause=<固定原因> budget=<固定
 OD_ACCEPTANCE_SUITE=judge-text OD_ACCEPTANCE_MAX_TURNS=6 OD_ACCEPTANCE_MAX_CONNECTIONS=4 ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
 ```
 
-`judge-text` 仅选择 J04，其他组不运行；先设置 OD_TEST_RUN=0 预览。或者继续使用原 `judge` 套件（J04 BLOCKED 时原有 fail-fast 停止 V04）。实际生成可能计费。升级 Native Head 仅为新增进一步诊断日志；测试脚本的新报告无需服务升级。已有旧日志或旧报告无法反推新增字段。
+`judge-text` 仅选择 J04，其他组不运行；先设置 OD_TEST_RUN=0 预览。或者继续使用原 `judge` 套件（J04 BLOCKED 时原有 fail-fast 停止 V04）。实际生成可能计费。Head 必须包含上述诊断日志生产代码才能提供该证据；旧日志或旧报告无法反推缺失字段。
 
 ### Realtime 媒体增量与被动判定精简
 

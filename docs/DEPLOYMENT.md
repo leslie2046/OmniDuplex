@@ -34,13 +34,13 @@ sh scripts/console.sh start --admin-subject "YOUR_OIDC_SUB"
 
 打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
 
-### 一键构建全部项目镜像（待验证）
+### 一键构建全部项目镜像
 
 在构建机复制 `.env.build.example` 至 `.env.build`（已有文件保留）。填写仓库和标签，PUSH=1 表示全部构建成功后推送，PUSH=0 仅构建。执行 `sh scripts/build-all.sh`。
 
 包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `v1`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
 
-构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。新增无 Docker daemon 的编排回归测试，实际完整镜像构建及推送待验证。
+构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。编排回归不需要 Docker daemon；实际构建、推送和部署结果须分别检查，不以编排测试代替。
 
 ### 同机一键启动、停止、升级
 
@@ -128,30 +128,32 @@ python3 scripts/console.py deploy
 
 `stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接在 .env.console 恢复旧标签并重新 start 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
 
-## 推理运维与高可用（待验证）
+## 推理运维与高可用
 
-控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库迁移至 0031（MCP 连接加密入库）。详见[控制台部署与运维](CONSOLE.md)。真实多 GPU 环境待验证。
+控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库按 Alembic head 迁移；数据库版本以仓库迁移链为准。详见[控制台部署与运维](CONSOLE.md)。真实多 GPU 环境待验证。
 
 镜像升级使用部署者固定的 digest，暂停并排空目标实例后，在该宿主机执行 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh aura upgrade`（或 cascade_judge_9b）。先拉取镜像，再整组重建 Head/Stage，保留数据卷，核验 image ID 和新 Head 路由就绪。完成实际文本+音频探测后手动恢复接入，再处理下一台。也支持可选 Console 自动滚动版本发布：部署者预拉取同一固定 digest、启用各 Agent 的受限发布能力并设置 OD_ROLLING_RELEASES 后，在服务详情发起整实例发布；失败保持暂停，不自动回滚。详见 [发布配置与安全边界](CONSOLE.md)。
 
-## 原生 Stage 解耦部署（实验性）
+<a id="原生-stage-解耦部署实验性"></a>
+
+## 原生 Stage 解耦部署
 
 与单容器部署并存。采用 vLLM-Omni 原生 `--stage-id none`（API + Orchestrator + OmniMaster）和 `--headless --stage-id N`，不使用自定义 HTTP Stage 协议。
 
 ![独立 Stage 容器架构](architecture-stages.svg)
 
-- 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。API 配置使用 llm-api 作为 LLM 容器。分布式部署可以选择独立 CPU 容器替代 Talker 和 Code2Wav。 [API TTS Stage](API_TTS.md)
+- 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。共享 `cascade` 还启动独立 asr-api、llm-api、tts-api CPU Worker；本地模型容器仍保留。同一 Head 按应用绑定选择对应路径。 [API TTS Stage](API_TTS.md)
 - 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
 - 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
-纯本地使用 `cascade_judge_9b`，共享部署使用 `cascade`。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
+纯本地使用 `cascade_judge_9b`，共享部署使用 `cascade`（其启动脚本自动设置实验级联开关）。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
 
 如果仍在运行早期版本的同名 `cascade` 或 `cascade_judge` 分容器部署，先用原版本脚本停止原 Profile，再升级并启动 `cascade_judge_9b`。
 
 ### 首次切换
 
-首次使用解耦部署必须先重新构建/推送镜像（沿用下方原生统一后端命令，不改变标签）。新增 headless 初始化补丁仅打开上游已有的 SH/EX 阶段锁，共享 /tmp 防止同卡模型初始化期间互相干扰。先停止原单容器部署，在 .env.pipeline 中确保 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像：
+首次使用解耦部署必须先重新构建/推送镜像（沿用下方原生统一后端命令，不改变标签）。新增 headless 初始化补丁仅打开上游已有的 SH/EX 阶段锁，共享 /tmp 防止同卡模型初始化期间互相干扰。先停止原单容器部署，使用 `cascade_judge_9b` 时在 .env.pipeline 中设置 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像；共享 `cascade` 由启动脚本设置开关：
 
 ```sh
 git pull origin main
@@ -184,7 +186,7 @@ sh scripts/pipeline.sh cascade_judge_9b logs llm
 
 命令只重建 llm 容器，不重建其他容器；如果涉及 Head 侧 Prompt、Bridge、调度、协议或模型配置，不能仅靠重启 LLM 更新 Head 中的代码。单 Stage 的重新注册与恢复目前尚未实测；如无法恢复，可完整 stop/start 回退。
 
-服务名：head、asr、judge、llm、talker、code2wav、webui。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
+本地服务名：head、asr、judge、llm、talker、code2wav、webui。共享部署另有 asr-api、llm-api、tts-api。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
 
 ```sh
 # 整体关闭
@@ -310,32 +312,30 @@ sh scripts/pipeline.sh cascade_judge_9b logs head
 
 固定使用 0.34.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
 
-### Stage 性能指标（实验性）
+### Stage 性能指标
 
-原生 Cascade 新增请求级单调时钟观测，复用原有 `vllm_omni.stage_metrics` 元数据。Stage 提交、首次/最后有效输出及真实终止由 Orchestrator 可见事件记录；Talker Codec 可能直接经 Connector 传输而不可见，缺失显示 —。原始上游指标仍保留，不将累计生成耗时称为纯推理时间。需要重建后端镜像并 GPU 验收；不引入 OTEL。
+原生 Cascade 使用请求级单调时钟观测，复用原有 `vllm_omni.stage_metrics` 元数据。Stage 提交、首次/最后有效输出及真实终止由 Orchestrator 可见事件记录；Talker Codec 可能直接经 Connector 传输而不可见，缺失显示 —。原始上游指标仍保留，不将累计生成耗时称为纯推理时间。需要重建后端镜像并 GPU 验收；不引入 OTEL。
 
 ### 日常快速构建（本地 Runtime Base）
 
-构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/pipeline.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
+已准备 `omniduplex-base:native` 时，沿用[构建镜像](#2-构建镜像)的命令和 `.env.build`。模板 PUSH=0 仅构建；未配置文件或变量时，单独 Native 构建脚本默认 PUSH=1，须显式确认。基础镜像缺失时直接报错，不自动联网安装；如需首次官方镜像构建，显式提供锁定上游 SHA 和基础镜像。
 
 ### Server input idle timeout
 Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Generation alone retains at most 120 additional seconds of grace. For ACK-only playback, Native tracks the response/epoch and server-sent audio cursor. Only validated, strictly advancing actual played-millisecond acknowledgements protect an outstanding response beyond the original absolute grace, until 120 seconds without effective progress. A fully played current audio chunk is not a final acknowledgement while the same response is still generating; final completion requires generation to end and the playback cursor to catch up. A first outstanding playback with no advancing ACK remains bounded by the original absolute grace and the 120-second stall window. Repeated, stale, invalid, out-of-bound acknowledgements, output generation and heartbeats do not renew progress. Once a naturally completed response has a validated final playback ACK, the configured idle window starts again at the later of generation completion and final playback confirmation, independently of the last-input clock. Explicit clear, cancellation, failure, duplicate/late ACK and stale owners do not restart the idle window. The generation/no-progress protection remains bounded; completion of an independent response does not expand another response’s protection budget. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.pipeline` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
 
-### 多会话并发验收（第一阶段）
+### 多会话并发验收
 
-三个 Cascade profile 默认 `duplex_session.max_sessions: 4`，所有 Stage 的 `max_num_seqs: 1` 保持不变。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。
+两个级联入口使用同一 `cascade_judge_9b.yaml`，仓库默认 `duplex_session.max_sessions: 4`；实际容量可由实例覆盖，须核对生效配置，每 Stage 的 `max_num_seqs` 与会话容量独立。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。
 
-### Native Server-side MCP（第一版，待集成验收）
+### Native 直连 WebUI 的 Server-side MCP
 
-默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
+此段仅面向受控网络中的原生直连 WebUI：Head 内 MCP Python SDK 执行 Streamable HTTP。Console SDK/Playground 使用服务器托管 MCP 授权与目录，详见 [APPS](APPS.md) 和 [Realtime API](../console/src/realtime-api.md)，不得把 Native 私有直连参数作为公开网关能力。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
 
 WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 默认开启，MCP 默认关闭）。MCP 仅在 Native Cascade 模式可用，WebUI 不再执行 MCP ；连接前的检查按钮只验证 JSON 和客户端 Function，MCP 实际发现发生于首次 session.update。旧版后端的 MCP 浏览器注册入口不再提供。
 
-## 初始本地超级管理员（待验证）
+## 初始本地超级管理员
 
-迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
-
-修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin` 显式重置，随后重新 start 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
+私有 `.env.console` 配置 `OD_ADMIN_USERNAME` 和 `OD_ADMIN_PASSWORD`。已有账号不被环境变量自动覆盖；需要修改时使用 `sh scripts/console.sh reset-admin`，再启动 Console。此操作撤销该管理员的登录会话而非应用 API Key。完整初始化、限频、权限、备份及降级边界见 [Console 后端手册](../console/backend/README.md#初始本地超级管理员)，不要提交或回显密码。
 
 ## Node Agent
 
@@ -376,7 +376,7 @@ sh scripts/pipeline.sh agent pull
 sh scripts/pipeline.sh agent start
 ```
 
-Agent Compose 新增宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mounts（不新增环境变量、不加入 host 网络、不增加 capability）；如已有外部反向代理严格限制 Monitor 路径，需按相同内部 HTTPS 鉴权策略允许 /projects/<project>/v1/monitor/host-network 的 GET。控制口与 Monitor ACL 不改变。不需要重启任何推理 Stage，升级 Agent 前须确认无正在执行的维护操作。现有 CPU/内存采集及历史保持原接口；旧 Agent 尚未升级时网络面板显示缺测。
+Agent Compose 挂载宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mounts（不新增环境变量、不加入 host 网络、不增加 capability）；如已有外部反向代理严格限制 Monitor 路径，需按相同内部 HTTPS 鉴权策略允许 /projects/<project>/v1/monitor/host-network 的 GET。控制口与 Monitor ACL 不改变。不需要重启任何推理 Stage，升级 Agent 前须确认无正在执行的维护操作。现有 CPU/内存采集及历史保持原接口；旧 Agent 尚未升级时网络面板显示缺测。
 
 在目标 Linux 主机运行 `cat /proc/net/dev`，并比较 `sar -n DEV 1`（主机已安装 sysstat 时）的对应网卡收发速率（kB/s 转 Mbps 按工具实际单位换算）；在资源页按网卡选择观察既有业务负载，注意分钟峰值、页面约一分钟刷新和监控计量时间差。若只有虚拟网卡、首次采样或挂载不可用，显示 —；不为获得测试数据主动测速或改变公网带宽。
 
@@ -406,11 +406,11 @@ Agent Compose 新增宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mou
 
 已有共享部署更新脚本后可直接使用 `sh scripts/pipeline.sh cascade pull`，沿用现有 Compose 项目和实例配置。
 
-全级联应用经 Console Gateway 连接配置的 Native Head。共享部署中，同一个 Head 可承载选择不同模型来源的应用。每个应用独立选择本地或 API ASR、本地或 API LLM。API ASR 在整轮音频提交后识别。不同模型组合共用 Response Judge，回复经同一套 Talker、Code2Wav。文本输入直接进入逻辑 Stage 2。每个会话由应用选择本地 GPU LLM 或托管 API Worker。DeepSeek 和 Qwen 是后者的供应商选项。Gateway 在首个 session.update 后等待 Head 确认绑定，再放行输入。签名、绑定或供应商失败时禁止改走另一条路径。
+全级联应用经 Console Gateway 连接配置的 Native Head。共享部署中，每个应用独立选择本地或 API ASR、LLM、TTS。非流式 ASR 在整段提交后识别；已声明并实现的流式 API ASR 在说话时持续上传 PCM，Head 判停后确认最终转写。不同模型组合共用 Response Judge，本地 TTS 使用 Talker、Code2Wav，API TTS 使用独立 Worker。文本输入直接进入逻辑 Stage 2。每个会话由应用选择本地 GPU LLM 或托管 API Worker。DeepSeek 和 Qwen 是后者的供应商选项。Gateway 在首个 session.update 后等待 Head 确认绑定，再放行输入。签名、绑定或供应商失败时禁止改走另一条路径。
 
 ### 配置与切换
 
-重新构建并部署本次 Native、Node Agent 和 Console API 镜像。先暂停两个应用入口并排空会话，按原 Profile 执行 stop。保留原配置用于回滚。按[托管模型说明](API_LLM.md)配置 Console 凭据加密、供应商、模型和 Worker 的内部解析接口。以下地址为示例，Head 反向代理仅允许 Gateway 访问，不向客户端开放。确认 Console 容器可达该地址，Worker 能访问解析接口。
+启用共享级联时部署版本兼容的 Native、Node Agent 和 Console API 镜像。先暂停两个应用入口并排空会话，按原 Profile 执行 stop。保留原配置用于回滚。按[托管模型说明](API_LLM.md)配置 Console 凭据加密、供应商、模型和 Worker 的内部解析接口。以下地址为示例，Head 反向代理仅允许 Gateway 访问，不向客户端开放。确认 Console 容器可达该地址，Worker 能访问解析接口。
 
 ```dotenv
 # .env.console
@@ -434,7 +434,7 @@ NODE_AGENT_CONFIG=./deploy/native/node-agent.shared.yaml
 
 共享模式下，所有 Gateway 副本须使用同一个 PostgreSQL、身份域、完全一致的 Head 地址和相同的 OD_SHARED_CASCADE_MAX_SESSIONS。默认 4，按 Head 的实际会话上限和实测可承载并发取较小值。只验证单路时设为 1。网关在鉴权事务内统计该地址的有效会话租约，本地与 API 合计计数，文本会话也预留名额。平台总上限仍独立生效。满额返回 capacity_exhausted 和 WebSocket 1013。变更只影响新连接。按地址预留覆盖该 Head 的整套共享 Stage，不能跨别名、跨独立数据库或约束绕过网关直连的流量。更新前排空并统一重建 Console API，避免混用新旧准入逻辑。仅更新此网关逻辑无需重新加载推理模型。
 
-按 [托管级联配置](API_LLM.md#console-托管-api-llm-模型待验证)填写共享签名密钥和三个独立的解析令牌。启用共享级联前移除原本地级联路由池。升级旧共享部署需补齐 Worker 解析配置并停止旧实例后再启动。`cascade` 会启动三个 API Worker，保留原本地模型的显存预算。
+按 [托管级联配置](API_LLM.md#console-托管-api-llm-模型)填写共享签名密钥和三个独立的解析令牌。启用共享级联前移除原本地级联路由池。升级旧共享部署需补齐 Worker 解析配置并停止旧实例后再启动。`cascade` 会启动三个 API Worker，保留原本地模型的显存预算。
 
 ```sh
 sh scripts/pipeline.sh cascade pull
@@ -444,15 +444,15 @@ sh scripts/pipeline.sh cascade verify
 sh scripts/pipeline.sh cascade api-status
 ```
 
-重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 配置 `profile: cascade_shared`，重建 Agent。Console 的监控配置使用 `service: cascade` 与 `profile: cascade_judge_9b`。共享实例禁用整实例滚动发布。
+重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。实例映射使用 [node-agent.shared.yaml](../deploy/native/node-agent.shared.yaml)（内部容量/profile 标识仍为 `cascade_shared`，不是公开 model 或 pipeline.sh 命令），重建 Agent。Console 的监控配置使用 `service: cascade` 与 `profile: cascade_judge_9b`。共享实例禁用整实例滚动发布。
 
 同一个 Head 可并行提供本地和 API TTS，应用在模型配置中选择合成模型。 [API TTS 配置](API_TTS.md)
 
 ### 验收与回退
 
 1. 记录 Head 与各 Worker 的容器 ID、StartedAt 和 GPU 进程。确认每个共享 Stage 只有一个容器。verify 检查注册、预热和套接字，生成效果需用真实请求验证。
-2. 保持原会话上限，通过 Gateway 分别测试全级联的四种 ASR/LLM 绑定（本地/本地、本地/API、API/本地、API/API），最后再次测试本地/本地。每种绑定使用新会话，先发送 session.update 并等待确认。分别验证文本、语音、Judge 拒答、打断和下一轮；API ASR 只在音频提交后执行，文本输入不触发 ASR。核对对应 Worker 用量及完成标记（本地路径不得增加对应 API Worker 计数），助手音频及上下文无串线。该试验不提高并发容量。
-3. 排空后逐个执行 `sh scripts/pipeline.sh cascade restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm、llm-api 和 asr-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
+2. 保持原会话上限，通过 Gateway 分别测试全级联的四种 ASR/LLM 绑定（本地/本地、本地/API、API/本地、API/API），最后再次测试本地/本地。每种绑定使用新会话，先发送 session.update 并等待确认。分别验证文本、语音、Judge 拒答、打断和下一轮；非流式 API ASR 只在音频提交后执行，流式 API ASR 在用户说话时发送音频并在最终轮次边界确认；文本输入不触发 ASR。核对对应 Worker 用量及完成标记（本地路径不得增加对应 API Worker 计数），助手音频及上下文无串线。该试验不提高并发容量。
+3. 排空后逐个执行 `sh scripts/pipeline.sh cascade restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm、llm-api、asr-api 和 tts-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
 4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。
 
 ### 同机 Agent 连接
@@ -479,6 +479,6 @@ PASS 要求每轮有完成的音频回复和五个 Stage 的执行指标，API �
 
 1. 备份数据库、现行部署配置及旧镜像清单；停止接入并排空全级联，确认滚动任务和 Stage 运维无未解决操作，停止旧 Console 副本。不要混用新旧 Console API / Web。
 2. 迁移配置。把 `OD_SESSION_DEFAULTS` 中原本地级联的键收敛为 `cascade`，原托管级联默认值单独放到 `OD_CASCADE_HOSTED_SESSION_DEFAULTS`（未设置保持原透传）。`OD_GATEWAY_ROUTE_POOLS`、`OD_ROLLING_RELEASES` 的全级联键及 `OD_INFERENCE_MONITORS` 的 service、Webhook 的 services 改为 `cascade`。实例 ID、端点、Token 与物理 profile 不变；同一物理端点只保留一个 Monitor。
-3. 使用 API 模型时，按[托管级联配置](API_LLM.md#console-托管-api-llm-模型待验证)设置 Head、签名密钥及解析令牌。旧静态部署按[迁移步骤](API_LLM.md#旧静态路由迁移)将模型接入 Console。
-4. 升级迁移 `0040` 后启动新 Console API 与 Web，复核已有应用的 ID、API Key、模型和 ASR 绑定，以及两种来源的真实调用。原托管模式完全没绑 LLM 的旧应用保持不可接入（迁移时停用），不会自动开始本地推理。原两种模式的服务级暂停按保守规则合并：任一路原先暂停则统一服务仍暂停；管理员核验后再恢复。
+3. 使用 API 模型时，按[托管级联配置](API_LLM.md#console-托管-api-llm-模型)设置 Head、签名密钥及解析令牌。旧静态部署按[迁移步骤](API_LLM.md#旧静态路由迁移)将模型接入 Console。
+4. 使用当前 Console 部署入口执行 Alembic upgrade head 后启动 API 与 Web（0040 是历史全级联合并迁移，不是当前目标版本），复核已有应用的 ID、API Key、模型和 ASR 绑定，以及两种来源的真实调用。原托管模式完全没绑 LLM 的旧应用保持不可接入（迁移时停用），不会自动开始本地推理。原两种模式的服务级暂停按保守规则合并：任一路原先暂停则统一服务仍暂停；管理员核验后再恢复。
 5. 回滚应恢复升级前数据库备份与两端配置和镜像；不尝试用一个合并后的状态猜恢复旧独立策略。原来以模式命名的监控指纹可能重建，既有历史不会被自动挂到未确认的新实例。验证维护及监控后再放量。

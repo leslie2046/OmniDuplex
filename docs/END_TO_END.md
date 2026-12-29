@@ -1,6 +1,6 @@
 # 原生端到端部署 / Native end-to-end deployment
 
-状态：待验证 / Pending GPU acceptance.
+部署与人工验收状态见 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)。以下为独立端到端部署契约，GPU 实测不应由镜像构建推断。
 
 四种流水线使用相同的 `OMNI_IMAGE`（默认 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`），无需新增镜像。端到端复用上游 MiniCPM-o 4.5 原生 Duplex Plugin、三个内部 Stage 和 SharedMemoryConnector，不经过级联 ASR、Judge、LLM API 或 Qwen3-TTS。当前部署为单容器、单 GPU、单会话；不是四种流水线同时运行。
 

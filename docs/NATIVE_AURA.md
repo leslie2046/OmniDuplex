@@ -70,7 +70,6 @@ sh scripts/pipeline.sh aura logs aura
 sh scripts/pipeline.sh aura stop
 ```
 
-Equivalent lower-level command: `sh scripts/pipeline.sh aura restart talker`.
 Other workers must retain their container IDs. Head restart requires a full
 coordinated stop/start, and live session continuity during worker restart
 is not guaranteed. The GPU budgets are unchanged; verify free VRAM and fresh
@@ -118,9 +117,9 @@ unchanged. No model restart, MCP re-registration or history reset is needed.
   bypasses downstream synthesis; validate that no codec requests are launched.
   Stage observations share Cascade's monotonic request-local metrics and
   codec observations; the OTLP HTTP exporter is opt-in with
-  OMNI_OTEL_ENABLED=1 and OTEL_EXPORTER_OTLP_ENDPOINT. Root/stage spans and
-  metrics carry the AURA pipeline label; MCP RPC spans use the shared
-  exporter. Missing timings remain missing. Headless stage restart and TTS
+  OMNI_OTEL_ENABLED=1 and OTEL_EXPORTER_OTLP_ENDPOINT. The external exporter is Logs-only; native StageTiming and Console
+  performance data remain independent. See [OpenTelemetry Logs](OPENTELEMETRY.md).
+  Missing timings remain missing. Headless stage restart and TTS
   live updates are implemented and await real deployment validation.
 * Check all four stages are ready, then use two distinct real audio/video
   turns; confirm input transcript, respond/silent behavior, assistant text
@@ -140,4 +139,4 @@ unchanged. No model restart, MCP re-registration or history reset is needed.
 * AURA's model license is CC BY-NC 4.0; commercial use requires appropriate
   authorization. Review the model card before deployment.
 
-Status: pending real deployment validation.
+Deployment/acceptance status: [OmniDuplex Development](https://github.com/users/leslie2046/projects/1). The checks above define the required real deployment evidence.

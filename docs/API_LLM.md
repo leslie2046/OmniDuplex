@@ -51,10 +51,7 @@ Usage is provider-reported. Token-by-token TPS/TPOT
 is unavailable. The input context guard is a byte-based approximation;
 the remote service enforces its actual token limit.
 
-Deployment testing confirmed text and voice replies, incremental TTS, and
-interruption. Live tool follow-up, multiturn, failure handling, and local-profile
-regression still need verification. The current WebUI targets one running
-server profile.
+The native WebUI targets one running server profile. Deployment, protocol and performance acceptance evidence is maintained in [issues](https://github.com/leslie2046/OmniDuplex/issues); see the [performance methodology](REALTIME_PERFORMANCE.md) for measurement boundaries.
 
 ## 旧静态路由迁移
 
@@ -62,9 +59,11 @@ API LLM 统一从 Console 解析供应商和模型配置。旧静态路由、默
 
 先备份旧部署配置并排空会话。旧供应商仍对应 Console 预置项时，在供应商页面填写地址及所需 API Key，然后重新保存。此操作保留供应商、模型和应用的原有绑定 ID。旧供应商无法匹配预置项时，在支持的预置供应商下登记模型，再到应用设置重新绑定。若监控仍关联已退役的 Head，将其网关地址更新为启用的 Head。验证应用的文本、语音及工具调用后恢复接入。
 
-## Console 托管 API LLM 模型（待验证）
+<a id="console-托管-api-llm-模型待验证"></a>
 
-客户端仅使用应用 API Key 连接统一 `/v1/realtime`，可以省略 model 查询参数和 session.model。Gateway 从应用解析 Pipeline、LLM 和会话默认参数；API LLM Worker 按请求向私有 Console 解析接口读取版本固定的配置，调用对应 Provider Adapter。
+## Console 托管 API LLM 模型
+
+客户端仅使用应用 API Key 连接统一 `/v1/realtime`，可以省略 model 查询参数和 session.model。Gateway 从应用解析 Pipeline、LLM 和会话默认参数；API LLM Worker 使用版本化配置/凭据缓存；每次真实请求仍通过私有 Console 权威校验，命中不重新解密或读取完整配置，随后由对应 Adapter 调用供应商。
 
 一次性配置 Console 的 `.env.console`。签名密钥和三个 Worker 的解析令牌分别生成独立随机值。配置托管级联 Head 后，Console 会提供 API ASR、LLM 和 TTS 模型绑定。
 
@@ -102,39 +101,39 @@ OMNI_TTS_API_RESOLVE_TOKEN=<tts-resolver-token>
 
 ## API Worker 运行约束
 
-### Native API 传输边界与取消回归（待验证）
+### Native API 传输边界与取消回归
 
 OpenAI-compatible 与 MiniMax SSE 共用解码后 8 MiB 总流量、1 MiB 单行及事件限制，不按固定大小累积 token delta；默认禁用环境代理，非法协议统一返回脱敏错误。ASR Worker 将非法 PCM 输入与上游故障区分，保持独立取消和资源清理。新增 CPU 测试覆盖畸形及超限 SSE、首段即时输出、LLM/ASR 取消清理。需要构建新版 Native 镜像并升级相关服务；真实供应商、GPU 与语音首包验收仍待验证。
 
-### Native API ASR 过期轮次取消（待验证）
+### Native API ASR 过期轮次取消
 
-远程整段 ASR 提交后，Head 在识别等待期间每 50ms 检查可见的会话关闭、epoch 及固定路由变化；过期轮次取消子任务并等待清理，不提交迟到转录，不触发后续 Judge/LLM/TTS。正常完成不等待轮询周期，实际识别失败及外部任务取消沿用原语义。已经完成但随后过期的识别仍属于成功识别观测，不代表生成回复。取消 UDS 请求后 Worker 原有断开监测负责取消供应商请求；不能保证供应商已停止计费或远程运算。该机制只能感知已由 Native Runtime 更新的状态，不替代上游事件调度或语义打断。新增 CPU 回归测试，真实 Head 调度、GPU 及供应商取消验收待完成。需重建 Native 镜像，无 UI 或数据库迁移。
+远程整段 ASR 提交后，Head 在识别等待期间每 50ms 检查可见的会话关闭、epoch 及固定路由变化；过期轮次取消子任务并等待清理，不提交迟到转录，不触发后续 Judge/LLM/TTS。正常完成不等待轮询周期，实际识别失败及外部任务取消沿用原语义。已经完成但随后过期的识别仍属于成功识别观测，不代表生成回复。取消 UDS 请求后 Worker 原有断开监测负责取消供应商请求；不能保证供应商已停止计费或远程运算。该机制只能感知已由 Native Runtime 更新的状态，不替代上游事件调度或语义打断。离线回归覆盖过期轮次取消；真实供应商是否终止已接受请求须验证。
 
-### Native API LLM 请求生命周期与 Worker 准入（待验证）
+### Native API LLM 请求生命周期与 Worker 准入
 
-API Stage 收到终态即关闭生成器，未收到终态的 EOF 转为明确错误，避免请求 ID 悬挂。CPU LLM Worker 最多同时接收 4 个请求（含读取请求体、解析路由与流式生成），请求体上限 8 MiB、读取限时 5 秒；超限返回 413，容量不足返回 503，非法输入返回 400，不自动重试或回退。响应完成或断开后释放准入名额，保留 /health 传输就绪语义。新增 CPU/UDS 回归测试，实际 GPU、并发及供应商验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
+API Stage 收到终态即关闭生成器，未收到终态的 EOF 转为明确错误，避免请求 ID 悬挂。CPU LLM Worker 最多同时接收 4 个请求（含读取请求体、解析路由与流式生成），请求体上限 8 MiB、读取限时 5 秒；超限返回 413，容量不足返回 503，非法输入返回 400，不自动重试或回退。响应完成或断开后释放准入名额，保留 /health 传输就绪语义。CPU/UDS 回归验证准入和释放边界，不替代实际供应商容量测试。
 
-### API Worker 独立并发配置（待验证）
+### API Worker 独立并发配置
 
-`OMNI_ASR_API_MAX_CONCURRENT` 与 `OMNI_LLM_API_MAX_CONCURRENT` 分别控制 CPU ASR、LLM Worker 的请求准入，默认均为 4，允许整数 1–128。参数由服务端启动配置提供，不允许客户端覆盖；无效值拒绝启动。修改后需要重建对应 Worker 容器以读取新环境变量，不必重启 GPU 模型 Stage。实际可支持的端到端并发还受 Head、Judge、TTS、上游限流与 Console 配额约束。新增 CPU 配置验证测试，实际部署和容量压测待验证。
+`OMNI_ASR_API_MAX_CONCURRENT` 与 `OMNI_LLM_API_MAX_CONCURRENT` 分别控制 CPU ASR、LLM Worker 的请求准入，默认均为 4，允许整数 1–128。参数由服务端启动配置提供，不允许客户端覆盖；无效值拒绝启动。修改后需要重建对应 Worker 容器以读取新环境变量，不必重启 GPU 模型 Stage。实际可支持的端到端并发还受 Head、Judge、TTS、上游限流与 Console 配额约束。按实际部署容量压测，不能将默认准入当作供应商限额。
 
-### API Worker 容量诊断（待验证）
+### API Worker 容量诊断
 
-ASR 与 LLM Worker 在私有 Unix Socket 提供 `/status`，输出进程内准入上限、在途数、剩余名额、累计接收、容量拒绝、释放次数及饱和标志；不返回音频、提示词、转录、路由或凭据。`/health` 保持独立存活检查，即使满载也不将健康容器判为故障。容器内可执行 `python -m omniduplex_native.api_asr_worker --status` 或 `python -m omniduplex_native.api_worker --status`。计数随 Worker 重启清零，accepted 包含后续校验失败的已准入请求，released 不代表推理成功。新增 CPU 测试覆盖满载、恢复及隐私边界，实际部署和压测待验证。无 UI 或数据库迁移，需重建 Native 镜像。
+ASR 与 LLM Worker 在私有 Unix Socket 提供 `/status`，输出进程内准入上限、在途数、剩余名额、累计接收、容量拒绝、释放次数及饱和标志；不返回音频、提示词、转录、路由或凭据。`/health` 保持独立存活检查，即使满载也不将健康容器判为故障。容器内可执行 `python -m omniduplex_native.api_asr_worker --status` 或 `python -m omniduplex_native.api_worker --status`。计数随 Worker 重启清零，accepted 包含后续校验失败的已准入请求，released 不代表推理成功。CPU 测试覆盖满载、恢复及隐私边界；实测容量依赖部署及上游限制。
 
-### API Worker 错误分类（待验证）
+### API Worker 错误分类
 
-Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、非法输入（400）、远程 ASR 失败（502）和 Worker 超时；ASR Worker 外层执行期限超时返回 504，连接及读取超时单独分类。保留固定脱敏错误文本，不读取上游错误响应正文，不自动重试或回退。新增 CPU 测试覆盖状态码和 socket 超时。当前分类只保证 Native 内部错误边界，不新增 Console UI、数据库字段或公开协议错误码；实际部署与 CI 待验证。需重建 Native 镜像。
+Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、非法输入（400）、远程 ASR 失败（502）和 Worker 超时；ASR Worker 外层执行期限超时返回 504，连接及读取超时单独分类。保留固定脱敏错误文本，不读取上游错误响应正文，不自动重试或回退。新增 CPU 测试覆盖状态码和 socket 超时。当前分类只保证 Native 内部错误边界，不新增 Console UI、数据库字段或公开协议错误码；部署须使用包含对应实现的 Native 镜像；真实供应商错误以实际验证为准。
 
 ### API Worker 内部准入计数与部署诊断
 
-ASR 与 LLM CPU Worker 保留进程级准入计数 limit、active、available、accepted、rejected、released、saturated；重启时清零。通过 `sh scripts/pipeline.sh cascade api-status` 查询已启用的 Worker，也可指定 llm-api 或 asr-api；查询不重启容器。查询不重启容器；失败返回非零。Worker 私有 /status 与准入逻辑不依赖 OTEL，不等同于端到端推理成功率。外部 OTEL metrics 导出已移除，不再定时导出进程容量直方图或计数；Console 当前不是全量 Worker 进程指标时序库。
+ASR 与 LLM CPU Worker 保留进程级准入计数 limit、active、available、accepted、rejected、released、saturated；重启时清零。通过 `sh scripts/pipeline.sh cascade api-status` 查询已启用的 Worker，也可指定 llm-api 或 asr-api；查询不重启容器；失败返回非零。Worker 私有 /status 与准入逻辑不依赖 OTEL，不等同于端到端推理成功率。外部 OTEL metrics 导出已移除，不再定时导出进程容量直方图或计数；Console 当前不是全量 Worker 进程指标时序库。
 
 ### API Worker 请求局部观测与安全日志
 
 保留请求准入后的单调时钟、可见文本起点与已进入阶段的局部观测：ASR（request_parse、audio_encode、route_resolve、provider_total）和 LLM（request_parse、route_resolve、provider_total，确有可见文本时 provider_first_text / provider_after_first_text）。失败、取消只记录已进入的阶段，不补造样本；阶段数据不新增数据库或外部指标导出。provider_total 包括本地流迭代与响应背压，不等同供应商 GPU 时间。固定结果分类 success、empty、failed、cancelled、timeout、invalid、too_large、rate_limited（上游429）、network_error（连接/读写故障）、protocol_error（畸形响应/不完整生成）不变，容量拒绝不计入已准入请求。工具调用正常终态属于 success，即便无可见文本；ASR 空转录单独分类，first_text 并非模型首 token、Head TTFT 或 TTFA。上游和路由解析超时仍用固定脱敏异常，未自动重试或回退。启用 OMNI_OTEL_ENABLED 时，只输出原有白名单 request.finished（结果、总耗时）及 worker.capacity_rejected 等运行日志，详见 [OTEL Logs](OPENTELEMETRY.md)。
 
-Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker，移除外部 OTEL CLIENT/SERVER Span 及 traceparent 注入/解析，不改变真实响应或取消边界。原生 StageTiming、独立 request trace 元数据、API ASR 尝试事件及 Console Trace/Token/延迟统计保持原样。平台并不完整拥有过去的跨进程 RPC Span 或 Worker 级细分时序；如需补充，另行设计。无需新增 UI、数据库迁移或环境变量。
+Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker，移除外部 OTEL CLIENT/SERVER Span 及 traceparent 注入/解析，不改变真实响应或取消边界。原生 StageTiming、独立 request trace 元数据、API ASR 尝试事件及 Console Trace/Token/延迟统计保持原样。平台不导出完整跨进程 RPC Span；现有请求级 Head/Worker 分段计时见 [HTTP 连接复用和分段耗时](#外部-llm-http-连接复用和分段耗时)。
 
 ### 模型参数声明与实际发送
 

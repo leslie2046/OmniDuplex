@@ -1,4 +1,4 @@
-# Native migration (experimental)
+# Native Runtime build and deployment
 One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and targeted compatibility patches for listen_only and shared-GPU headless initialization. The native profiles share one image; AURA uses independent headless stages and MiniCPM-o uses the unified end-to-end deployment.
 
 MiniCPM-o uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> Response Judge -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
@@ -12,7 +12,7 @@ cp -n .env.pipeline.example .env.pipeline
 PUSH=1 sh scripts/pipeline.sh build
 ```
 
-Defaults: `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0`, `OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`, `IMAGE_TAG=0.34.0-native`. Override them as shell environment variables. The build fetches the pinned upstream archive and installs only the vLLM-Omni Python package using `--no-deps`; it deliberately does not update the vLLM/CUDA/PyTorch stack. Set `OMNI_SOURCE_COMMIT=""` explicitly to keep the package already in a compatible base image. For example, a prevalidated upstream development image can be used that way. The source SHA is recorded in the image label. A full SHA pins source, not the base image digest or isolated packaging tools; use a digest-qualified base reference for stronger reproducibility. The build and pre-push checks import the actual bridge, judge and tool APIs and validate pipeline registration. They do not prove GPU/runtime compatibility. Missing or incompatible dependencies must be resolved explicitly rather than automatically upgrading the inference stack.
+The wrapper defaults to the prepared local `OMNI_BASE_IMAGE=omniduplex-base:native` and an empty `OMNI_SOURCE_COMMIT`. For a first upstream build explicitly set `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0` and `OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`; configure the image tag through `.env.build` (template `IMAGE_TAG=0.34.0-native`). Shell overrides take precedence. The build fetches the pinned upstream archive and installs only the vLLM-Omni Python package using `--no-deps`; it deliberately does not update the vLLM/CUDA/PyTorch stack. Set `OMNI_SOURCE_COMMIT=""` explicitly to keep the package already in a compatible base image. For example, a prevalidated upstream development image can be used that way. The source SHA is recorded in the image label. A full SHA pins source, not the base image digest or isolated packaging tools; use a digest-qualified base reference for stronger reproducibility. The build and pre-push checks import the actual bridge, judge and tool APIs and validate pipeline registration. They do not prove GPU/runtime compatibility. Missing or incompatible dependencies must be resolved explicitly rather than automatically upgrading the inference stack.
 Inference host: copy the env file, set OMNI_IMAGE, `sh scripts/pipeline.sh e2e pull`, then `sh scripts/pipeline.sh e2e start`. Stop legacy GPU workloads first. WebUI port defaults to 18081 to avoid collisions. Select MiniCPM-o in the shared WebUI.
 
 For Cascade, use [the deployment guide](../../docs/DEPLOYMENT.md) and its current pipeline profiles. The public launcher selects the native topology. Build-time imports and registration checks do not verify GPU model loading, true audio playback, cancellation, or shared capacity; use the [validation matrix](../../docs/VALIDATION.md#20-验证矩阵) before release.
@@ -36,7 +36,7 @@ Select the exact wheel filename printed by `ls wheels/*.whl`:
 OMNI_WHEEL=wheels/<exact-vllm_omni-wheel-filename>.whl PUSH=1 sh scripts/pipeline.sh build
 ```
 
-A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. With no wheel, the pinned online archive remains the default; set `OMNI_SOURCE_COMMIT=""` to retain the base package. All modes must pass the same native compatibility checks. A plain v0.34.0 package is not expected to pass the judged-pipeline check.
+A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. Without a wheel, explicitly supplying the full source commit selects the pinned archive; an empty `OMNI_SOURCE_COMMIT` retains the prepared base package. All modes must pass the same native compatibility checks. A plain v0.34.0 package is not expected to pass the judged-pipeline check.
 
 ## Native distributed stage deployment
 
@@ -52,7 +52,7 @@ Worker restart waits for a new native replica attachment without recreating othe
 
 The `omniduplex-stages_vllm-cache` Docker volume preserves vLLM model metadata
 and compilation artifacts across container recreation and the normal
-`stages.sh stop` / `start` cycle. Head and each GPU stage have their own
+`pipeline.sh <profile> stop` / `start` cycle. Head and each GPU stage have their own
 directory in the volume. Both API and local LLM profiles reuse the directories
 for their common stages. The remote API worker uses no vLLM cache.
 
@@ -71,17 +71,9 @@ The original distributed deployment already uses native CLI flags; pulling these
 只读检查（从仓库根目录）：`stat -c '%u:%g %a' deploy/native/capacity-state`；在 Agent 容器内用 `os.access('/capacity-state', os.W_OK | os.X_OK)` 验证写入权限而不创建文件。保存错误时先刷新确认启动配置，不自动重试、不中断当前会话、不触发重启。
 
 
-## Managed API ASR：应用级远程识别（待验证，迁移 0036）
+## 托管 API ASR 与 CPU Worker
 
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-## API ASR 性能与 CPU Worker 运维（待验证）
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-## API ASR 独立识别探测与响应无关统计（待验证，迁移 0037）
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
+模型、流式识别、连接生命周期及验证以 [API ASR](../../docs/API_ASR.md) 为准；管理接口、探测与统计见 [Console 后端](../../console/backend/README.md)。
 
 ### Node Agent 宿主机资源
 
