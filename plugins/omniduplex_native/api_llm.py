@@ -63,6 +63,7 @@ class ApiLLMConfig:
     include_usage: bool = True
     provider: str = "openai"
     enable_thinking: bool | None = None
+    thinking_parameters: tuple[tuple[str, object], ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         root = provider_url(self.provider, self.base_url)

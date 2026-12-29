@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, SECRET_ENV, route_for_update, verify
+from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, SECRET_ENV, route_for_update, verify, LLM_THINKING_CLAIM, LLM_THINKING_INFO
 from omniduplex_native.api_profile import api_prompt, REQUEST_KEY
 
 KEY = "test-only-route-signing-key-at-least-32-bytes"
@@ -37,6 +37,25 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(route_for_update({},current,KEY),{})
         self.assertEqual(route_for_update({ROUTE_FIELD:token},current,KEY),{})
         self.assertRaises(ValueError,route_for_update,{ROUTE_FIELD:sign(B)},current,KEY)
+
+    def test_thinking_claim_is_signed_immutable_and_not_route_descriptor(self):
+        params = {"enable_thinking": False}
+        token = sign({**A, LLM_THINKING_CLAIM: params})
+        with self.assertRaises(ValueError):
+            verify(token, KEY)
+        current = route_for_update({ROUTE_FIELD: token}, {}, KEY)
+        self.assertEqual(json.loads(current[ROUTE_INFO]), A)
+        self.assertEqual(json.loads(current[LLM_THINKING_INFO]), params)
+        for change in ({"enable_thinking": True}, {}, {"enable_thinking": 1}, {"api_key": "bad"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                route_for_update({ROUTE_FIELD: sign({**A, LLM_THINKING_CLAIM: change})}, current, KEY)
+        with self.assertRaises(ValueError):
+            route_for_update({ROUTE_FIELD: sign(A)}, current, KEY)
+        info = {"instructions":"system", "cascade_prompt_budget":8192, "cascade_tools":[], **current}
+        data = json.loads(api_prompt(info, [{"role":"user","content":"hello"}])["additional_information"][REQUEST_KEY])
+        self.assertEqual(data[LLM_THINKING_CLAIM], params)
+        self.assertEqual(data["route"], A)
+        self.assertNotIn(LLM_THINKING_CLAIM, json.dumps(data["messages"]))
 
     def test_prompt_keeps_route_in_tool_continuation_not_messages(self):
         info = {"instructions":"system","cascade_prompt_budget":8192,"cascade_tools":[],

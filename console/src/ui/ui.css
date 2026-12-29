@@ -77,3 +77,8 @@ article.od-detail-row:is(:hover,:focus-within) { background: var(--od-bg); }
 .od-usage-pie button::before { content:'';inline-size:var(--od-space-3);border-top:2px solid var(--od-success) }
 .od-usage-pie button[data-source="sdk"]::before { border-top-style:dashed;border-top-color:var(--od-blue) }
 .od-usage-pie button[aria-pressed="true"] { background:var(--od-selected);color:var(--od-link) }
+
+.odOverrideControl>.ant-select,.odOverrideControl>.ant-input,.odOverrideControl>.ant-input-affix-wrapper,.odOverrideControl>textarea {flex:1;min-width:0}
+.odOverrideControl>.ant-switch {flex-shrink:0}
+
+.appForm label>.odOverrideControl,.pgSamplingFields .odOverrideControl {width:100%}

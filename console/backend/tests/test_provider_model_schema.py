@@ -189,3 +189,44 @@ def test_tts_catalog_capabilities_follow_admitted_manifest():
     assert "cosyvoice-v2" not in preset_tts_models("qwen")
     assert listed_tts_model("vllm", "custom-model")
     assert not listed_tts_model("openai", "tts-1")
+
+
+def test_thinking_schema_explicit_defaults_and_scope():
+    from app.session_defaults import SessionDefaults
+    from omniduplex_native.llm_thinking_profiles import profile_for, validate_overrides
+    p = model_profile("deepseek", "deepseek-flash", thinking=None)
+    assert {r.name: r.default for r in p.llm_thinking_parameters} == {
+        "enable_thinking": False, "reasoning_effort": "high"}
+    assert not model_profile("unknown", "deepseek-flash").llm_thinking_parameters
+    vals = SessionDefaults(llm_thinking_parameters={"enable_thinking": False})
+    assert vals.model_dump(exclude_none=True, exclude_unset=True)["llm_thinking_parameters"] == {"enable_thinking": False}
+    assert "llm_thinking_parameters" not in SessionDefaults().model_dump(exclude_none=True, exclude_unset=True)
+    assert validate_overrides(profile_for("deepseek","deepseek-flash"), vals.llm_thinking_parameters) == {"enable_thinking": False}
+    with pytest.raises(ValueError):
+        validate_overrides(profile_for("deepseek","deepseek-flash"), {"enable_thinking": 1})
+    with pytest.raises(ValueError):
+        validate_overrides(profile_for("deepseek","deepseek-flash"), {"enable_thinking": False, "reasoning_effort": "high"})
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_thinking_sampling_views_match_effective_validation(inherited):
+    from app.session_defaults import SessionDefaults
+    selected = model_profile("deepseek", "deepseek-flash", thinking=inherited)
+    pair = selected.llm_thinking_sampling
+    assert pair is not None
+    assert "temperature" in pair.disabled.parameters
+    assert "temperature" not in pair.enabled.parameters
+    for enabled, view in ((False, pair.disabled), (True, pair.enabled)):
+        effective = model_profile("deepseek", "deepseek-flash", thinking=enabled)
+        assert view.parameters == effective.parameters
+        assert view.overrides == effective.overrides
+        value = SessionDefaults(temperature=.7, llm_thinking_parameters={"enable_thinking": enabled})
+        if enabled:
+            with pytest.raises(HTTPException, match="unsupported_session_defaults"):
+                validate_parameters(value, "cascade", "deepseek", "deepseek-flash", thinking=True)
+        else:
+            validate_parameters(value, "cascade", "deepseek", "deepseek-flash", thinking=False)
+        # Clearing only the incompatible override makes ON valid and retains the
+        # explicit app toggle; we never silently remove the saved value.
+        cleared = SessionDefaults(llm_thinking_parameters={"enable_thinking": enabled})
+        validate_parameters(cleared, "cascade", "deepseek", "deepseek-flash", thinking=enabled)

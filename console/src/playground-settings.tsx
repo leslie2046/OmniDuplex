@@ -1,14 +1,15 @@
 import {immediateInterruptLabel} from './interruption-labels'
 import {Fragment,useCallback,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Dialog,Input,Notice,Select,Spin} from './ui'
+import {Alert,Button,Dialog,Input,Notice,OverrideControl,Select,Spin} from './ui'
 import {request} from './client'
 import type {ApiResponse,Schema} from './api-contract'
 import type {PlaygroundOverrides,TurnOverride} from './call'
 import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
 import {TTSParameters,useTtsCatalog,type TTSChoice,type TTSValues} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
-import {LocalTtsFields,localTtsPrompt} from './local-tts-fields'
+import {LocalTtsFields} from './local-tts-fields'
+import {effectiveSampling} from './inference-parameters'
 import {modelName,localModel,useLocalModels} from './model-display'
 
 type App=Schema['AppView']
@@ -79,25 +80,22 @@ function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,l
   }
   const supportedKeys=keys.filter(key=>rules[key])
   const advanced=advancedKeys.filter(key=>profile?.parameters.includes(key))
-  const [values,set]=useState<Record<Keys,string>>({
-    temperature:String(initial.temperature??baseline.temperature??''),max_tokens:String(initial.max_tokens??baseline.max_tokens??''),
-  })
+  const [values,set]=useState<Partial<Record<Keys,number>>>({temperature:initial.temperature,max_tokens:initial.max_tokens})
   const savedOverlap=initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
   const [overlap,setOverlap]=useState<PlaygroundOverrides['overlap_policy']>(savedOverlap??baseline.overlap_policy??undefined)
-  const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
-  const defaultInstruct=localTtsPrompt(baseline.tts_instruct)
-  const [instruct,setInstruct]=useState(()=>initial.tts_instruct?.trim()?initial.tts_instruct:defaultInstruct)
+  const [speaker,setSpeaker]=useState(initial.tts_speaker??undefined)
+  const [instruct,setInstruct]=useState(initial.tts_instruct??undefined)
   const [invalid,setInvalid]=useState<string>()
   const [ttsDraft,setTTS]=useState<TTSValues>(initial.tts_parameters??{})
   const [ttsReset,setTTSReset]=useState(0)
   const [ttsInvalid,setTTSInvalid]=useState(false)
   const changeTTS=useCallback((values:TTSValues,invalid:boolean)=>{setTTS(values);setTTSInvalid(invalid)},[])
   function restore(){
-    set({temperature:String(baseline.temperature??''),max_tokens:String(baseline.max_tokens??'')})
+    set({})
     setOverlap(baseline.overlap_policy??undefined)
     changeTurn(undefined)
-    setSpeaker(baseline.tts_speaker??undefined)
-    setInstruct(defaultInstruct)
+    setSpeaker(undefined)
+    setInstruct(undefined)
     setTTS({})
     setTTSReset(value=>value+1)
     setInvalid(undefined)
@@ -108,21 +106,19 @@ function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,l
     const output:PlaygroundOverrides=overlap&&overlap!==baseline.overlap_policy?{overlap_policy:overlap}:{}
     if(turnOverride&&(textOnly||turnAvailable))output.turn=turnOverride
     for(const key of keys){
-      const rule=rules[key], value=values[key].trim()
-      if(!rule||!value)continue
-      const n=Number(value)
+      const rule=rules[key], n=values[key]
+      if(!rule||n===undefined)continue
       if(!Number.isFinite(n)||n<(rule.min??0)||n>(rule.max??(key==='temperature'?2:32768))||
          (key==='max_tokens'&&!Number.isInteger(n))||rule.exclude?.includes(n)){
         if(generation.current)generation.current.open=true
         setInvalid('请检查'+aliases[key]+'的取值范围。')
         return
       }
-      if(n!==baseline[key])output[key]=n
+      output[key]=n
     }
     if(tts&&Object.keys(ttsDraft).length)output.tts_parameters=ttsDraft
-    if(!tts&&speaker&&speaker!==baseline.tts_speaker)output.tts_speaker=speaker
-    const ttsPrompt=instruct.trim()?instruct:defaultInstruct
-    if(!tts&&ttsPrompt!==defaultInstruct)output.tts_instruct=ttsPrompt
+    if(!tts&&speaker!==undefined)output.tts_speaker=speaker
+    if(!tts&&instruct?.trim())output.tts_instruct=instruct
     onApply(output)
   }
   return <div className="appForm pgOverrideFields">
@@ -145,19 +141,19 @@ function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,l
       <small>{turnOverride?'临时调整 · 下次连接生效':'应用配置'}</small>
       {turnOverride&&<Button type="link" onClick={()=>{changeTurn(undefined);setInvalid(undefined)}}>恢复应用轮次设置</Button>}
     </div>:<details className="pgSettingsSection"><summary>应用轮次参数</summary><small>{turn.mode}{turn.preset?' · '+turn.preset:''}{turn.detail?'：'+turn.detail:''}</small><small>当前路由未确认支持临时轮次调整。</small></details>)}
-    <details className="pgSettingsSection" ref={generation}><summary>生成与上下文 <small>{supportedKeys.map(key=>values[key]||'服务默认').join(' / ')}{rules.max_tokens?' tokens':''}</small></summary>
+    <details className="pgSettingsSection" ref={generation}><summary>生成与上下文 <small>{supportedKeys.map(key=>values[key]??baseline[key]??'服务默认').join(' / ')}{rules.max_tokens?' tokens':''}</small></summary>
       <div className="pgAdvancedBody">
         <div className="pgSamplingFields">{supportedKeys.map(key=>{const rule=rules[key]!;return <label key={key}>{key==='max_tokens'?'最大输出 Token':aliases[key]}
-          <Input aria-label={'调试'+aliases[key]} value={values[key]} disabled={locked} type="number"
-            min={rule.min??undefined} max={rule.max??undefined} step={rule.step??undefined}
-            onChange={e=>{set({...values,[key]:e.target.value});setInvalid(undefined)}}/></label>})}</div>
+          <OverrideControl label={'调试'+aliases[key]} switchLabel={'自定义调试'+aliases[key]} value={values[key]} locked={locked}
+            rule={{kind:'number',default:baseline[key]??rule.default,min:rule.min,max:rule.max,step:rule.step}}
+            onChange={value=>{set({...values,[key]:value as number|undefined});setInvalid(undefined)}}/></label>})}</div>
         {advanced.length>0&&<details className="pgSettingsSection"><summary>高级采样</summary><dl>{advanced.map(key=><Fragment key={key}><dt>{({top_p:'Top P',top_k:'Top K',min_p:'Min P',presence_penalty:'Presence Penalty',repetition_penalty:'Repetition Penalty'})[key]}</dt><dd>{baseline[key]??'服务默认'}</dd></Fragment>)}</dl></details>}
         <dl><dt>最大历史轮数</dt><dd>{baseline.history_turns??'按上下文容量'}</dd></dl>
       </div>
     </details>
-    <details className="pgSettingsSection"><summary>语音合成 <small>{tts?modelName(tts)+' · '+String(ttsDraft.voice??appTTS?.voice??tts.default_voice??'模型默认'):(localTTS??'本地 TTS')+' · '+(speaker??'服务默认')}</small></summary>
+    <details className="pgSettingsSection"><summary>语音合成 <small>{tts?modelName(tts)+' · '+String(ttsDraft.voice??appTTS?.voice??tts.default_voice??'模型默认'):(localTTS??'本地 TTS')+' · '+(speaker??baseline.tts_speaker??'服务默认')}</small></summary>
       <div className="pgAdvancedBody">{tts?<TTSParameters key={ttsReset} model={tts} values={ttsDraft} inherited={appTTS} onDraft={changeTTS} groupAdvanced/>:
-      <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>}</div></details>
+      <LocalTtsFields speaker={speaker} instruct={instruct} inheritedSpeaker={baseline.tts_speaker} inheritedInstruct={baseline.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>}</div></details>
     {invalid&&<Alert type="error" message={invalid}/>}
     <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复本弹窗默认</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid} onClick={apply}>应用</Button></div>
   </div>
@@ -172,7 +168,8 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   const inventory=useLocalModels(userId,open).data
   const catalog=schema.data
   const selected=findLlmChoice(choices.choices,app.provider_model_id??null,!!(app.asr_model_id||app.tts_model_id))
-  const profile=cascade?selected?.profile:catalog?.profiles[app.model]
+  const configuredProfile=cascade?selected?.profile:catalog?.profiles[app.model]
+  const profile=configuredProfile?effectiveSampling(configuredProfile,baseline):undefined
   const rules:Partial<Record<Keys,Rule>>={}
   for(const key of keys){
     const source=profile

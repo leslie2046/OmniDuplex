@@ -5,19 +5,20 @@ import json
 from types import SimpleNamespace
 
 from omniduplex_native.api_profile import REQUEST_KEY
-from omniduplex_native.api_routes import ROUTE_INFO
+from omniduplex_native.api_routes import ROUTE_INFO, LLM_THINKING_INFO, LLM_THINKING_CLAIM
 
 
 def remote(request):
     entries = getattr(getattr(request, "additional_information", None), "entries", {})
-    if REQUEST_KEY not in entries and ROUTE_INFO not in entries:
+    if REQUEST_KEY not in entries and ROUTE_INFO not in entries and LLM_THINKING_INFO not in entries:
         return False
     # Never submit an API placeholder to the GPU or allow an unbound API call.
     if REQUEST_KEY not in entries or ROUTE_INFO not in entries:
         raise ValueError("Incomplete API prompt")
     payload = json.loads(entries[REQUEST_KEY].scalar_data)
     route = json.loads(entries[ROUTE_INFO].scalar_data)
-    if not route or payload.get("route") != route:
+    thinking = json.loads(entries[LLM_THINKING_INFO].scalar_data) if LLM_THINKING_INFO in entries else {}
+    if not route or payload.get("route") != route or payload.get(LLM_THINKING_CLAIM, {}) != thinking:
         raise ValueError("Inconsistent API prompt")
     return True
 

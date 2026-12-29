@@ -9,6 +9,7 @@ from vllm.v1.engine import FinishReason
 from vllm.v1.engine.output_processor import OutputProcessorOutput
 from vllm_omni.engine import OmniEngineCoreOutput, OmniEngineCoreOutputs
 from omniduplex_native.api_profile import REQUEST_KEY, TIMEOUT_ENV
+from omniduplex_native.api_routes import LLM_THINKING_CLAIM
 from omniduplex_native.provider_turn_failure import stage_marker
 from omniduplex_native.api_stage_client import ApiStageClient
 from omniduplex_native.api_worker import SOCKET_PATH, WorkerEndpoint, stream_worker
@@ -83,8 +84,9 @@ class NativeApiStageClient:
                 raise ValueError("API LLM requires single-choice sampling")
             sampling = {k: getattr(params, k, None) for k in (
                 "temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty")}
+            options = {LLM_THINKING_CLAIM: data[LLM_THINKING_CLAIM]} if LLM_THINKING_CLAIM in data else {}
             await self._transport.add_request_async(request.request_id, data["messages"],
-                                                    tools=data["tools"], sampling=sampling, route=data.get("route"),timing=timing)
+                                                    tools=data["tools"], sampling=sampling, route=data.get("route"),timing=timing, **options)
         except BaseException as exc:
             timing.finish("cancelled" if isinstance(exc,asyncio.CancelledError) else "failed")
             raise

@@ -14,6 +14,9 @@ features:
 - agent-thought
 - stream-tool-call
 model_properties:
+  app_thinking:
+    mode: toggle
+    adapter: qwen
   mode: chat
   context_size: 1000000
 reference: models/tongyi/models/llm/qwen3.6-plus.yaml
@@ -95,7 +98,7 @@ parameter_rules:
     en_US: Web Search
   default: false
 - name: enable_thinking
-  scope: upstream
+  scope: thinking
   type: boolean
   label:
     zh_Hans: 思考模式
@@ -103,7 +106,7 @@ parameter_rules:
   required: false
   default: false
 - name: thinking_budget
-  scope: upstream
+  scope: thinking
   type: int
   label:
     zh_Hans: 思考长度限制
@@ -112,6 +115,7 @@ parameter_rules:
   default: 2048
   min: 1
   max: 81920
+  step: 1
 - name: response_format
   scope: upstream
   type: string

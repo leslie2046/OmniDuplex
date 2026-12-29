@@ -200,7 +200,7 @@
 .pgSettingsSection>summary { cursor:pointer;line-height:var(--od-hit);font-weight:600;overflow-wrap:anywhere }
 .pgSettingsSection>summary small { display:inline;font-weight:400;color:var(--od-muted) }
 .pgAdvancedBody { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);min-width:0 }
-.pgSamplingFields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) }
+.pgSamplingFields { display:grid;grid-template-columns:minmax(0,1fr);gap:var(--od-space-2) }
 .pgModels dl { grid-template-columns:minmax(0,.9fr) minmax(0,1.35fr);gap:var(--od-space-2) var(--od-space-3) }
 .pgModels dd { text-align:start }
 .pgModels dd,.pgToolGrants code { overflow-wrap:anywhere }

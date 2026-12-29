@@ -1,12 +1,13 @@
 import {immediateInterruptLabel} from './interruption-labels'
 import { useState, useEffect, useRef, type ComponentRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, Select, Slider, Spin, Switch, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, OverrideControl, Select, Slider, Spin, Switch, Tag } from './ui'
 import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
 import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './tts-settings'
-import { LocalTtsFields, localTtsPrompt } from './local-tts-fields'
+import { modelRule, invalidParameter, editParameters, effectiveThinkingEnabled, effectiveSampling, incompatibleSampling, type ThinkingProfile, type ThinkingDefaults, type ParameterValues } from './inference-parameters'
+import { LocalTtsFields } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
@@ -45,40 +46,66 @@ function ModelName({item,empty,label,identity}:{item?:Choice;empty:string;label?
 
 function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity}:{identity?:string;remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
   const [values,set]=useState(defaults)
-  const fields=profile.parameters.map(name=>{
+  const sampling=effectiveSampling(profile,values)
+  const incompatible=incompatibleSampling(profile,values)
+  const fields=sampling.parameters.map(name=>{
     const key=name as keyof Defaults
-    const base=profile.overrides?.[name]??spec.rules[name]
+    const base=sampling.overrides?.[name]??spec.rules[name]
     const configured=view.service_defaults?.[key]
     const value=configured??base.default
     const resolved=typeof value==='number'?Math.min(base.max??value,Math.max(base.min??value,value)):value
     return {name,key,rule:{...base,default:resolved},configured:configured!=null}
   })
+  const thinking=(profile as ThinkingProfile).llm_thinking_parameters??[]
+  const thinkingValues=(values as ThinkingDefaults).llm_thinking_parameters??{}
+  const effectiveThinking=effectiveThinkingEnabled(profile,values)
+  function changeThinking(name:string,value:ParameterValues[string]|undefined){
+    set(prev=>{
+      const next=editParameters((prev as ThinkingDefaults).llm_thinking_parameters??{},name,value)
+      return {...prev,llm_thinking_parameters:next}
+    })
+  }
   const readOnly=view.stage_defaults?.[remoteAsr?'remote_asr':stage]
-  const invalid=fields.some(({key,rule})=>{
+  const invalid=incompatible.length>0||thinking.some(p=>invalidParameter(p,thinkingValues[p.name]))||(!effectiveThinking&&(thinkingValues.reasoning_effort!==undefined||thinkingValues.thinking_budget!==undefined))||fields.some(({key,rule})=>{
     const v=values[key]
     return typeof v==='number'&&(!Number.isFinite(v)||v<Number(rule.min)||v>Number(rule.max)||rule.exclude?.includes(v)||(rule.step===1&&!Number.isInteger(v)))
   })
   return <div className="cfgParams appForm">
     {identity&&<small>{identity}</small>}
     <div className="tools">{profile.features.map(f=><Tag key={f}>{f}</Tag>)}</div>
-    {!fields.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
+    {!fields.length&&!thinking.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
       <Row key={name} title={spec.rules[name]?.label??name} hint={(stage==="asr"||stage==="judge")?"配置参考 "+value:"默认值 "+value}><Tag>只读</Tag></Row>
-    ):!fields.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
+    ):!fields.length&&!thinking.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
       <div className="cfgScroll"><small>关闭开关时沿用服务默认值。</small>
       {fields.map(({name,key,rule:r,configured})=>{
-        const v=values[key],active=v!=null
-        const update=(value:unknown)=>set(prev=>({...prev,[name]:value}))
+        const v=values[key]
+        const update=(value:unknown)=>set(prev=>{const next={...prev};if(value===undefined)delete next[key];else Object.assign(next,{[name]:value});return next})
         const hint=(configured?'配置默认 ':'模型参考 ')+(r.default??'服务未上报')+(r.min!=null?' · '+r.min+' – '+r.max+(r.exclude?.length?'，不含 '+r.exclude.join('、'):''):'')
         return <Row key={name} title={r.label} hint={hint}>
-          <div className="cfgControl"><Switch aria-label={'自定义'+r.label} checked={active} onChange={on=>update(on?r.default??(r.length?'':r.min):null)}/>
-            {r.length?<Input aria-label={r.label} maxLength={r.length} disabled={!active} value={String(v??r.default??'')} placeholder="空" onChange={e=>update(e.target.value)}/>:<>
-              <Slider aria-label={r.label} min={r.min!} max={r.max!} step={r.step!} disabled={!active} value={Number(v??r.default??r.min)} onChange={update}/>
-              <Input aria-label={r.label} type="number" disabled={!active} min={r.min!} max={r.max!} step={r.step!} value={Number.isNaN(v)?'':String(v??r.default??'')} onChange={e=>update(e.target.valueAsNumber)}/>
-            </>}
-          </div>
+          <OverrideControl label={r.label} value={typeof v==='number'||typeof v==='string'?v:undefined}
+            rule={{kind:r.length?'text':'number',default:typeof r.default==='string'||typeof r.default==='number'?r.default:undefined,min:r.min,max:r.max,step:r.step,length:r.length}} onChange={update}/>
         </Row>
       })}
-      {invalid&&<Alert type="error" message="请检查参数取值范围"/>}
+      {incompatible.map(name=>{
+        const key=name as keyof Defaults
+        const label=spec.rules[name]?.label??profile.overrides?.[name]?.label??name
+        return <Row key={name} title={label} hint="与当前思考模式不兼容，请关闭此自定义参数或恢复原思考模式后再确定。">
+          <div className="cfgControl"><Switch aria-label={'自定义'+label} checked
+            onChange={on=>{if(!on)set(previous=>{const next={...previous};delete next[key];return next})}}/>
+            <Tag>{String(values[key])} · 不支持</Tag></div>
+        </Row>
+      })}
+      {thinking.map(p=>{
+        const label=p.label?.zh_Hans??p.name
+        const unavailable=p.name!=='enable_thinking'&&!effectiveThinking
+        const conflict=unavailable&&thinkingValues[p.name]!==undefined
+        return <Row key={p.name} title={label} hint={conflict?'与当前思考模式不兼容，请关闭此自定义参数或恢复原思考模式后再确定。':p.help?.zh_Hans??'沿用模型默认'}>
+          {conflict?<div className="cfgControl"><Switch aria-label={'自定义'+label} checked onChange={on=>{if(!on)changeThinking(p.name,undefined)}}/>
+            <Tag>{String(thinkingValues[p.name])} · 不支持</Tag></div>:
+            <OverrideControl label={label} value={thinkingValues[p.name]} locked={unavailable} rule={modelRule(p)} onChange={v=>changeThinking(p.name,v)}/>}
+        </Row>
+      })}
+      {invalid&&<Alert type="error" message={incompatible.length?'请关闭当前思考模式不支持的自定义采样参数。':'请检查参数取值范围'}/>}
       </div><div className="appFormActions">
       <Button type="primary" disabled={invalid} onClick={()=>onApply(values)}>确定</Button></div>
     </>}
@@ -88,23 +115,22 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
 function AsrParameters({profile,values,onApply}:{profile:Schema["ModelProfile"];values:NonNullable<Defaults["asr_parameters"]>;onApply:(values:NonNullable<Defaults["asr_parameters"]>)=>void}){
   const schema=profile.asr_parameters??[]
   const [draft,setDraft]=useState(values)
-  const update=(name:string,value:string|boolean|number)=>setDraft(previous=>{const next={...previous};if(value==="")delete next[name];else next[name]=value;return next})
-  const invalid=schema.some(p=>["int","float"].includes(p.type)&&draft[p.name]!=null&&(typeof draft[p.name]!=="number"||!Number.isFinite(draft[p.name])||Number(draft[p.name])<Number(p.min)||Number(draft[p.name])>Number(p.max)||(p.type==="int"&&!Number.isInteger(draft[p.name]))))
-  return <div className="cfgParams appForm"><div className="cfgScroll">{schema.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??("默认 "+(p.default??"供应商默认"))}>{p.type==="boolean"?<Switch aria-label={p.label?.zh_Hans??p.name} checked={Boolean(draft[p.name]??p.default)} onChange={checked=>update(p.name,checked)}/>:["int","float"].includes(p.type)?<Input type="number" aria-label={p.label?.zh_Hans??p.name} min={p.min??undefined} max={p.max??undefined} step={p.step??undefined} value={draft[p.name]==null?String(p.default??""):String(draft[p.name])} onChange={e=>update(p.name,e.target.valueAsNumber)}/>:<Select aria-label={p.label?.zh_Hans??p.name} value={String(draft[p.name]??p.default??"")} options={[...(p.default==null?[{value:"",label:"供应商默认"}]:[]),...(p.options??[]).map(v=>({value:v,label:p.name==="delay"?({low:"低延迟",medium:"均衡",high:"高准确率"}[v]??v):v}))]} onChange={v=>update(p.name,v)}/>}</Row>)}</div><div className="appFormActions"><Button type="link" onClick={()=>setDraft({})}>恢复默认值</Button><Button type="primary" disabled={invalid} onClick={()=>onApply(draft)}>确定</Button></div></div>
+  const invalid=schema.some(p=>invalidParameter(p,draft[p.name]))
+  return <div className="cfgParams appForm"><div className="cfgScroll">{schema.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??("默认 "+(p.default??"供应商默认"))}>
+    <OverrideControl label={p.label?.zh_Hans??p.name} value={draft[p.name]} rule={modelRule(p)} onChange={value=>setDraft(old=>editParameters(old,p.name,value))}/>
+  </Row>)}</div><div className="appFormActions"><Button type="link" onClick={()=>setDraft({})}>恢复默认值</Button><Button type="primary" disabled={invalid} onClick={()=>onApply(draft)}>确定</Button></div></div>
 }
 
 function LocalTtsSettings({draft,service,onApply}:{draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
-  const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??service?.tts_speaker??undefined)
-  const defaultInstruct=localTtsPrompt(service?.tts_instruct)
-  const [instruct,setInstruct]=useState(()=>draft.defaults.tts_instruct?.trim()?draft.defaults.tts_instruct:defaultInstruct)
-  const ttsPrompt=instruct.trim()?instruct:defaultInstruct
+  const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??undefined)
+  const [instruct,setInstruct]=useState(draft.defaults.tts_instruct??undefined)
   return <div className="appForm">
-    <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
+    <LocalTtsFields speaker={speaker} instruct={instruct} inheritedSpeaker={service?.tts_speaker} inheritedInstruct={service?.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
     <div className="appFormActions">
-      <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(defaultInstruct)}}>恢复默认值</Button>
+      <Button type="link" onClick={()=>{setSpeaker(undefined);setInstruct(undefined)}}>恢复默认值</Button>
       <Button type="primary" onClick={()=>onApply({
-        ...draft.defaults,tts_speaker:speaker!==service?.tts_speaker?speaker??null:null,
-        tts_instruct:ttsPrompt===service?.tts_instruct?null:ttsPrompt,
+        ...draft.defaults,tts_speaker:speaker??null,
+        tts_instruct:instruct?.trim()?instruct:null,
       })}>确定</Button>
     </div>
   </div>
@@ -188,12 +214,15 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
       const choice=llmOptions.find(m=>m.id===value)
       if(!choice)return
       const next={...draft.defaults}
-      for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
+      const branches=(llmChoice?.profile as ThinkingProfile|undefined)?.llm_thinking_sampling
+      for(const k of [...spec.profiles['cascade'].parameters,...(branches?.enabled.parameters??[]),...(branches?.disabled.parameters??[])])delete next[k as keyof Defaults]
+      delete (next as ThinkingDefaults).llm_thinking_parameters
       change({provider_model_id:choice.binding_id,defaults:next})
     }
     const streaming=asr&&profile.model_properties?.asr_mode==="streaming"
-    const parameters=streaming||localAsrEditable?<AsrParameters key={String(id)} profile={profile} values={draft.defaults.asr_parameters??{}} onApply={values=>{change({defaults:{...draft.defaults,asr_parameters:values}});setOpen(undefined)}}/>:<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
-    const readonly=!streaming&&!localAsrEditable&&!profile.parameters.length
+    const asrParameters=asr&&!!profile.asr_parameters?.length
+    const parameters=asrParameters||localAsrEditable?<AsrParameters key={String(id)} profile={profile} values={draft.defaults.asr_parameters??{}} onApply={values=>{change({defaults:{...draft.defaults,asr_parameters:values}});setOpen(undefined)}}/>:<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
+    const readonly=!asrParameters&&!localAsrEditable&&!profile.parameters.length&&!(profile as ThinkingProfile).llm_thinking_parameters?.length
     const canSetParameters=(!llm||!api||!!llmChoice)&&(!asr||!id||!!selected)
     const showParameters=canSetParameters&&open===stage
     const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} disabled={!canSetParameters}

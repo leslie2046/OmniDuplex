@@ -21,6 +21,8 @@ from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, 
 from omniduplex_native.api_managed_routes import ManagedResolver, managed_route, resolver_from_env
 from omniduplex_native.api_llm_http_pool import LLMHTTPPool
 from omniduplex_native.api_llm_timing import Timing, HEADER, CURRENT
+from omniduplex_native.llm_thinking_profiles import validate_claim, apply_thinking
+from omniduplex_native.api_routes import LLM_THINKING_CLAIM
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
@@ -76,7 +78,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                             raise OverflowError("API LLM request too large")
                         raw.extend(chunk)
                     data = json.loads(raw)
-                    if (not isinstance(data, dict) or set(data) - {"messages", "tools", "sampling", "route"}
+                    if (not isinstance(data, dict) or set(data) - {"messages", "tools", "sampling", "route", LLM_THINKING_CLAIM}
                             or not isinstance(data.get("messages"), list) or not data["messages"]
                             or not all(isinstance(m, dict) and m.get("role") in
                                        ("system", "user", "assistant", "tool") for m in data["messages"])
@@ -84,6 +86,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                             or not all(isinstance(t, dict) for t in data["tools"])
                             or (data.get("sampling") is not None and not isinstance(data["sampling"], dict))):
                         raise ValueError
+                    thinking = validate_claim(data.get(LLM_THINKING_CLAIM, {}))
                     messages, tools, sampling = data["messages"], data["tools"], data.get("sampling")
             timing.mark("request_parse_end_ms")
         except OverflowError:
@@ -121,6 +124,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                     finally:
                         CURRENT.reset(token)
                         timing.mark("resolver_end_ms")
+                selected = apply_thinking(selected, thinking)
                 telemetry = ProviderObservation("llm", selected, "http",
                                                 private_inputs=(m.get("content") for m in messages if m.get("role") in ("system", "user", "tool")))
                 telemetry.ref=timing.ref
@@ -208,10 +212,12 @@ async def provider_lease(pool,route,selected,timing,ticket=None):
         yield client
 
 
-async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None, timing=None):
+async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None, timing=None, llm_thinking_parameters=None):
     payload = {"messages": messages, "tools": list(tools), "sampling": sampling}
     if route is not None:
         payload["route"] = route
+    if llm_thinking_parameters is not None:
+        payload[LLM_THINKING_CLAIM] = validate_claim(llm_thinking_parameters)
     text = ""
     # Allow the worker to report its own provider timeout before the socket read expires.
     timeout = httpx.Timeout(endpoint.timeout + 5, connect=3)

@@ -14,6 +14,9 @@ features:
 - video
 - stream-tool-call
 model_properties:
+  app_thinking:
+    mode: fixed
+    adapter: minimax
   mode: chat
   context_size: 1000000
 reference: models/minimax/models/llm/minimax-m4.yaml
@@ -33,8 +36,8 @@ parameter_rules:
   help:
     zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
     en_US: Bound output length within the remaining context.
-- name: effort
-  scope: upstream
+- name: reasoning_effort
+  scope: thinking
   type: string
   label:
     en_US: Effort

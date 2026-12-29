@@ -440,18 +440,19 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 模型配置、快速接入、创建／编辑应用和 Playground 的 API 模型标签统一用「模型供应商 / 模型名」；本地模型使用「本地ASR/型号」「本地LLM/型号」「本地TTS/型号」「本地Judge/型号」，非重复的仓库命名空间保留，不使用技术绑定 ID。本地型号来自实际启动的 Native Head 配置，不用仓库示例猜测。连接前读取当前身份域中与网关上游明确关联的 Node Agent（`gateway_upstream`）快照；多实例不一致、未配置监控或型号未知时明确显示型号未上报（旧历史仍为型号未记录），不显示假型号。API 绑定只展示已有目录名称，不用内部绑定 ID 替代。连接历史只使用该连接初次确认时保存的模型身份，旧会话未记录的型号不会回填，当时已记录的旧型号仍可查看。需升级 Native、Node Agent 和 Console；无需新增数据库迁移。
 
-应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可绑定已授权的 LLM、ASR 和 TTS。本地模型由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表沿用服务或模型默认值。切换模型后清空该阶段不适用的参数覆盖。ASR 参数按实际模型 YAML 动态设置：火山引擎流式模型及已确认的本地 Qwen3-ASR-1.7B 可配置对应字段；无支持字段的模型如实显示。流式模型名称旁显示 STREAM-ASR，Playground 在同一用户气泡持续更新临时文本，最终结果才进入历史。详见 [API ASR](API_ASR.md)。工具只配置授权、调用轮数和结果等待时间。 [托管 API TTS 配置](API_TTS.md)
+应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可绑定已授权的 LLM、ASR 和 TTS。本地模型由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，每个可选推理参数使用统一的覆盖开关：关闭即移除应用覆盖并沿用服务/模型默认值，开启后才可编辑实际值（布尔与枚举为下拉、数值为滑块及数值输入，文本为输入框；无合法有限范围的数值保留输入框）。明确设置 false 与未设置不同。Playground 对现有允许临时覆盖的参数同理，不扩大原授权。参见[已审核统一参数原型](design/console/model-parameter-overrides-approved.html)。切换模型后清空该阶段不适用的参数覆盖。ASR 参数按实际模型 YAML 动态设置：火山引擎流式模型及已确认的本地 Qwen3-ASR-1.7B 可配置对应字段；无支持字段的模型如实显示。流式模型名称旁显示 STREAM-ASR，Playground 在同一用户气泡持续更新临时文本，最终结果才进入历史。详见 [API ASR](API_ASR.md)。工具只配置授权、调用轮数和结果等待时间。 [托管 API TTS 配置](API_TTS.md)
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
 
-例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数。
+例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数；后端同时提供有效开启和关闭时的采样规则，应用编辑器按应用的有效思考设置即时切换，而非只用 Provider 默认值。旧覆盖若变得不适用，编辑器保留该行并阻止确定，需用户关闭该覆盖或恢复原思考设置，不静默删除。
 
 模型文件参考 [Dify 官方模型插件](https://github.com/langgenius/dify-official-plugins/tree/8b9ca9462ca4654c2f807a1c1a99ee761d53d32b/models) 的结构及部分参数数据，按 OmniDuplex 的协议和网关限制改写。文件中的 `reference` 为该版本下的相对路径，只用于溯源。千问对应 tongyi，vLLM 参考 openai_api_compatible，Xinference 参考动态规则。无对应条目的模型使用项目定义。运行时不访问插件仓库。
 
 - `model`、`aliases` 和双语 `label` 分别用于上游 ID、别名和展示。语言模型使用 `model_type: llm`，语音识别使用 `speech2text`。能力标识 `features` 由后端转换为界面标签。
 - `model_properties` 记录模式、上下文长度或转写文件属性。自托管模型的上下文为 null 时由部署配置决定。文件属性只用于描述上游，实时音频仍遵守网关协议。
 - `parameter_rules` 中 `scope: session` 声明可配置参数。名称通过 `use_template` 映射到会话字段，例如千问的 max_completion_tokens 对应 max_tokens。范围取模型、网关和已知上下文上限的交集，推荐默认值超出范围时取最近边界。浮层关闭开关后仍由服务决定实际值。
-- `scope: upstream` 保留上游选项，例如思考强度和回复格式。此类元数据不进入会话参数列表或请求体。新增可下发字段还须扩展 SessionDefaults、网关映射和推理服务。
+- `scope: upstream` 保留不开放给应用的上游选项，例如回复格式。此类元数据不进入会话参数列表或请求体。
+- `model_properties.app_thinking` 与 `scope: thinking` 共同声明可配置深度思考能力。通过共享的模型规则、应用配置（`llm_thinking_parameters`）、签名会话授权和 Worker 逐请求真实 Provider 校验；不改变未配置时的原 wire 行为。详见 [API LLM](API_LLM.md)。
 - 以 `qwen/qwen-plus.yaml` 为例，温度默认 0.3，Top P 为 0.1–0.9。重复别名、错误类型、越界默认值和无交集的范围均会触发校验错误。修改后运行 `python -m pytest tests/test_provider_model_schema.py`（位于 console/backend），重建并重启 API。
 
 `GET /api/me/apps/model-schema` 返回配置元数据。可用模型接口的 `profile` 与保存应用时的校验共用同一套匹配规则。能力标签来自静态声明，实际可用性取决于上游服务和部署配置。

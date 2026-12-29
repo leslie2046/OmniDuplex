@@ -74,4 +74,8 @@ def chat_payload(config, messages, tools, sampling):
             payload["chat_template_kwargs"] = {"enable_thinking": thinking}
         else:
             raise ValueError("Thinking override is unsupported for this provider")
+    if config.thinking_parameters:
+        from omniduplex_native.llm_thinking_profiles import profile_for, wire_overrides
+        payload.update(wire_overrides(profile_for(config.provider, config.model),
+                                      dict(config.thinking_parameters), config.enable_thinking))
     return payload
