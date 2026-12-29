@@ -152,7 +152,7 @@ function ReasoningCard({record}:{record:ReasoningSummary}){
   const title=record.status==='in_progress'?'正在思考':record.status==='completed'?'已思考'+duration:record.status==='cancelled'?'思考已中断':'思考未完成'
   if(record.status==='completed'&&!record.text)return <small className="pgReasoningAbsent" role="status">本轮未收到可展示的思考内容（不是思考失败，也不证明未执行思考）。</small>
   return <div className="pgReasoning" data-state={record.status}>
-    <button type="button" className="pgReasoningTitle" aria-expanded={open} onClick={()=>setChoice(!open)}><span className="pgReasoningIcon"><Icon name="BrainCircuit" size={16}/></span><span role="status">{title}</span><span className="pgReasoningChevron"><Icon name="ChevronRight" size={16}/></span></button>
+    <button type="button" className="pgReasoningTitle" aria-label={title} aria-expanded={open} onClick={()=>setChoice(!open)}><span className="pgReasoningIcon"><Icon name="BrainCircuit" size={16}/></span><span role="status">{title}</span><span className="pgReasoningChevron"><Icon name="ChevronRight" size={16}/></span></button>
     {open&&<div className="pgReasoningContent">{record.text||'无公开内容'}</div>}
   </div>
 }
