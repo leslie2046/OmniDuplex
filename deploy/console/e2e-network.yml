@@ -1,0 +1,9 @@
+# Add the existing private end-to-end inference network without replacing
+# the Console database or Node Agent network.
+services:
+  api:
+    networks: [default, e2e]
+networks:
+  e2e:
+    external: true
+    name: ${CONSOLE_E2E_NETWORK:?Specify the existing end-to-end inference network}

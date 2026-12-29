@@ -161,8 +161,8 @@ function AppQuickAccess({app,own,wsUrl,llmBinding,asrBinding,ttsBinding,refresh,
       <dl><dt>App ID</dt><dd><code>{app.id}</code></dd>
         <dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>调用标识</dt><dd><code>{app.model}</code></dd>
         {app.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{llmBinding}</dd><dt>ASR 绑定</dt><dd>{asrBinding}</dd></>}
-        {canConnect&&<><dt>TTS 绑定</dt><dd>{ttsBinding}</dd></>}
-        <dt>云端工具</dt><dd>{app.mcp_tool_count??'—'} 个 <a href={address(app.id)+'/tools'} onClick={followLink}>管理授权</a></dd>
+        {canConnect&&app.model!=='minicpm-o'&&<><dt>TTS 绑定</dt><dd>{ttsBinding}</dd></>}
+        <dt>云端工具</dt><dd>{app.model==='minicpm-o'?'不支持':<>{app.mcp_tool_count??'—'} 个 <a href={address(app.id)+'/tools'} onClick={followLink}>管理授权</a></>}</dd>
         <dt>有效密钥</dt><dd>{app.active_keys} 把</dd><dt>用途</dt><dd>{app.description||'未填写'}</dd>
       </dl>
     </section>
@@ -205,7 +205,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const apiSpeech=!!(asr||target?.model===model&&operation==='edit'&&target?.tts_model_id)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
-  const mcpGrants=useQuery({queryKey:['app-mcp',session.user.id,id],enabled:!!current&&showKeys,
+  const mcpGrants=useQuery({queryKey:['app-mcp',session.user.id,id],enabled:!!current&&showKeys&&current.model!=='minicpm-o',
     queryFn:()=>request<ApiResponse<'/api/me/apps/{aid}/mcp'>>(root+'/'+id+'/mcp'),refetchInterval:30000})
   useEffect(()=>{
     setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade');setBound('');setAsr('')
@@ -295,7 +295,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
         <label>应用名称<Input required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:model==='aura'?null:<Notice>端到端模式由独立实例提供，实时网关暂未开放。</Notice>}
+        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr} inventory={inventory}/><AsrChoice value={asr} onChange={setAsr} models={asrs} local={editorASR}/></>:model==='aura'?null:<Notice>端到端模式使用固定部署的原生语音模型，无需绑定独立 ASR、LLM 或 TTS。</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div></section></div></>:

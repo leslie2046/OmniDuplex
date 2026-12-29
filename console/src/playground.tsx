@@ -8,7 +8,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice, Tag, Switch } from './ui'
 import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
@@ -126,7 +126,7 @@ export default function Playground({session,appId}:{session:Session;appId?:strin
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   if(list.isPending)return <Spin/>
   if(list.error)return <Alert type="error" message="无法读取应用" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>
-  if(!apps.length)return <><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个全级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div></section></>
+  if(!apps.length)return <><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个实时语音应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div></section></>
   return <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>
 }
 
@@ -215,6 +215,9 @@ function recordTiming<T extends object>(history:Map<string,T>,id:string,update:T
 }
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf:string;userId:number|string}) {
+  const e2e=app?.model==='minicpm-o'
+  const e2eSchema=useQuery({queryKey:['model-schema',userId],queryFn:()=>request<Schema['ModelCatalog']>('/api/me/apps/model-schema'),enabled:e2e})
+  const e2eProfile=e2eSchema.data?.profiles['minicpm-o']
   const preferences=useAppDefaults(userId,app?.id)
   const inventoryQuery=useLocalModels(userId,Boolean(app))
   const localInventory=inventoryQuery.data
@@ -231,7 +234,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     :localLabel('llm')
   const asrLabel=app?.asr_model_id?asrModel?modelName(asrModel):asrCatalog.isPending?'读取中…':'当前绑定不可用':localLabel('asr')
   const ttsLabel=app?.tts_model_id?ttsModel?modelName(ttsModel):ttsCatalog.isPending?'读取中…':'当前绑定不可用':localLabel('tts')
-  const grants=usePlaygroundToolGrants(app?.id,userId)
+  const grants=usePlaygroundToolGrants(e2e?undefined:app?.id,userId)
   const authorized=grants.data?.tools.filter(tool=>tool.selected)??[]
   const defaults=preferences.data&&{
     ...preferences.data.service_defaults,
@@ -298,7 +301,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const prompt=instructions??defaults?.instructions??''
   const semantic=!textOnly&&overlap==='semantic_interrupt'
   const auraText=textOnly&&app?.model==='aura'
-  const defaultAudio=auraText&&canOverride?false:defaults?.output_audio??!auraText
+  const defaultAudio=e2e?true:auraText&&canOverride?false:defaults?.output_audio??!auraText
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
   const semanticSupported=preferences.data?.semantic_interrupt_supported!==false
@@ -307,7 +310,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const turn=turnPreview(preferences.data,defaults,turnOverride)
   const semanticActive=app?.model==='cascade'&&semantic&&semanticSupported
   const showDuck=Boolean(semanticActive&&audioOn)
-  const incompatible=(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
+  const incompatible=e2e?(!preferences.data||preferences.isError):(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'))
   const speechReason=!app?'应用不可用或无权访问，请重新选择。':!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
@@ -445,7 +448,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     },textOnly,playbackPreset,Boolean(thinkingCapability&&(thinkingCapability.mode==='fixed'||thinkingConfigured===true)))
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      desiredAudio,semanticActive?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
+      desiredAudio,e2e?{}:semanticActive?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
       semantic&&defaults?.overlap_policy==='semantic_interrupt'&&!effective.overlap_policy)
   }
 
@@ -592,13 +595,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               options={apps.map(a=>({value:a.id,label:a.name}))} onChange={id=>navigate('/playground/'+id)}/>
             {app&&<small>{appModes[app.model]} · {app.model}</small>}
           </div></div>
-          <div className="pgChatWaveSlot" aria-hidden="true">{voice&&<LiveBrandWave level={level} muted={muted}/>}</div>
+          <div className="pgChatWaveSlot" aria-hidden="true">{voice&&!e2e&&<LiveBrandWave level={level} muted={muted}/>}</div>
           <div className="tools pgChatStatus"><span className={'state '+(connected&&!muted?'active':'')} role="status">{connected?(textOnly?'文字会话':muted?'麦克风已静音':'通话中'):phase}</span>
             <Button type="text" aria-label="查看 Realtime 事件" title="Realtime 事件" icon={<Icon name="Terminal" size={16}/>} onClick={()=>setShowEvents(true)}/>
           </div>
         </div>
         <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
-          {!entries.length&&!tools.length&&!conversationNotices.length&&<Empty description="选择输入方式，然后开始通话。"/>}
+          {e2e&&<div className="pgNativeVoice" role="status"><div className="pgNativeWave">{voice?<LiveBrandWave level={level} muted={muted}/>:<Icon name="AudioLines" size={32}/>}</div><b>{connected?(muted?'麦克风已静音':activity||'正在聆听'):'原生端到端语音'}</b><small>{connected?'生成与播放分别跟踪；停止只影响当前响应。':'开始通话，体验原生端到端语音交互。'}</small></div>}{!e2e&&!entries.length&&!tools.length&&!conversationNotices.length&&<Empty description="选择输入方式，然后开始通话。"/>}
           {toolsAfter.has(undefined)&&<AssistantGroup>{toolRows(undefined)}</AssistantGroup>}
           {noticeRows()}
           {entries.map(entry=>{
@@ -629,23 +632,23 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         </div>
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
-          <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} value={draft}
+          {!e2e&&<Input.TextArea aria-label="输入消息" rows={2} maxLength={500} value={draft}
             placeholder={connected?'输入消息…':'可先写草稿，开始通话后发送'} onChange={event=>{draftRevision.current++;setDraft(event.target.value)}}
             onKeyDown={event=>{
               if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){event.preventDefault();submitText()}
-            }}/>
+            }}/>}
           <div className="pgComposerActions"><div className="tools">
             {!busy&&<Button type="primary" disabled={!app||incompatible} icon={<Icon name="Phone" size={16}/>} onClick={start}>开始通话</Button>}
             {busy&&<Button type="primary" danger icon={<Icon name="PhoneOff" size={16}/>} onClick={()=>active.current?.stop()}>
               {phase==='连接中'?'取消连接':'结束通话'}</Button>}
-            <Select className="pgInputMode" aria-label="输入模式" disabled={busy} virtual={false}
+            {e2e?<Tag>语音输入 · 语音 + 文本输出</Tag>:<Select className="pgInputMode" aria-label="输入模式" disabled={busy} virtual={false}
               value={textOnly?'text':'voice'} options={[{value:'voice',label:'语音＋文本输入'},{value:'text',label:'仅文本输入'}]}
-              onChange={value=>{setTextOnly(value==='text');setOutputNotice('')}}/>
+              onChange={value=>{setTextOnly(value==='text');setOutputNotice('')}}/>}
             {voice&&<><Button type="text" aria-label={muted?'取消静音':'静音'} title={muted?'取消静音':'静音'} aria-pressed={muted}
               icon={<Icon name={muted?'MicOff':'Mic'} size={16}/>} onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}/>
-              <Button type="text" aria-label="打断回复" title="打断回复" disabled={!interruptible} icon={<Icon name="MessageCutoff" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
+              <Button type="text" aria-label={e2e?'停止当前回复':'打断回复'} title={e2e?'停止当前回复':'打断回复'} disabled={!interruptible} icon={<Icon name="MessageCutoff" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
           </div>
-          <div className="tools">
+          {!e2e&&<div className="tools">
             <Button type="text" aria-label="语音输出" aria-pressed={audioOn} aria-busy={outputMode?.pending===true}
               aria-disabled={outputMode?.pending===true||!canChangeOutput} disabled={!canChangeOutput}
               title={!canChangeOutput?'当前配置不支持切换语音输出':audioOn?'关闭语音输出':'开启语音输出'}
@@ -653,11 +656,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             <Button type="text" htmlType="button" aria-label="文字播报" title={speechReason||'文字播报（直接朗读输入内容）'} disabled={!!speechReason}
               icon={<Icon name="TextSpeech" size={20}/>} onClick={submitSpeech}/>
             <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
-          </div></div>
+          </div>}</div>
           <small className="pgOutputNotice" data-connected={connected} role="status">{outputMode?.message||(connected&&soundBlocked?'播放已暂停，请启用声音后继续。':'')||
             (connected&&textNotice)||outputNotice||(connected&&!waiting&&activity)||
             (!busy&&incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
-              connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
+              connected&&!e2e&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
           {soundBlocked&&<Button type="link" onClick={()=>void active.current?.enablePlayback()}>启用声音</Button>}
         </form>
 
@@ -673,9 +676,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             </Button>)}
           </div>
           <div id="pg-settings-session" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='session'} aria-labelledby="pg-settings-tab-session">
-          <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
+          <div className="title"><h2>会话参数</h2>{app&&!e2e&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
           <small>{busy?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。'}</small>
-          <div className="pgSettingsSection"><h3>轮次与打断</h3>
+          {!e2e&&<div className="pgSettingsSection"><h3>轮次与打断</h3>
             <dl><dt>打断策略</dt><dd>{auraText?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
               <dt>轮次检测</dt><dd>{textOnly?'不适用':turn.mode}</dd>
               {!textOnly&&turn.preset&&<><dt>{turn.mode==='VAD'?'结束静音时长':'轮次判停'}</dt><dd>{turn.preset}</dd></>}
@@ -683,8 +686,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             {!textOnly&&turn.detail&&<details className="pgSettingsSection"><summary>轮次参数</summary><small>{turn.detail}</small></details>}
             {!textOnly&&<small>{turnOverride?(connected?'临时轮次参数 · 已生效':busy?'临时轮次参数 · 等待服务确认':'临时调整 · 下次连接生效'):'应用配置'}</small>}
             {!textOnly&&effective.turn&&!turnSupported&&<Notice>当前路由未确认支持临时轮次调整，请恢复应用轮次设置后连接。<Button type="link" disabled={busy} onClick={()=>setOverrides(previous=>({...previous,turn:undefined}))}>恢复应用轮次设置</Button></Notice>}
-          </div>
-          <label className="pgPrompt">对话 · 系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
+          </div>}
+          <label className="pgPrompt">对话 · 系统提示词{e2e&&<span className="tools"><Switch aria-label="临时系统提示词" checked={instructions!==undefined} disabled={busy||!canOverride} onChange={on=>setInstructions(on?defaults?.instructions??'':undefined)}/></span>}<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride||e2e&&instructions===undefined} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>
           <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>
           {!busy&&canOverride&&instructions!==undefined&&<Button type="link" onClick={()=>setInstructions(undefined)}>恢复应用提示词</Button>}
@@ -699,14 +702,14 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           </div>
           <div id="pg-settings-model" className="appForm pgModels" role="tabpanel" tabIndex={0} hidden={settingsTab!=='model'} aria-labelledby="pg-settings-tab-model">
             <h2>模型配置</h2>
-            {app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}{asrModel?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</dd>
+            {e2e?<><dl><dt>推理模式</dt><dd>端到端</dd><dt>本地模型</dt><dd>{e2eProfile?.models?.[0]??'型号未声明'}</dd><dt>音色</dt><dd>模型默认</dd></dl><div className="tools">{e2eProfile?.features.map(feature=><Tag key={feature}>{feature}</Tag>)}</div></>:app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}{asrModel?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</dd>
               <dt>语言模型</dt><dd>{llmLabel}</dd>{thinkingCapability&&defaults?<><dt>深度思考</dt><dd>{thinkingLabel}</dd></>:null}<dt>语音合成</dt><dd>{ttsLabel}</dd>
               {app.model!=='aura'&&<><dt>响应判定</dt><dd>{localLabel('judge')}</dd></>}
             </dl>:<small>请选择应用。</small>}
           </div>
           <div id="pg-settings-tools" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='tools'} aria-labelledby="pg-settings-tab-tools">
           <div className="title"><h2>会话工具</h2>{app&&<small>应用内授权</small>}</div>
-          {!app?<small>请选择应用。</small>:grants.isPending?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
+          {e2e?<Notice>当前端到端模型未开放 MCP/FC 工具。</Notice>:!app?<small>请选择应用。</small>:grants.isPending?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
             action={<Button type="link" onClick={()=>void grants.refetch()}>重试</Button>}/>:
             <details className="pgSettingsSection"><summary>已授权工具 <small>{authorized.length} 项</small></summary>
               {authorized.length?<ul className="pgToolGrants" aria-label="已授权工具">{authorized.map(tool=><li key={tool.id}>
@@ -714,13 +717,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
                 <small>{!grants.data?.executor_enabled?'执行器未启用':tool.available?'已授权':'暂不可用'}</small>
               </li>)}</ul>:<small>当前应用未授权云端工具。</small>}
             </details>}
-            <details className="pgSettingsSection"><summary>调用限制</summary><dl><dt>最大调用轮数</dt><dd>{defaults?.max_tool_rounds??'服务默认'}</dd><dt>结果等待</dt><dd>{defaults?.tool_result_timeout_s!=null?defaults.tool_result_timeout_s+' 秒':'服务默认'}</dd></dl>
-              <small>显示应用配置，不修改授权或网关独立限制。</small></details>
+            {!e2e&&<details className="pgSettingsSection"><summary>调用限制</summary><dl><dt>最大调用轮数</dt><dd>{defaults?.max_tool_rounds??'服务默认'}</dd><dt>结果等待</dt><dd>{defaults?.tool_result_timeout_s!=null?defaults.tool_result_timeout_s+' 秒':'服务默认'}</dd></dl>
+              <small>显示应用配置，不修改授权或网关独立限制。</small></details>}
           </div>
         </section>
       </div>}
     </div>
-    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} semanticSupported={semanticSupported} initial={overrides} preferences={preferences.data} textOnly={textOnly}
+    {app&&!e2e&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} semanticSupported={semanticSupported} initial={overrides} preferences={preferences.data} textOnly={textOnly}
       onClose={()=>setAdjust(false)} onApply={value=>{setOverrides(value);setAdjust(false)}}/>}
     <Dialog title="Realtime 事件" width="min(1120px, calc(100% - 2 * var(--od-space-4)))"
       open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>

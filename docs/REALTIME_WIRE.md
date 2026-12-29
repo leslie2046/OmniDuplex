@@ -22,6 +22,25 @@ wss://<gateway>/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance
 `reasoning` 独立订阅实际公开的用户可见 Provider 摘要增量及分段终态，默认关闭。
 Console Playground 明确请求三类诊断；普通 SDK 不订阅即可保持轻量。
 
+## 端到端语音
+
+`minicpm-o` 仍使用同一 OD-v2 协议、应用密钥与同源浏览器票据，仅开放模型原生连续语音能力。连接：
+
+```text
+wss://console.example.com/v1/realtime?model=minicpm-o&protocol=od-v2
+Authorization: Bearer <APP_API_KEY>
+```
+
+首次发送：
+
+```json
+{"type":"session.update","session":{"model":"minicpm-o","type":"realtime","output_modalities":["audio"],"audio":{"input":{"format":{"type":"audio/pcm","rate":16000},"turn_detection":null},"output":{"format":{"type":"audio/pcm","rate":24000}}},"overlap_policy":"listen_only","playback_commit_policy":"ack_only","extra_body":{"auto_response":true}}}
+```
+
+等待 `session.updated` 确认真正端到端模型；支持按应用许可提供 `instructions`，建连后不能热修改。连续发送 16kHz mono PCM16LE `input_audio_buffer.append`，模型自行触发回复。收取 `response.output_audio.delta`、实际模型文本/转写及生命周期，按音频包实际采样率播放、累计向下取整毫秒发送同 response/item 的 `playback.ack`。主动取消当前生成使用 `response.cancel`，清理待播放使用 `output_audio_buffer.clear`；禁止旧输出跨响应或跨会话，正常退出发送 `session.close`。
+
+未开放文字输入/播报、手动 commit/create、纯文本输出、摄像头/参考音频、工具、采样覆盖及级联 VAD/IJ/RJ 策略。真实模型的自动打断能力需另外验收，不由级联 Judge 推导。详细配置与两轮 smoke 见 [端到端部署](END_TO_END.md#console-gateway)。
+
 ## 上行
 
 | 事件 | 来源与语义 | 规则 |

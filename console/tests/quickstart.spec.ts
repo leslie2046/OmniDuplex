@@ -40,6 +40,6 @@ test('应用列表可按 App ID 搜索，快速接入可复制同源地址',asyn
   await page.goto('/apps/app_api')
   await expect(page.getByText('vLLM / qwen3-tts',{exact:true})).toBeVisible()
   await page.goto('/apps/app_e2e')
-  await expect(page.getByText('实时网关暂未开放此推理模式。')).toBeVisible()
-  await expect(page.getByRole('button',{name:'复制地址'})).toHaveCount(0)
+  await expect(page.getByText(/model=minicpm-o&protocol=od-v2/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'复制地址'})).toBeVisible()
 })

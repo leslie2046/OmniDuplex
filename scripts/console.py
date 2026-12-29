@@ -122,7 +122,7 @@ def deployment_settings():
     # Only these simple, single-line settings belong to the launcher.
     # Compose handles all other entries, including credentials and JSON.
     keys = {"CONSOLE_TAG", "CONSOLE_REGISTRY", "CONSOLE_OMNI_NETWORK",
-            "CONSOLE_AURA_HOST", "CONSOLE_PROVIDER_RESOLVER_HOST"}
+            "CONSOLE_AURA_HOST", "CONSOLE_PROVIDER_RESOLVER_HOST", "CONSOLE_E2E_NETWORK"}
     settings = {}
     if not ENV.is_file():
         return settings
@@ -226,6 +226,12 @@ def main():
             parser.error("Invalid CONSOLE_OMNI_NETWORK")
         env["CONSOLE_OMNI_NETWORK"] = network
         base.extend(["-f", "deploy/console/omni-network.yml"])
+    e2e_network = settings.get("CONSOLE_E2E_NETWORK")
+    if e2e_network:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", e2e_network) or e2e_network == network:
+            parser.error("Invalid or duplicate CONSOLE_E2E_NETWORK")
+        env["CONSOLE_E2E_NETWORK"] = e2e_network
+        base.extend(["-f", "deploy/console/e2e-network.yml"])
     if enabled(settings, "CONSOLE_AURA_HOST"):
         base.extend(["-f", "deploy/console/aura-host.yml"])
     if enabled(settings, "CONSOLE_PROVIDER_RESOLVER_HOST"):
@@ -267,8 +273,9 @@ def main():
         if args.action == "check":
             print("Compose configuration valid.")
             return
-        if network:
-            run("network", "inspect", "--format", "{{.Name}}", network)
+        for configured_network in (network,e2e_network):
+            if configured_network:
+                run("network", "inspect", "--format", "{{.Name}}", configured_network)
         images = {target: image(target) for target in ("api", "web")}
         if args.action == "upgrade":
             from image_upgrade import images_changed

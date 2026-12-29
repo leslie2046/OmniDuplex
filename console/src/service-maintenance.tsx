@@ -37,7 +37,6 @@ export default function ServiceMaintenance({session,service,restartBlocked=false
       void client.invalidateQueries({queryKey:['inference-services',session.user.id]})
     }
   }
-  if(service==='minicpm-o')return null
   return <section className="panel" aria-label="服务维护">
     <div className="title"><h2>服务维护</h2>{row&&!query.isError&&<Tag>{labels[row.state]}</Tag>}</div>
     {query.isPending?<Spin/>:query.isError||!row?<Alert type="error" message="无法读取维护状态" action={<Button onClick={()=>{void query.refetch()}}>重试</Button>}/>:<>

@@ -77,7 +77,7 @@ def identity(name,monitor):
 
 def supported(cfg, monitor):
     # Hosted-only Heads still require the existing signed provider probe.
-    return monitor.gateway_upstream is not None and monitor.gateway_upstream in cfg.upstreams_for(monitor.service)
+    return monitor.service != "minicpm-o" and monitor.gateway_upstream is not None and monitor.gateway_upstream in cfg.upstreams_for(monitor.service)
 
 
 def view(row,stamp):

@@ -109,6 +109,7 @@ export class Call {
   private managedResponse?:string
   private textInFlight?:string
   private aura=false
+  private e2e=false
   private finishedResponses=new Set<string>()
 
   private timing:BrowserPlayback
@@ -196,12 +197,14 @@ export class Call {
         if(cause instanceof ApiError&&cause.status===403)error='无法获取通话票据：当前账号没有此应用的通话权限。请确认权限后重试。'
         if(model==='aura'&&cause instanceof ApiError&&cause.message==='AURA 2 上游尚未配置，请联系管理员。')
           error='AURA 2 推理服务尚未配置，请联系管理员。'
+        if(model==='minicpm-o'&&cause instanceof ApiError&&cause.status===503)error=cause.message
         throw cause
       }
       if(this.abort.signal.aborted) return
       error='无法连接实时网关，请检查服务配置。'
-      const url=realtimeGatewayUrl(location.origin,model,['performance','mcp','reasoning'])
+      const url=realtimeGatewayUrl(location.origin,model,model==='minicpm-o'?['performance']:['performance','mcp','reasoning'])
       this.aura=model==='aura'
+      this.e2e=model==='minicpm-o'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
       const semanticOverride=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
@@ -230,7 +233,7 @@ export class Call {
       if(this.requestedTurn)Object.assign(extras.console_playground_mode,{turn:this.requestedTurn})
       const prompt=instructions.trim()?{instructions}:{}
       const wire=realtimeSessionFields(model,this.textOnly,outputAudio,override.max_tokens)
-      const session=this.textOnly?
+      const session=this.e2e?{model,modalities:['audio','text'],input_audio_format:'pcm16',output_audio_format:'pcm16',turn_detection:null,overlap_policy:'listen_only',playback_commit_policy:'ack_only',extra_body:{auto_response:true,force_listen_count:0},...prompt}:this.textOnly?
         {...wire,...(model==='cascade'?{playback_commit_policy:'ack_only',overlap_policy:override.overlap_policy}:{}),extra_body:extras,...sampling,...prompt}:
         {...wire,extra_body:extras,...sampling,...prompt,
           ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
@@ -335,8 +338,8 @@ export class Call {
   private syncInterrupt() {
     this.events.interruptible?.(Boolean(this.interruptTarget()))
     const playing=this.playback.size||this.buffer.pendingTarget()
-    this.events.activity?.(!this.ready?'':playing?'正在播放，可发送文字。':
-      this.currentResponse?'正在生成回复，可发送文字。':'')
+    this.events.activity?.(!this.ready?'':playing?(this.e2e?'正在播放模型音频。':'正在播放，可发送文字。'):
+      this.currentResponse?(this.e2e?'正在生成回复。':'正在生成回复，可发送文字。'):'')
   }
 
   private modeId() {
@@ -428,10 +431,12 @@ export class Call {
   interrupt() {
     const id=this.interruptTarget()
     if(!id||this.socket?.readyState!==WebSocket.OPEN)return
+    const generating=this.currentResponse===id||this.managedResponse===id
     this.markInterrupted(id)
     if(this.currentResponse===id)this.currentResponse=undefined
     this.clearOutput(id)
     this.syncInterrupt()
+    if(this.e2e&&generating)this.send({type:'response.cancel',response_id:id})
     this.send({type:'output_audio_buffer.clear',response_id:id})
   }
 
@@ -474,7 +479,7 @@ export class Call {
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,state?:string,next_seq?:number,committed?:boolean,response?:{id:string,status:string,metadata?:{source?:string;request_id?:string},status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
-    session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string,ignored_input_item_ids?:unknown},
+    session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean,model?:string,modalities?:string[],input_audio_format?:string,output_audio_format?:string,turn_detection?:unknown,overlap_policy?:string,playback_commit_policy?:string},reason?:string,metadata?:{input_item_id?:string,response_id?:string,ignored_input_item_ids?:unknown},
     segment_id?:string,duration_ms?:number,input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     const task=this.speech
@@ -705,11 +710,11 @@ export class Call {
       ((!id&&!recoverableFailed&&this.textOnly&&!this.textInFlight)||link.inputId===this.pendingInput||
         (this.textInFlight===id&&!link.inputId&&!link.conflict)))this.releaseText()
     if(type==='session.updated'&&!this.ready) {
-      const ack=e.console_playground_output
+      const ack=this.e2e?(e.session?.model==='minicpm-o'&&e.session.modalities?.includes('audio')&&e.session.modalities?.includes('text')&&e.session.turn_detection===null&&e.session.input_audio_format==='pcm16'&&e.session.output_audio_format==='pcm16'&&e.session.overlap_policy==='listen_only'&&e.session.playback_commit_policy==='ack_only'?{request_id:this.initialOutputId,audio:true,can_update:false}:undefined):e.console_playground_output
       if(!ack||ack.request_id!==this.initialOutputId||typeof ack.audio!=='boolean'||typeof ack.can_update!=='boolean')return
       if(this.requestedTurn){
         const turn=e.console_playground_turn
-        if(turn?.request_id!==this.initialOutputId||!turn.parameters||
+        if(!turn||turn.request_id!==this.initialOutputId||!turn.parameters||
           Object.keys(this.requestedTurn).length!==Object.keys(turn.parameters).length||
           Object.entries(this.requestedTurn).some(([key,value])=>(turn.parameters as unknown as Record<string,unknown>)[key]!==value))
           return this.stop('推理服务未确认临时轮次参数，请恢复应用配置或更新推理服务后重连。')

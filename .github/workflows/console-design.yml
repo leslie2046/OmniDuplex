@@ -15,6 +15,8 @@ on:
       - 'docker-compose.console.yml'
       - '.env.console.example'
       - 'scripts/console.py'
+      - 'scripts/e2e-smoke.py'
+      - 'scripts/realtime_test_config.py'
       - 'scripts/inference-monitor.py'
       - 'docs/design/console/**'
       - 'docs/CONSOLE.md'

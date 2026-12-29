@@ -112,6 +112,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       provider_model_in_use:'该模型仍被应用引用，不能移除。',
       api_model_unavailable:'托管 LLM 绑定已停用或无可用实例，请检查模型配置。',
       aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
+      e2e_unavailable:'端到端网关上游尚未配置，请联系管理员。',
       key_inactive:'密钥已失效，请刷新列表。',
       invalid_expiry:'到期时间必须晚于当前时间。',
       protected_super_admin:'本地超级管理员只能由部署者管理。',
