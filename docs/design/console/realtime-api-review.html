@@ -415,7 +415,7 @@ def audio_frame(pcm: bytes, index: int) -&gt; str:
 <table><tr><th>能力值</th><th>什么时候开始合成</th></tr>
 <tr><td><code>buffered</code></td><td>允许多次追加。提交后才把完整文本交给 TTS。</td></tr>
 <tr><td><code>incremental</code></td><td>输出空闲时，可在提交前将可朗读的片段送入 TTS。短句可能到提交后才有首音。即使已收到音频，仍需提交一次。</td></tr>
-<tr><td><code>disabled</code> 或缺失</td><td>当前会话不可用。检查路由、输出模态、播放策略及部署版本。端到端和 AURA 不切换到其他模型。</td></tr></table>
+<tr><td><code>disabled</code> 或缺失</td><td>当前会话不可用。检查路由、输出模态、播放策略及部署版本。端到端不切换到其他模型。</td></tr></table>
 <h3>追加、提交与清除</h3>
 <p>每条上行播报消息都要带 <code>type</code> 和 <code>request_id</code>。为每次播报生成新的请求 ID，同一播报沿用该值。使用 1 至 64 位字母、数字、下划线或短横线，推荐 UUID。可选 <code>event_id</code> 关联单帧错误。</p>
 <table><tr><th>客户端事件</th><th>必填字段与顺序</th></tr>

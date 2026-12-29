@@ -12,8 +12,7 @@ import tempfile
 
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 NATIVE = {"cascade_judge_9b": {"asr": 0, "judge": 1, "llm": 2, "talker": 3, "code2wav": 4},
-          "cascade_shared": {"asr": 0, "judge": 1, "llm": 2, "talker": 3, "code2wav": 4},
-          "aura": {"asr": 0, "llm": 1, "talker": 2, "code2wav": 3}}
+          "cascade_shared": {"asr": 0, "judge": 1, "llm": 2, "talker": 3, "code2wav": 4}}
 API = {"asr-api": "OMNI_ASR_API_MAX_CONCURRENT", "llm-api": "OMNI_LLM_API_MAX_CONCURRENT",
        "tts-api": "OMNI_TTS_API_MAX_CONCURRENT"}
 RUNTIME_ROOT = Path('/config/capacity-state')
@@ -109,7 +108,7 @@ def native_loaded_matches(record, service, observed):
 def apply_native(config, record):
     if record is None:
         return False
-    expected = 'aura_omni' if record['profile'] == 'aura' else 'omniduplex_cascade_judged'
+    expected = 'omniduplex_cascade_judged'
     if config.get('pipeline') != expected:
         return False
     changed = False

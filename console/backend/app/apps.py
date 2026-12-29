@@ -63,7 +63,7 @@ class AppInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)
-    model: Literal["cascade", "minicpm-o", "aura"]
+    model: Literal["cascade", "minicpm-o"]
     provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
     asr_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
@@ -173,7 +173,7 @@ def mcp_count_query():
         .join(McpServer, McpServer.id == McpTool.server_id)
         .where(AppMcpGrant.app_id == Application.id, McpTool.enabled, McpServer.enabled,
                McpServer.connection_ciphertext.is_not(None),
-               Application.model.in_(("cascade", "aura")))
+               Application.model == "cascade")
         .correlate(Application).scalar_subquery())
 
 
@@ -412,10 +412,6 @@ def router(database, current, cfg):
             if value.model == E2E_MODEL:
                 item.session_defaults = {k:v for k,v in item.session_defaults.items() if k in {"instructions", "allow_override"}}
                 db.execute(delete(AppMcpGrant).where(AppMcpGrant.app_id == item.id))
-            # AURA fixes these two penalties; do not carry incompatible preferences across modes.
-            if value.model == "aura":
-                item.session_defaults = {k: v for k, v in item.session_defaults.items()
-                                         if k not in {"presence_penalty", "repetition_penalty"}}
         old_model = item.model
         old_binding = item.provider_model_id
         old_asr = item.asr_model_id

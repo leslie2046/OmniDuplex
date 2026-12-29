@@ -19,7 +19,7 @@ STAMP="2026-12-14T00:00:00+00:00"
 
 
 def row(cid,service,**extra):
-    return dict(dict(id=cid,project="omniduplex-stages",profile="aura",service=service,
+    return dict(dict(id=cid,project="omniduplex-stages",profile="cascade_judge_9b",service=service,
                 external="",running=True,started=STAMP),**extra)
 
 
@@ -61,7 +61,7 @@ class ControlTests(unittest.TestCase):
         def reader(cid,lines):
             calls.append((cid,lines))
             return "startup complete\nAuthorization: Bearer private\ntranscript: private speech\n"+("x"*3000),False
-        result=control.log_preview("omniduplex-stages","aura","asr",WORKER[:12],50,runner,reader)
+        result=control.log_preview("omniduplex-stages","cascade_judge_9b","asr",WORKER[:12],50,runner,reader)
         self.assertEqual(calls,[(WORKER,50)])
         self.assertEqual(result["lines"][:3],["startup complete","[redacted sensitive line]","[redacted sensitive line]"])
         self.assertTrue(result["truncated"])
@@ -69,7 +69,7 @@ class ControlTests(unittest.TestCase):
         for service,replica,lines in (("webui",WORKER[:12],50),("head",WORKER[:12],50),
                                      ("asr",WORKER[:12],10000),("asr","--follow",50)):
             with self.assertRaises(control.Rejected):
-                control.log_preview("omniduplex-stages","aura",service,replica,lines,runner,reader)
+                control.log_preview("omniduplex-stages","cascade_judge_9b",service,replica,lines,runner,reader)
         self.assertEqual(len(calls),1)
 
     def test_exact_target_only(self):
@@ -81,24 +81,26 @@ class ControlTests(unittest.TestCase):
             if args[0]=="ps":
                 return HEAD+"\n"+WORKER
             if args[0]=="inspect":
+                if "api-tts" in args[2]:
+                    return "0"
                 return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr",started="2026-12-14T00:01:00+00:00" if restarted else STAMP)]))
             if args[0]=="exec":
-                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(4)]))
+                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(5)]))
             if args[0]=="logs":
                 return "[MembershipController] attached remote replica stage=0 replica=1 addr=private"
             if args[0]=="restart":
                 restarted=True
             return WORKER
-        result=control.restart("omniduplex-stages","aura","asr",WORKER[:12],STAMP,runner)
+        result=control.restart("omniduplex-stages","cascade_judge_9b","asr",WORKER[:12],STAMP,runner)
         self.assertIn(["restart","--time","30",WORKER],calls)
         self.assertTrue(result["readiness_verified"])
         self.assertEqual(result["state"],"service_routable")
         count=len(calls)
         with self.assertRaises(control.Rejected):
-            control.restart("omniduplex-stages","aura","head",HEAD[:12],STAMP,runner)
+            control.restart("omniduplex-stages","cascade_judge_9b","head",HEAD[:12],STAMP,runner)
         self.assertEqual(len(calls),count)
         with self.assertRaises(control.Rejected):
-            control.restart("omniduplex-stages","aura","asr",WORKER[:12],"2026-12-13T00:00:00Z",runner)
+            control.restart("omniduplex-stages","cascade_judge_9b","asr",WORKER[:12],"2026-12-13T00:00:00Z",runner)
         self.assertEqual(sum(c[0]=="restart" for c in calls),1)
 
     def test_cascade_native_restart_matches_deployed_api_tts_topology(self):
@@ -327,9 +329,9 @@ class ControlTests(unittest.TestCase):
             if args[0]=="logs":
                 return ""
             if args[0]=="exec":
-                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(4)]))
+                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(5)]))
             raise AssertionError(args)
-        result=control.verify_restart("omniduplex-stages","aura","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,lambda:ticks[0],lambda seconds:ticks.__setitem__(0,ticks[0]+seconds))
+        result=control.verify_restart("omniduplex-stages","cascade_judge_9b","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,lambda:ticks[0],lambda seconds:ticks.__setitem__(0,ticks[0]+seconds))
         self.assertEqual(result["state"],"unknown")
         self.assertEqual(result["code"],"readiness_timeout")
 
@@ -340,7 +342,7 @@ class ControlTests(unittest.TestCase):
             if args[0]=="inspect":
                 return "\n".join(map(json.dumps,[row(HEAD,"head",started="2026-12-14T00:02:00Z"),row(WORKER,"asr")]))
             raise AssertionError(args)
-        result=control.verify_restart("omniduplex-stages","aura","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,time.monotonic,time.sleep)
+        result=control.verify_restart("omniduplex-stages","cascade_judge_9b","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,time.monotonic,time.sleep)
         self.assertEqual(result["code"],"head_generation_changed")
 
     def test_idempotency_and_serialization(self):
@@ -351,7 +353,7 @@ class ControlTests(unittest.TestCase):
                 calls.append(args)
                 release.wait(3)
                 return {"state":"service_routable","code":None}
-            journal=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",execute)
             body=dict(id="1"*32,service="asr",replica=WORKER[:12],started_at=STAMP,confirm=True)
             try:
                 journal.submit(body)
@@ -371,7 +373,7 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(len(calls),1)
             with journal.connect() as db:
                 db.execute("UPDATE operations SET state='running' WHERE id=?", (body["id"],))
-            recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
+            recovered=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",execute)
             self.assertEqual(recovered.get(body["id"])["state"],"unknown")
             recovered.submit(body)
             self.assertEqual(len(calls),1)
@@ -391,7 +393,7 @@ class ReleaseTests(unittest.TestCase):
             upgraded=False
             def runner(args,timeout=5):
                 calls.append(args)
-                services=("head","asr","llm","talker","code2wav")
+                services=("head","asr","judge","llm","talker","code2wav","asr-api","llm-api","tts-api")
                 rows=[row((str(i+1)*64 if i else HEAD if not upgraded else "f"*64),name,
                     started="2026-12-14T00:01:00+00:00" if upgraded else STAMP)
                     for i,name in enumerate(services)]
@@ -408,7 +410,7 @@ class ReleaseTests(unittest.TestCase):
             def execute(args,**kwargs):
                 nonlocal upgraded
                 executed.append(args)
-                self.assertEqual(args,["/bin/sh","/srv/control/_stages.sh","aura","upgrade"])
+                self.assertEqual(args,["/bin/sh","/srv/control/_stages.sh","cascade_judge_9b","upgrade"])
                 env=kwargs["env"]
                 self.assertEqual(env["OMNI_IMAGE"],image)
                 self.assertEqual(env["OMNI_EXPECTED_HEAD_ID"],HEAD)
@@ -419,7 +421,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE_KEY",env)
                 self.assertEqual(kwargs["timeout"],release.TIMEOUT)
                 upgraded=True
-            executor=release.Release(directory,"omniduplex-stages","aura",runner,execute)
+            executor=release.Release(directory,"omniduplex-stages","cascade_judge_9b",runner,execute)
             status=executor.status()
             self.assertFalse(status["installed"])
             self.assertNotIn(image,json.dumps(status))
@@ -427,11 +429,11 @@ class ReleaseTests(unittest.TestCase):
             body=dict(id="1"*32,service="release",replica=HEAD[:12],started_at=STAMP,
                       confirm=True,release_ref=release.fingerprint(image))
             with self.assertRaisesRegex(control.Rejected,"release_disabled"):
-                agent.validate(body,"aura")
-            agent.validate(body,"aura",release_enabled=True)
+                agent.validate(body,"cascade_judge_9b")
+            agent.validate(body,"cascade_judge_9b",release_enabled=True)
             for bad in (dict(body,image=image),dict(body,release_ref="not-a-digest")):
                 with self.assertRaises(control.Rejected):
-                    agent.validate(bad,"aura",release_enabled=True)
+                    agent.validate(bad,"cascade_judge_9b",release_enabled=True)
             with self.assertRaisesRegex(control.Rejected,"release_identity_changed"):
                 executor.run(dict(body,release_ref="9"*64))
             with self.assertRaisesRegex(control.Rejected,"stale_target"):
@@ -453,7 +455,7 @@ class ReleaseTests(unittest.TestCase):
                     calls.append(body)
                     return {"state":"service_routable","code":None}
             executor=Executor()
-            journal=agent.Journal(Path(tmp),"omniduplex-stages","aura",release=executor)
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",release=executor)
             body=dict(id="1"*32,service="release",replica=HEAD[:12],started_at=STAMP,
                 confirm=True,release_ref="1"*64)
             journal.submit(body)
@@ -468,7 +470,7 @@ class ReleaseTests(unittest.TestCase):
                 journal.submit(dict(body,release_ref="2"*64))
             with journal.connect() as db:
                 db.execute("UPDATE operations SET state='running'")
-            recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",release=executor)
+            recovered=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",release=executor)
             self.assertEqual(recovered.get(body["id"])["state"],"unknown")
             recovered.submit(body)
             self.assertEqual(len(calls),1)

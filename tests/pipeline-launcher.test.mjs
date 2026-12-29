@@ -4,7 +4,7 @@ import {mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync} from "node:
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
-test("four native profiles dispatch to the existing shared-image lifecycle",()=>{
+test("supported native profiles dispatch to the existing shared-image lifecycle",()=>{
  const root=mkdtempSync(join(tmpdir(),"omni-pipeline-"));
  try{
   mkdirSync(join(root,"scripts"));
@@ -24,13 +24,9 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
    assert.equal(run(profile,"config").stdout.trim(),"scripts/_unified.sh|config|minicpmo|openbmb/MiniCPM-o-4_5");
    assert.notEqual(run(profile,"restart","head").status,0);
   }
-  for(const profile of ["aura"]){
-   for(const args of [["start"],["stop"],["ps"],["config"],["verify"],["pull"],["logs"],["pull","talker"],["logs","aura"],["restart","code2wav"]]){
-    const out=run(profile,...args);
-    assert.equal(out.status,0,out.stderr);
-    assert.equal(out.stdout.trim(),"scripts/_stages.sh|aura "+args.join(" ")+"||");
-   }
-  }
+  const removed=run("aura","start");
+  assert.equal(removed.status,2);
+  assert.equal(removed.stdout,"");
   for(const profile of ["cascade_judge_9b","cascade"]){
    assert.equal(run(profile,"start").stdout.trim(),"scripts/_stages.sh|"+profile+" start||");
   }
@@ -59,7 +55,6 @@ test("native stage profiles select the correct model, stage IDs and Compose prof
   writeFileSync(join(root,"bin","docker"),'#!/bin/sh\nprintf "%s|%s|%s|%s|%s|%s\\n" "$OMNI_STAGE_PROFILE" "$OMNI_STAGE_MODEL" "$OMNI_LLM_STAGE_ID" "$OMNI_TALKER_STAGE_ID" "$OMNI_CODEC_STAGE_ID" "$*"\n',{mode:0o755});
   const run=(...args)=>spawnSync("sh",["scripts/_stages.sh",...args],{cwd:root,encoding:"utf8",env:{PATH:join(root,"bin")+":"+process.env.PATH}});
   for(const [profile,model,ids,profiles] of [
-    ["aura","aurateam/AURA_2","1|2|3","--profile local-llm"],
     ["cascade_judge_9b","Qwen/Qwen3-ASR-0.6B","2|3|4","--profile judged --profile local-llm"],
     ["cascade","Qwen/Qwen3-ASR-0.6B","2|3|4","--profile api-asr --profile judged --profile local-llm --profile api-llm"]]){
     const out=run(profile,"config");

@@ -108,7 +108,6 @@ export class Call {
   private responseLinks:ResponseLinks={}
   private managedResponse?:string
   private textInFlight?:string
-  private aura=false
   private e2e=false
   private finishedResponses=new Set<string>()
 
@@ -195,15 +194,12 @@ export class Call {
         await request('/v1/realtime/tickets',csrf,{app_id:appId} satisfies ApiBody<'/v1/realtime/tickets','post'>,'POST',this.abort.signal)
       } catch (cause) {
         if(cause instanceof ApiError&&cause.status===403)error='无法获取通话票据：当前账号没有此应用的通话权限。请确认权限后重试。'
-        if(model==='aura'&&cause instanceof ApiError&&cause.message==='AURA 2 上游尚未配置，请联系管理员。')
-          error='AURA 2 推理服务尚未配置，请联系管理员。'
         if(model==='minicpm-o'&&cause instanceof ApiError&&cause.status===503)error=cause.message
         throw cause
       }
       if(this.abort.signal.aborted) return
       error='无法连接实时网关，请检查服务配置。'
       const url=realtimeGatewayUrl(location.origin,model,model==='minicpm-o'?['performance']:['performance','mcp','reasoning'])
-      this.aura=model==='aura'
       this.e2e=model==='minicpm-o'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
@@ -217,8 +213,7 @@ export class Call {
           for(const [source,{gain}] of this.duckSources)if(this.playback.get(source)===id)
             gain.gain.setTargetAtTime(fraction,time,0.02)
         },5000)
-      const extra_body=model==='aura'?
-        {...defaultExtraBody,presence_penalty:0,repetition_penalty:1}:{...defaultExtraBody}
+      const extra_body={...defaultExtraBody}
       const sampling={
         ...(override.temperature!=null?{temperature:override.temperature}:{})
       }
@@ -296,7 +291,6 @@ export class Call {
   sendText(value:string) {
     const text=value.trim()
     if(!text||!this.ready||this.outputChange||this.outputState?.unknown||
-      (this.aura&&((this.pendingInput&&!this.textInFlight)||this.managedResponse))||
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
     this.events.textNotice?.('')
@@ -609,8 +603,7 @@ export class Call {
     // Serialized text input permits a bounded ownership hint when provenance is absent.
     // Never apply that fallback to tool reports, a tracked response or a cancelled ID.
     const serialTextHint=!direct&&(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
-      !this.interrupted.has(id)&&((this.aura&&type==='response.created')||
-        (!this.textInFlight&&/^response\.(done|output_(audio_transcript|text)\.delta)$/.test(type)))
+      !this.interrupted.has(id)&&(!this.textInFlight&&/^response\.(done|output_(audio_transcript|text)\.delta)$/.test(type))
     const hint=serialTextHint?{inputId:this.pendingInput}:reference
     const status=type==='response.done'?e.response?.status:type==='response.created'?'in_progress':undefined
     if(id&&(hint.inputId||hint.conflict||status)){

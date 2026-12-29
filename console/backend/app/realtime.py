@@ -13,7 +13,7 @@ from .asr_binding import resolve_asr
 from .tts_catalog import resolve_tts
 from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
-from .protocol import AURA_MODEL, NATIVE_MODELS, E2E_MODEL
+from .protocol import NATIVE_MODELS, E2E_MODEL
 from .service_maintenance import paused
 from .gateway_routing import choose
 
@@ -50,8 +50,6 @@ def ticket_router(cfg: Settings, database, current):
             raise HTTPException(409, 'api_tts_model_unavailable')
         if app.model == E2E_MODEL and not cfg.upstreams_for(app.model):
             raise HTTPException(503, "e2e_unavailable")
-        if app.model == AURA_MODEL and not cfg.upstreams_for(app.model):
-            raise HTTPException(503, "aura_unavailable")
 
         if paused(db,cfg,app.model):
             raise HTTPException(503,"service_maintenance")

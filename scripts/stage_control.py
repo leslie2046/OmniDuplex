@@ -12,7 +12,6 @@ import math
 from datetime import datetime, timezone
 
 PROFILES = {
-    "aura": ("asr", "llm", "talker", "code2wav"),
     "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav", "asr-api", "llm-api", "tts-api"),
 }
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
@@ -108,7 +107,6 @@ finally:
 """
 
 STAGES = {
-    "aura": ("asr","llm","talker","code2wav"),
     "cascade_judge_9b": ("asr","judge","llm","talker","code2wav"),
 }
 

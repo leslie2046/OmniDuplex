@@ -21,7 +21,7 @@ import secrets
 class ReleaseStatus(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     version:Literal[1]
-    profile:Literal["aura","cascade_judge_9b"]
+    profile:Literal["cascade_judge_9b"]
     release_ref:str=Field(pattern=r"^[a-f0-9]{64}$")
     image_id:str=Field(pattern=r"^sha256:[a-f0-9]{64}$")
     replica:str=Field(pattern=r"^[a-f0-9]{12}$")

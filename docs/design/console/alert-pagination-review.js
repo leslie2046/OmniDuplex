@@ -9,7 +9,6 @@ const nav = byId(view === 'center' ? 'nav-center' : 'nav-service')
 const services = [
   {id:'cascade',name:'全级联',icon:'Cpu',health:'健康端点正常',ready:true,facts:['0','9 / 9','8 / 8'],performance:['349 ms','434 ms','0.8%']},
   {id:'minicpm-o',name:'端到端',icon:'AudioLines',health:'网关待接入',facts:['0','—','—'],performance:['—','—','—']},
-  {id:'aura',name:'AURA 2',icon:'AudioLines',health:'未配置',facts:['0','—','—'],performance:['—','—','—']},
 ]
 const selected = services.find(item=>item.id===params.get('service')) ?? services[0]
 const PAGE_SIZE = 5
@@ -26,8 +25,6 @@ const sample = [
   ['容器异常','cascade','gpu-node-a:code2wav','2026-12-18T02:32:22Z',793],
   ['容器异常','cascade','gpu-node-a:talker','2026-12-18T02:32:22Z',null],
   ['容器异常','cascade','gpu-node-a:llm','2026-12-18T02:32:22Z',null],
-  ['采集器异常','aura','gpu-node-b','2026-12-18T01:10:15Z',180],
-  ['上游不可达','aura','aura','2026-12-17T23:02:05Z',300],
 ].map(([rule,service,subject,end,seconds], index) => ({
   id:120-index,rule,service,subject,end,seconds,start:seconds===null?null:new Date(Date.parse(end)-seconds*1000).toISOString(),
 }))

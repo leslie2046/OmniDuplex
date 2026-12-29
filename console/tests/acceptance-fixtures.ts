@@ -15,7 +15,7 @@ const lists = [
   '/api/admin/inference/rolling-jobs/targets',
 ] as const
 const empty: ApiResponse<typeof lists[number]> = []
-const noLocalModels: ApiResponse<'/api/me/apps/local-models'> = {cascade:{local:{},managed:{}},aura:{local:{},managed:{}}}
+const noLocalModels: ApiResponse<'/api/me/apps/local-models'> = {cascade:{local:{},managed:{}}}
 const noTools: ApiResponse<'/api/me/apps/{aid}/mcp'> = {executor_enabled:false, tools:[], version:0}
 
 export const acceptanceFixtures: Plugin = {

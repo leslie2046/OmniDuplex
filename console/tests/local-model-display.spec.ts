@@ -4,7 +4,7 @@ import {modelSchema} from './config-fixture'
 const localApp={id:'mixed',name:'语音组合',enabled:true,model:'cascade',version:3,active_keys:1,
   provider_model_id:null,asr_model_id:'pm_internal_asr',tts_model_id:null,owner_id:1}
 const catalog={cascade:{local:{asr:'Local/Local-ASR',llm:'Local/Local-LLM',tts:'Local/Local-TTS',judge:'Local/Local-Judge'},
-  managed:{asr:'Qwen/Managed-ASR',llm:'Qwen/Managed-LLM',tts:'Qwen/Managed-TTS',judge:'Qwen/Managed-Judge'}},aura:{local:{}}}
+  managed:{asr:'Qwen/Managed-ASR',llm:'Qwen/Managed-LLM',tts:'Qwen/Managed-TTS',judge:'Qwen/Managed-Judge'}}}
 
 async function appFixture(page:Page,inventory:unknown=catalog){
   await modelSchema(page)
@@ -62,7 +62,7 @@ for(const width of [1440,390])test('Quick Access、三个模型选择器与 Play
 })
 
 test('型号未上报不使用仓库默认猜测；历史展示连接快照而不是当前模型',async({page})=>{
-  await appFixture(page,{cascade:{local:{},managed:{}},aura:{local:{}}})
+  await appFixture(page,{cascade:{local:{},managed:{}}})
   const session={app_id:'mixed',app_name:'历史应用',source:'browser',status:'ended',model:'cascade',
     started_at:'2026-12-23T00:10:00Z',duration_seconds:5,can_read_messages:false}
   const params={asr:null,llm:'local',tts:null,speaker:null,temperature:null,max_tokens:null,detection:null,overlap:null,modalities:['audio','text']}
@@ -81,7 +81,7 @@ test('型号未上报不使用仓库默认猜测；历史展示连接快照而�
 
 test('全本地流水线四行显示真实型号，未上报时明确标记',async({page})=>{
   const inventory={cascade:{local:{asr:'Qwen/Qwen3-ASR-1.7B',judge:'Qwen/Qwen3.5-4B',
-    llm:'Qwen/Qwen3.5-9B',tts:'Qwen/Qwen3-TTS'},managed:{}},aura:{local:{}}}
+    llm:'Qwen/Qwen3.5-9B',tts:'Qwen/Qwen3-TTS'},managed:{}}}
   await appFixture(page,inventory)
   await page.route('**/api/me/apps',r=>r.fulfill({json:[{...localApp,asr_model_id:null}]}))
   await page.goto('/apps/mixed/model')
@@ -94,7 +94,7 @@ test('全本地流水线四行显示真实型号，未上报时明确标记',asy
   ]){
     await expect(models.locator('[title="'+id+'"]').filter({hasText:label})).toBeVisible()
   }
-  await page.route('**/api/me/apps/local-models',r=>r.fulfill({json:{cascade:{local:{},managed:{}},aura:{local:{}}}}))
+  await page.route('**/api/me/apps/local-models',r=>r.fulfill({json:{cascade:{local:{},managed:{}}}}))
   await page.reload()
   for(const role of ['ASR','Judge','LLM','TTS'])
     await expect(models).toContainText('本地'+role+'/型号未上报')
@@ -102,7 +102,7 @@ test('全本地流水线四行显示真实型号，未上报时明确标记',asy
 })
 
 test('Playground 模型页按真实 API 绑定展示且不猜测未上报本地 Judge',async({page})=>{
-  await appFixture(page,{cascade:{local:{},managed:{}},aura:{local:{}}})
+  await appFixture(page,{cascade:{local:{},managed:{}}})
   await page.route('**/api/me/apps',r=>r.fulfill({json:[{...localApp,provider_model_id:'pm_llm',tts_model_id:'pm_tts'}]}))
   await page.route('**/api/me/apps/available-api-models',r=>r.fulfill({json:[
     {id:'pm_llm',label:'硅基流动 / Qwen/Qwen3.5-9B',model_id:'Qwen/Qwen3.5-9B',provider_name:'硅基流动',binding_id:'pm_llm',binding_ids:['pm_llm'],profile:{features:[],parameters:[]}}

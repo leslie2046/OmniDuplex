@@ -300,8 +300,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const overlap=effective.overlap_policy??defaults?.overlap_policy
   const prompt=instructions??defaults?.instructions??''
   const semantic=!textOnly&&overlap==='semantic_interrupt'
-  const auraText=textOnly&&app?.model==='aura'
-  const defaultAudio=e2e?true:auraText&&canOverride?false:defaults?.output_audio??!auraText
+  const defaultAudio=e2e?true:defaults?.output_audio??true
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
   const semanticSupported=preferences.data?.semantic_interrupt_supported!==false
@@ -310,7 +309,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const turn=turnPreview(preferences.data,defaults,turnOverride)
   const semanticActive=app?.model==='cascade'&&semantic&&semanticSupported
   const showDuck=Boolean(semanticActive&&audioOn)
-  const incompatible=e2e?(!preferences.data||preferences.isError):(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
+  const incompatible=e2e?(!preferences.data||preferences.isError):(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'))
   const speechReason=!app?'应用不可用或无权访问，请重新选择。':!connected?'请先连接语音输出会话':!audioOn?'开启语音输出后可使用文字播报。':
@@ -679,7 +678,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           <div className="title"><h2>会话参数</h2>{app&&!e2e&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
           <small>{busy?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。'}</small>
           {!e2e&&<div className="pgSettingsSection"><h3>轮次与打断</h3>
-            <dl><dt>打断策略</dt><dd>{auraText?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
+            <dl><dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
               <dt>轮次检测</dt><dd>{textOnly?'不适用':turn.mode}</dd>
               {!textOnly&&turn.preset&&<><dt>{turn.mode==='VAD'?'结束静音时长':'轮次判停'}</dt><dd>{turn.preset}</dd></>}
             </dl>
@@ -704,7 +703,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             <h2>模型配置</h2>
             {e2e?<><dl><dt>推理模式</dt><dd>端到端</dd><dt>本地模型</dt><dd>{e2eProfile?.models?.[0]??'型号未声明'}</dd><dt>音色</dt><dd>模型默认</dd></dl><div className="tools">{e2eProfile?.features.map(feature=><Tag key={feature}>{feature}</Tag>)}</div></>:app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}{asrModel?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</dd>
               <dt>语言模型</dt><dd>{llmLabel}</dd>{thinkingCapability&&defaults?<><dt>深度思考</dt><dd>{thinkingLabel}</dd></>:null}<dt>语音合成</dt><dd>{ttsLabel}</dd>
-              {app.model!=='aura'&&<><dt>响应判定</dt><dd>{localLabel('judge')}</dd></>}
+              <dt>响应判定</dt><dd>{localLabel('judge')}</dd>
             </dl>:<small>请选择应用。</small>}
           </div>
           <div id="pg-settings-tools" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='tools'} aria-labelledby="pg-settings-tab-tools">

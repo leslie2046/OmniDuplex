@@ -134,8 +134,8 @@ class LogsTest(unittest.TestCase):
     def test_disabled_ignores_obsolete_log_enable_setting(self):
         with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "0", "OMNI_OTEL_LOGS_ENABLED": "1"}):
             with patch.object(otel_logs, "_make_exporter") as make:
-                self.assertFalse(otel_logs.configure("aura"))
-                otel_logs.emit("aura", "request.finished", outcome="failed")
+                self.assertFalse(otel_logs.configure("cascade"))
+                otel_logs.emit("cascade", "request.finished", outcome="failed")
                 make.assert_not_called()
 
     def test_shared_base_appends_signal_path_for_http_and_https(self):
@@ -357,8 +357,6 @@ class LogsTest(unittest.TestCase):
         args = ["--headless", "--stage-id", "1"]
         self.assertEqual([stage_otel.stage_for(pipeline, ["--headless", "--stage-id", str(i)])
                           for i in range(5)], ["asr", "judge", "llm", "talker", "code2wav"])
-        self.assertEqual([stage_otel.stage_for("aura_omni", ["--headless", "--stage-id", str(i)])
-                          for i in range(5)], ["asr", "llm", "talker", "code2wav", None])
         for invalid in (["--stage-id", "1"], ["--headless", "--stage-id", SECRET],
                         ["--headless", "--stage-id", "1", "--stage-id", "2"]):
             self.assertIsNone(stage_otel.stage_for(pipeline, invalid))
@@ -390,13 +388,13 @@ class LogsTest(unittest.TestCase):
     def test_stage_logging_wraps_the_actual_launch_entrypoint(self):
         with tempfile.TemporaryDirectory() as directory:
             deploy = Path(directory) / "native.yaml"
-            deploy.write_text("pipeline: aura_omni\n")
-            args = ["vllm", "serve", "--deploy-config", str(deploy), "--headless", "--stage-id", "3"]
+            deploy.write_text("pipeline: omniduplex_cascade_judged\n")
+            args = ["vllm", "serve", "--deploy-config", str(deploy), "--headless", "--stage-id", "4"]
             with patch.object(sys, "argv", args), patch.object(launch, "run_config") as run:
                 with patch.object(stage_otel, "_MARKER_DIR", Path(directory) / "marker"):
                     with patch.object(otel_logs, "configure", return_value=True) as configure, patch.object(otel_logs, "emit") as emit, patch.object(otel_logs, "shutdown"):
                         launch.main()
-            run.assert_called_once_with({"pipeline": "aura_omni"})
+            run.assert_called_once_with({"pipeline": "omniduplex_cascade_judged"})
             configure.assert_called_once_with("stage_code2wav")
             self.assertEqual([c.args for c in emit.call_args_list],
                              [("stage_code2wav", "stage.starting"), ("stage_code2wav", "stage.exited")])

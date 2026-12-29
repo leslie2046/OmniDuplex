@@ -1,4 +1,4 @@
-// A later answer can arrive while AURA is still streaming earlier TTS.
+// A later answer can arrive while an earlier response is still streaming earlier TTS.
 export class ResponseAudioQueue {
  constructor(play, onFinish = () => {}) {
    this.play = play;

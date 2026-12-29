@@ -152,7 +152,7 @@ def plan_api(stage_id, output, req, *, llm, terminal_only=False, configuration=N
     return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm)
 
 
-def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
+def plan(orchestrator, stage_id, output, req, *, llm):
     if (stage_id != llm or not req.session_owned or req.final_stage_id <= llm
             or orchestrator._stage_receives_async_chunks(llm + 1)):
         return None
@@ -163,19 +163,7 @@ def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
     if stream.closed:
         return Append([], False) if stream.started else None
     final = bool(getattr(output, "finished", False) or getattr(output, "is_segment_finished", False))
-    if aura:
-        from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (
-            stage1_tts_text, _note_talker_handoff)
-        from vllm_omni.model_executor.stage_input_processors.aura_omni import (
-            _speech_text, is_control_text_prefix, is_effectively_silent)
-
-        raw = stage1_tts_text(orchestrator, output, cache=states.setdefault("aura_decode", {}),
-                              aura_stage_id=llm)
-        if "<" in raw.rsplit(">", 1)[-1]:
-            raw = raw[:raw.rfind("<")]
-        text = "" if is_control_text_prefix(raw) or is_effectively_silent(raw) else _speech_text(raw, incremental=True)
-    else:
-        text = speech_prefix(output_text(output))
+    text = speech_prefix(output_text(output))
 
     # Some providers deliver EOF as an empty terminal event.
     if final and not text and stream.source:
@@ -199,22 +187,8 @@ def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
     from vllm_omni.engine.duplex.plugin import PartialStageForward
     from vllm_omni.engine.duplex.sentence_tts import SentenceTtsOutput
 
-    if aura:
-        _note_talker_handoff(orchestrator, req)
     view = SentenceTtsOutput(req.request_id, delta)
     view.omniduplex_input_ids = ids
     # The scheduler rejects resumable prompts. Text EOF travels separately
     # through append_text, even if the last chunk has no additional tokens.
     return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm)
-
-
-def aura_plan(plugin, orchestrator, stage_id, output, req):
-    if os.getenv("OMNI_INCREMENTAL_TTS", "1") != "1" or stage_id != plugin.stages.aura:
-        return None
-    state = plugin.data_plane._requests.get(req.request_id)
-    if state is None or not state.audio_output:
-        return None
-    info = req.prompt.get("additional_information") or {}
-    if info.get("tts_task_type", "CustomVoice") != "CustomVoice":
-        return None
-    return plan(orchestrator, stage_id, output, req, llm=stage_id, aura=True)

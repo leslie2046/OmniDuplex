@@ -9,7 +9,7 @@ const timeZones=[
   {id:'Asia/Kathmandu',label:'尼泊尔时间 · 加德满都',offset:'+05:45'},
   {id:'Australia/Lord_Howe',label:'豪勋爵岛时间 · 豪勋爵岛',offset:'+11:00'},
 ]
-const setting={time_zones:timeZones,version:0,site_name:'OmniDuplex',time_zone:'UTC+08:00',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
+const setting={time_zones:timeZones,version:0,site_name:'OmniDuplex',time_zone:'UTC+08:00',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
 
 for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})

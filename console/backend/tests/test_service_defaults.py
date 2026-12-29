@@ -21,7 +21,7 @@ def test_empty_and_absent_service_defaults_preserve_native_sampling():
 
 
 def test_editor_does_not_invent_unreported_local_or_hosted_sampling():
-    for mode,hosted in (("cascade",False),("cascade",True),("aura",False)):
+    for mode,hosted in (("cascade",False),("cascade",True),("minicpm-o",False)):
         view=display_defaults(cfg(),mode,hosted=hosted)
         assert view.temperature is None and view.max_tokens is None
         assert view.tts_speaker is None and view.top_p is None

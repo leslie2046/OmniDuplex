@@ -1,4 +1,4 @@
-"""Regression for the actual AURA/ASR session patch contracts and build order."""
+"""Regression for the actual public session/ASR session patch contracts and build order."""
 import json
 import tempfile
 import unittest
@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from omniduplex_native import patch_aura_parity as parity
+from omniduplex_native import patch_public_session as parity
 from omniduplex_native import patch_streaming_asr as asr
 from omniduplex_native.api_asr_routes import ASR_ACK_FIELD, ASR_INFO
 
@@ -24,7 +24,7 @@ class SessionPatchTests(unittest.TestCase):
                        "\n        return payload\n")
         self.path.write_text(self.source)
 
-    def apply_aura(self):
+    def apply_public(self):
         # Run the production patch on this exact shared session file.
         with patch.dict(parity.EDITS, {asr.SESSION_FILE: [(self.original, self.with_tts)]},
                         clear=True):
@@ -65,22 +65,22 @@ class SessionPatchTests(unittest.TestCase):
         return source
 
     def test_dockerfile_order_and_idempotency(self):
-        self.apply_aura()
+        self.apply_public()
         self.apply_asr()
         combined = self.assert_combined()
-        self.apply_aura()
+        self.apply_public()
         self.apply_asr()
         self.assertEqual(self.path.read_text(), combined)
 
     def test_reverse_order_is_compatible(self):
         self.apply_asr()
-        self.apply_aura()
+        self.apply_public()
         combined = self.assert_combined()
         self.apply_asr()
         self.assertEqual(self.path.read_text(), combined)
 
     def test_upgrade_removes_legacy_deployment_catalog(self):
-        self.apply_aura()
+        self.apply_public()
         self.apply_asr()
         combined = self.assert_combined()
         legacy = combined.replace(asr.SESSION_ACK, asr.LEGACY_SESSION_ACK)

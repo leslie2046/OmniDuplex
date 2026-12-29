@@ -51,7 +51,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(snapshot(SimpleNamespace(stage_pools=[pool]), now=100)["stages"][0]["routable"], 0)
 
 
-    def test_cascade_and_aura_read_declared_local_names_not_the_cli_alias_or_api_placeholder(self):
+    def test_cascade_reads_declared_local_names_not_the_cli_alias_or_api_placeholder(self):
         configure({"pipeline":"omniduplex_cascade_judged", "stages":[
             {"stage_id":0,"model":"Qwen/ASR-Custom"},
             {"stage_id":1,"model":"/home/private/weights"},
@@ -60,12 +60,8 @@ class ReadinessTest(unittest.TestCase):
             {"stage_id":4,"model":"od_sk_credential"},
         ]})
         assert public_models()=={"asr":"Qwen/ASR-Custom","tts":"Qwen/Local-Voice"}
-        configure({"pipeline":"aura_omni", "stages":[
-            {"stage_id":1,"model":"aurateam/AURA_2"}, {"stage_id":2,"model":"model-local"},
-        ]})
-        assert public_models()=={"llm":"aurateam/AURA_2","tts":"model-local"}
         public_models().clear()
-        assert public_models()["llm"]=="aurateam/AURA_2"
+        assert public_models()["asr"]=="Qwen/ASR-Custom"
         configure({"pipeline":"unsupported","stages":[{"stage_id":1,"model":"unknown"}]})
         assert public_models()=={}
 
@@ -98,6 +94,6 @@ class LocalModelSelectionTest(unittest.TestCase):
         self.assertFalse(select_cascade_models(profile, {}))
         with self.assertRaises(ValueError):
             select_cascade_models(profile, {"OMNI_LOCAL_TTS_MODEL": ""})
-        aura = {"pipeline": "aura_omni"}
-        self.assertFalse(select_cascade_models(aura, {"OMNI_LOCAL_TTS_MODEL": "invalid"}))
-        self.assertEqual(aura, {"pipeline": "aura_omni"})
+        e2e = {"pipeline": "minicpmo_4_5"}
+        self.assertFalse(select_cascade_models(e2e, {"OMNI_LOCAL_TTS_MODEL": "invalid"}))
+        self.assertEqual(e2e, {"pipeline": "minicpmo_4_5"})

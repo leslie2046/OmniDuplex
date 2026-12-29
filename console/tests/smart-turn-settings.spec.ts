@@ -7,7 +7,7 @@ const p=(candidate_silence_ms:number,max_silence_ms:number,completion_threshold=
 const presets={fast:p(300,900),balanced:p(500,1500),patient:p(1000,3000)}
 const legacyPresets={fast:p(300,2000),balanced:p(500,3000),patient:p(1500,8000)}
 async function mock(page:Page,{mode='cascade',legacy=700,available=true,saved}:{
-  mode?:'cascade'|'aura';legacy?:number|null;available?:boolean;saved?:Schema['SmartTurnOverride']
+  mode?:'cascade';legacy?:number|null;available?:boolean;saved?:Schema['SmartTurnOverride']
 }={}){
   let app={id:'smart-turn',name:'轮次样本',enabled:true,model:mode,version:1,active_keys:0}
   let defaults:Schema['SessionDefaults']={smart_turn:saved,allow_override:false,...(legacy!=null?{silence_ms:legacy}:{})}
@@ -178,7 +178,7 @@ for(const width of [1280,800])test(`语义VAD 自定义校验、切换 VAD 保�
   await expect(page.getByText('未设置档位',{exact:true})).toBeVisible()
 })
 
-for(const mode of ['cascade','aura'] as const)test('未知能力不写入 Smart Turn：'+mode,async({page})=>{
+for(const mode of ['cascade'] as const)test('未知能力不写入 Smart Turn：'+mode,async({page})=>{
   const writes=await mock(page,{mode,available:false})
   await page.goto('/apps/smart-turn/defaults')
   await expect(page.getByText(/此路由未确认支持原生语义轮次设置/)).toBeVisible()

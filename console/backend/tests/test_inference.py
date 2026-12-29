@@ -49,7 +49,7 @@ def test_runtime_probe_does_not_follow_redirects_or_expose_credentials():
     for changes in ({"endpoint":"http://monitor.internal/v1/monitor/snapshot"},
                     {"endpoint":"https://user:password@monitor.internal/v1/monitor/snapshot"},
                     {"endpoint":"https://monitor.internal/other"},
-                    {"profile":"aura"},{"token":"short"}):
+                    {"profile":"aura"},{"service":"aura"},{"token":"short"}):
         with pytest.raises(ValidationError):
             InferenceMonitor(**{**settings,**changes})
     seen = []

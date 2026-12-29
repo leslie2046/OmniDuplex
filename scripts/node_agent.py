@@ -82,7 +82,7 @@ def main():
         return
     if args.action == "capacity-rollback":
         profile = projects.get(args.project)
-        if profile not in ("cascade_judge_9b", "cascade_shared", "aura") or not args.scope:
+        if profile not in ("cascade_judge_9b", "cascade_shared") or not args.scope:
             parser.error("Specify a managed Native project and Stage")
         normalized = "cascade_judge_9b" if profile == "cascade_shared" else profile
         with control.maintenance_lock(control.MAINTENANCE_LOCK):
@@ -137,7 +137,7 @@ def main():
             write = credential(ROOT, project, "control")
             release_dir = os.environ.get("CONTROL_RELEASE_DIR", "")
             release = (Release(release_dir, project, profile)
-                       if not shared and release_dir and project == "omniduplex-stages" and profile in ("aura", "cascade_judge_9b")
+                       if not shared and release_dir and project == "omniduplex-stages" and profile == "cascade_judge_9b"
                        and not instances[project]["environment"] else None)
             capacity = CapacityStore(project, instances[project]["profile"], profile)
             journal = control.Journal(ROOT / project / "control", project, profile,

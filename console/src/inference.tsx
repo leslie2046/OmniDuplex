@@ -13,7 +13,7 @@ type Mode=keyof typeof appModes
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
 const healthNames={healthy:'健康',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
-const icons={ cascade:'Cpu','minicpm-o':'AudioLines',aura:'AudioLines'} as const
+const icons={ cascade:'Cpu','minicpm-o':'AudioLines'} as const
 const route=(id:Mode)=>'/services/'+id
 const nativeStatus=(monitors:RuntimeInventory['monitors'])=>{
   const snapshots=monitors.map(fresh)

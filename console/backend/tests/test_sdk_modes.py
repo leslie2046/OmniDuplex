@@ -24,7 +24,7 @@ def test_invalid_input_modes(modes):
     {"overlap_policy": "semantic_interrupt"},
 ])
 def test_options_require_first_unlocked_sdk_update(session):
-    for policy in (SessionPolicy("cascade", {}, sdk=False), SessionPolicy("aura", {}, sdk=True),
+    for policy in (SessionPolicy("cascade", {}, sdk=False),
                    SessionPolicy("cascade", {"allow_override": False}, sdk=True)):
         with pytest.raises(ValueError):
             update(policy, session.copy())

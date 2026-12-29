@@ -41,13 +41,13 @@ def api_stage(config):
 
 def apply_stage_defaults(config):
     pipeline = config.get("pipeline")
-    if pipeline not in ("omniduplex_cascade_judged", "aura_omni"):
+    if pipeline != "omniduplex_cascade_judged":
         return False
     changed = False
     for stage in config.get("stages", []):
         if stage["stage_id"] == 0:
             key = "OD_ASR_DEFAULTS"
-        elif stage["stage_id"] == 1 and pipeline == "omniduplex_cascade_judged":
+        elif stage["stage_id"] == 1:
             key = "OD_JUDGE_DEFAULTS"
         else:
             continue

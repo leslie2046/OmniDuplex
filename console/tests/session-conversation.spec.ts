@@ -180,7 +180,7 @@ test('只读追踪不请求他人正文，保留性能入口和键盘焦点',asy
 })
 
 
-for(const profile of ['cascade','aura',null] as const){
+for(const profile of ['cascade',null] as const){
   test(`历史兼容瀑布图不跨流水线套用编号 · ${profile??'未知流水线'}`,async({page})=>{
     await fixture(page)
     const base={omni_observed_submit_ms:12,omni_observed_first_ms:16,omni_observed_finish_ms:20}
@@ -193,8 +193,8 @@ for(const profile of ['cascade','aura',null] as const){
     await reply.getByRole('button',{name:'性能详情'}).click()
     const legend=page.locator('.sessionPerformance .perfLegend')
     const stage=(id:number)=>legend.locator(`[data-stage-id="${id}"]`)
-    await expect(stage(1).locator('b')).toHaveText(profile==='cascade'?'响应判定（Judge）':profile==='aura'?'AURA · LLM':'Stage 1')
-    await expect(stage(2).locator('b')).toHaveText(profile==='cascade'?'LLM':profile==='aura'?'Talker':'Stage 2')
+    await expect(stage(1).locator('b')).toHaveText(profile==='cascade'?'响应判定（Judge）':'Stage 1')
+    await expect(stage(2).locator('b')).toHaveText(profile==='cascade'?'LLM':'Stage 2')
     await expect(stage(5).locator('b')).toHaveText(profile==='cascade'?'API 语音合成':'Stage 5')
     await expect(stage(1).locator('b')).toHaveAttribute('title','Stage 1')
     await expect(stage(5).locator('.perfDuration')).toHaveText('8 ms')

@@ -184,7 +184,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 全级联客户端先用应用密钥或 Playground 票据建立连接，配置语音输出、24 kHz PCM16 和
 `playback_commit_policy: "ack_only"`。仅在 `session.updated.session.omniduplex_speech`
-为 `buffered` 或 `incremental` 时可用。缺失或 `disabled` 时不可用，包括 AURA、
+为 `buffered` 或 `incremental` 时可用。缺失或 `disabled` 时不可用，包括
 仅文本输出、未确认路由和旧 Head。仅文本输入可搭配语音输出。Gateway 在派发前复核账号、
 应用和凭据版本、会话租约与绑定。客户端不能发送内部信号，外部 Agent 不获得主动投递权限。
 

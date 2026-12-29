@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .session_defaults import ServiceSessionDefaults, StageSampling
-from .protocol import AURA_MODEL, PUBLIC_MODEL, E2E_MODEL
+from .protocol import PUBLIC_MODEL, E2E_MODEL
 
 
 def trusted_url(value: str, local: bool = False) -> str:
@@ -39,8 +39,8 @@ class McpConnection(BaseModel):
 
 class InferenceMonitor(BaseModel):
     gateway_upstream: str | None = Field(default=None,max_length=1024)
-    service: Literal["cascade", "aura", "minicpm-o"]
-    profile: Literal["cascade_judge_9b", "aura", "e2e"]
+    service: Literal["cascade", "minicpm-o"]
+    profile: Literal["cascade_judge_9b", "e2e"]
     endpoint: str = Field(max_length=1024)
     token: SecretStr
     allow_http: bool = False
@@ -60,7 +60,7 @@ class InferenceMonitor(BaseModel):
                     or gateway.query or gateway.fragment or gateway.port==0 or gateway.path!="/v1/realtime"):
                 raise ValueError("Invalid dedicated gateway upstream")
         if self.profile != {"cascade":"cascade_judge_9b",
-                            "aura":"aura", "minicpm-o":"e2e"}[self.service]:
+                            "minicpm-o":"e2e"}[self.service]:
             raise ValueError("Inference monitor service/profile mismatch")
         return self
 
@@ -88,7 +88,7 @@ class AlertWebhook(BaseModel):
     endpoint: SecretStr
     format: Literal['generic','wecom','dingtalk','feishu'] = 'generic'
     signing_secret: SecretStr = SecretStr('')
-    services: list[Literal["cascade", "minicpm-o", "aura"]] = Field(default_factory=list, max_length=4)
+    services: list[Literal["cascade", "minicpm-o"]] = Field(default_factory=list, max_length=4)
     critical_only: bool = False
 
     @model_validator(mode="after")
@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     admin_username: str = ''
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
-    session_defaults: dict[Literal["cascade", "aura"], ServiceSessionDefaults] = Field(default_factory=dict)
+    session_defaults: dict[Literal["cascade"], ServiceSessionDefaults] = Field(default_factory=dict)
     # Separate sampling defaults preserve existing local vs hosted behavior.
     cascade_hosted_session_defaults: ServiceSessionDefaults | None = None
     asr_defaults: StageSampling = StageSampling(temperature=0, max_tokens=256)
@@ -137,15 +137,14 @@ class Settings(BaseSettings):
     api_llm_resolve_token: SecretStr = SecretStr('')
     api_asr_resolve_token: SecretStr = SecretStr('')
     api_tts_resolve_token: SecretStr = SecretStr('')
-    aura_upstream: str | None = None
     e2e_upstream: str | None = None
     e2e_max_sessions: int = Field(default=1, ge=1, le=65535)
     mcp_executor_enabled: bool = True
     provider_key_dir: str = "keys"
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
-    gateway_route_pools: dict[Literal['cascade','aura'],list[str]] = Field(default_factory=dict,max_length=2)
-    rolling_releases: dict[Literal['cascade','aura'],str] = Field(default_factory=dict,max_length=2)
+    gateway_route_pools: dict[Literal['cascade'],list[str]] = Field(default_factory=dict,max_length=2)
+    rolling_releases: dict[Literal['cascade'],str] = Field(default_factory=dict,max_length=2)
     gpu_history_enabled: bool = True
     alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
 
@@ -160,7 +159,7 @@ class Settings(BaseSettings):
         return self
 
     def upstream_for(self, model: str) -> str | None:
-        return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream, E2E_MODEL: self.e2e_upstream}.get(model)
+        return {PUBLIC_MODEL: self.cascade_upstream, E2E_MODEL: self.e2e_upstream}.get(model)
 
     def upstreams_for(self,model: str) -> tuple[str,...]:
         if model in self.gateway_route_pools:
@@ -173,7 +172,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_urls(self):
-        for field in ("cascade_upstream", "aura_upstream", "cascade_managed_upstream", "e2e_upstream"):
+        for field in ("cascade_upstream", "cascade_managed_upstream", "e2e_upstream"):
             value = getattr(self, field)
             if value is None:
                 continue
@@ -198,10 +197,7 @@ class Settings(BaseSettings):
                     or len(names)<2 or any(not self.stage_controls.get(name) or not self.stage_controls[name].allow_release for name in names)):
                 raise ValueError("Rolling release requires a pinned digest and release-enabled controls for every pool member")
         local=set(self.upstreams_for(PUBLIC_MODEL))
-        aura=set(self.upstreams_for(AURA_MODEL))
-        if local & aura and self.gateway_route_pools:
-            raise ValueError("Pooled gateway endpoints must be exclusive to one service")
-        if self.e2e_upstream and self.e2e_upstream in (local | aura | set(self.api_upstreams())):
+        if self.e2e_upstream and self.e2e_upstream in (local | set(self.api_upstreams())):
             raise ValueError("OD_E2E_UPSTREAM must use a dedicated endpoint")
         key = self.cascade_route_secret.get_secret_value()
         resolver_tokens = {
@@ -211,10 +207,10 @@ class Settings(BaseSettings):
         }
         if self.shared_cascade:
             if (not self.cascade_upstream or self.cascade_managed_upstream != self.cascade_upstream
-                    or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools):
+                    or PUBLIC_MODEL in self.gateway_route_pools):
                 raise ValueError("Shared cascade requires the same local and managed Cascade endpoint")
         if self.cascade_managed_upstream:
-            if not self.shared_cascade and self.cascade_managed_upstream in (local | aura):
+            if not self.shared_cascade and self.cascade_managed_upstream in local:
                 raise ValueError("OD_CASCADE_MANAGED_UPSTREAM must use a distinct endpoint outside shared cascade")
             if len(key.encode()) < 32:
                 raise ValueError("Managed Cascade requires OD_CASCADE_ROUTE_SECRET of at least 32 bytes")
@@ -239,8 +235,7 @@ class Settings(BaseSettings):
             if monitor.gateway_upstream is not None:
                 allowed = (set(self.upstreams_for(monitor.service)) | set(self.api_upstreams())
                            if monitor.service == "cascade" else set(self.upstreams_for(monitor.service)))
-                if (monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams
-                        or monitor.gateway_upstream in local & aura):
+                if (monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams):
                     raise ValueError("Invalid or duplicate monitor gateway upstream association")
                 mapped_upstreams.add(monitor.gateway_upstream)
         control_endpoints = set()

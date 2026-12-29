@@ -8,7 +8,7 @@ import stat
 
 from omniduplex_native import otel_logs
 
-_HEAD_COMPONENT = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}
+_HEAD_COMPONENT = {"omniduplex_cascade_judged": "cascade"}
 _MARKER_DIR = Path("/run/omniduplex-otel")  # Container-local, not /tmp or the shared socket volume.
 
 

@@ -58,7 +58,7 @@ def test_pools_report_only_consensus_and_exact_route(monkeypatch):
 
 
 def test_old_monitor_uses_legacy_snapshot_path_when_metadata_opt_in_unknown():
-    monitor=InferenceMonitor(service="aura",profile="aura",endpoint="http://node/v1/monitor/snapshot",allow_http=True,token="a"*32)
+    monitor=InferenceMonitor(service="cascade",profile="cascade_judge_9b",endpoint="http://node/v1/monitor/snapshot",allow_http=True,token="a"*32)
     requests=[]
     def get(request):
         requests.append(str(request.url))

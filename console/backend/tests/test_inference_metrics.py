@@ -38,8 +38,8 @@ def test_actual_gateway_metrics_window_and_issuer_scope(setup):
         assert local["active_sessions"] == 1
         assert (local["avg_ttfa_ms"],local["p95_ttfa_ms"],local["ttfa_samples"]) == (200,290,2)
         assert (local["failed_responses"],local["measured_responses"]) == (1,4)
-        aura = next(s for s in response.json()["services"] if s["id"]=="aura")
-        assert aura["active_sessions"] == 0 and aura["avg_ttfa_ms"] is None
+        e2e = next(s for s in response.json()["services"] if s["id"]=="minicpm-o")
+        assert e2e["active_sessions"] == 0 and e2e["avg_ttfa_ms"] is None
     finally:
         engine.dispose()
 
@@ -54,7 +54,7 @@ def test_history_exact_window_and_missing_latency(setup):
             foreign = User(issuer="https://other.test",subject="history",name="Other",status="active",role="admin")
             db.add(foreign)
             db.flush()
-            for sid, user_id, model in (("local",uid,"cascade"),("aura",uid,"aura"),
+            for sid, user_id, model in (("local",uid,"cascade"),("minicpm-o",uid,"minicpm-o"),
                                          ("foreign",foreign.id,"cascade")):
                 db.add(RealtimeSession(id=sid,user_id=user_id,app_id="historical",app_version=1,
                     source="browser",model=model,started_at=stamp-timedelta(days=2)))
@@ -64,7 +64,7 @@ def test_history_exact_window_and_missing_latency(setup):
                 ("local","completed",None,None,stamp),("local","failed",999,999,stamp),
                 ("local","cancelled",999,999,stamp),("local","incomplete",999,999,stamp),
                 ("local","completed",999,999,stamp-timedelta(hours=2)),
-                ("foreign","completed",999,999,stamp),("aura","completed",999,999,stamp),
+                ("foreign","completed",999,999,stamp),("minicpm-o","completed",999,999,stamp),
                 ("local","completed",999,999,stamp+timedelta(hours=1))]):
                 db.add(RealtimeResponse(id=str(i),session_id=sid,started_at=end-timedelta(seconds=1),
                     ended_at=end,status=status,ttft_ms=ft,ttfa_ms=fa,stages={}))

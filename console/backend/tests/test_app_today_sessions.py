@@ -14,7 +14,7 @@ def test_app_cards_count_today_once_per_session_in_monitor_scope(setup, monkeypa
     assert change(admin, profile(member), "approve").is_success
     uid, member_id = profile(admin)["id"], profile(member)["id"]
     a = admin.post("/api/me/apps", json={"name": "Browser", "model": "cascade"}).json()["id"]
-    b = member.post("/api/me/apps", json={"name": "SDK", "model": "aura"}).json()["id"]
+    b = member.post("/api/me/apps", json={"name": "SDK", "model": "minicpm-o"}).json()["id"]
     c = admin.post("/api/me/apps", json={"name": "Empty", "model": "cascade"}).json()["id"]
     for name in ("first", "second"):
         assert admin.post(f"/api/me/apps/{a}/keys", json={"name": name}).is_success
@@ -37,7 +37,7 @@ def test_app_cards_count_today_once_per_session_in_monitor_scope(setup, monkeypa
             db.add(other)
             db.flush()
             outside = "app_outside"
-            db.add(Application(id=outside, owner_id=other.id, name="Outside", description="", model="aura"))
+            db.add(Application(id=outside, owner_id=other.id, name="Outside", description="", model="minicpm-o"))
             for days, id in enumerate((a, b, c), 1):
                 db.get(Application, id).created_at = lower - timedelta(days=days)
             db.add_all([

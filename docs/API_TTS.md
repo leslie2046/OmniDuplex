@@ -119,7 +119,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 ### 富文本朗读规则
 
-仅合成副本使用 [SpeechText](../plugins/omniduplex_native/tts_text.py)。客户端和历史仍使用原有可见回复，工具与思考内容沿用原有隔离规则。Cascade、AURA 的 Qwen3-TTS 在生成 Talker 输入前处理，API TTS 在各供应商发送前共用响应级处理器。不会下载链接、执行 HTML 或把样式指令当作待合成文本处理。
+仅合成副本使用 [SpeechText](../plugins/omniduplex_native/tts_text.py)。客户端和历史仍使用原有可见回复，工具与思考内容沿用原有隔离规则。Cascade 的 Qwen3-TTS 在生成 Talker 输入前处理，API TTS 在各供应商发送前共用响应级处理器。不会下载链接、执行 HTML 或把样式指令当作待合成文本处理。
 
 | 输入 | 播报 |
 |---|---|

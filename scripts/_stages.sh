@@ -5,12 +5,12 @@ verify_head_id=
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh {cascade|cascade_judge_9b|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api|tts-api]}' >&2
+  echo 'Usage: sh scripts/pipeline.sh {cascade|cascade_judge_9b} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api|tts-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade|cascade_judge_9b|aura) ;;
+  cascade|cascade_judge_9b) ;;
   *) usage ;;
 esac
 OMNI_LLM_STAGE_ID=2
@@ -26,18 +26,10 @@ local_model_setting() {
 }
 OMNI_LOCAL_ASR_MODEL=${OMNI_LOCAL_ASR_MODEL-$(local_model_setting OMNI_LOCAL_ASR_MODEL Qwen/Qwen3-ASR-0.6B)}
 OMNI_LOCAL_TTS_MODEL=${OMNI_LOCAL_TTS_MODEL-$(local_model_setting OMNI_LOCAL_TTS_MODEL Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)}
-if [ "$OMNI_STAGE_PROFILE" != aura ]; then
-  case "$OMNI_LOCAL_ASR_MODEL" in Qwen/Qwen3-ASR-0.6B|Qwen/Qwen3-ASR-1.7B) ;; *) echo "Unsupported OMNI_LOCAL_ASR_MODEL" >&2; exit 2 ;; esac
-  case "$OMNI_LOCAL_TTS_MODEL" in Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice|Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) ;; *) echo "Unsupported OMNI_LOCAL_TTS_MODEL" >&2; exit 2 ;; esac
-fi
+case "$OMNI_LOCAL_ASR_MODEL" in Qwen/Qwen3-ASR-0.6B|Qwen/Qwen3-ASR-1.7B) ;; *) echo "Unsupported OMNI_LOCAL_ASR_MODEL" >&2; exit 2 ;; esac
+case "$OMNI_LOCAL_TTS_MODEL" in Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice|Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) ;; *) echo "Unsupported OMNI_LOCAL_TTS_MODEL" >&2; exit 2 ;; esac
 export OMNI_LOCAL_ASR_MODEL OMNI_LOCAL_TTS_MODEL
 OMNI_STAGE_MODEL=$OMNI_LOCAL_ASR_MODEL
-if [ "$OMNI_STAGE_PROFILE" = aura ]; then
-  OMNI_STAGE_MODEL=aurateam/AURA_2
-  OMNI_LLM_STAGE_ID=1
-  OMNI_TALKER_STAGE_ID=2
-  OMNI_CODEC_STAGE_ID=3
-fi
 OMNIDUPLEX_SHARED_LLM=0
 OMNI_ASR_API_ENABLED=0
 if [ "$OMNI_STAGE_PROFILE" = cascade ]; then
@@ -55,7 +47,6 @@ export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
 OMNI_TTS_API_ENABLED=${OMNI_TTS_API_ENABLED:-$(sed -n 's/^OMNI_TTS_API_ENABLED=//p' .env.pipeline)}
 OMNI_TTS_API_ENABLED=${OMNI_TTS_API_ENABLED:-0}
 case "$OMNI_TTS_API_ENABLED" in 0|1) ;; *) echo 'OMNI_TTS_API_ENABLED must be 0 or 1' >&2; exit 2 ;; esac
-if [ "$OMNI_STAGE_PROFILE" = aura ]; then OMNI_TTS_API_ENABLED=0; fi
 export OMNI_TTS_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=${OMNI_PROJECT:-omniduplex-stages}
@@ -73,7 +64,7 @@ compose() {
   else set -- --profile local-llm "$@"
   fi
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then set -- --profile local-llm "$@"; fi
-  if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
+  set -- --profile judged "$@"
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then set -- --profile api-asr "$@"; fi
   set -- --profile local-tts "$@"
   if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then set -- --profile api-tts "$@"; fi
@@ -83,7 +74,7 @@ validate_service() {
   case "$1" in
     head|asr|llm|webui|talker|code2wav) ;;
     tts-api) [ "$OMNI_TTS_API_ENABLED" = 1 ] || { echo 'Set OMNI_TTS_API_ENABLED=1 to use the tts-api worker.' >&2; exit 2; } ;;
-    judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
+    judge) ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires the cascade command.' >&2; exit 2; } ;;
     asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires the cascade command.' >&2; exit 2; } ;;
     *) usage ;;
@@ -101,7 +92,7 @@ check_profile() {
       fi
     fi
     if [ "$actual" != "$OMNI_STAGE_PROFILE" ]; then
-      echo "Existing stage deployment uses $actual; stop that profile before switching." >&2
+      echo "Existing stage deployment uses $actual; stop it with its original deployment files before switching." >&2
       exit 2
     fi
   done
@@ -122,13 +113,11 @@ check_head_generation() {
   fi
   if head_running; then
     current_head=$(compose ps -q head)
-    if [ "$OMNI_STAGE_PROFILE" != aura ]; then
-      actual_asr_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-asr-model" }}' "$current_head")
-      actual_tts_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-tts-model" }}' "$current_head")
-      if [ "$actual_asr_model" != "$OMNI_LOCAL_ASR_MODEL" ] || [ "$actual_tts_model" != "$OMNI_LOCAL_TTS_MODEL" ]; then
-        echo 'Local speech model selection changed. Drain and stop/start the complete cascade.' >&2
-        exit 2
-      fi
+    actual_asr_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-asr-model" }}' "$current_head")
+    actual_tts_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-tts-model" }}' "$current_head")
+    if [ "$actual_asr_model" != "$OMNI_LOCAL_ASR_MODEL" ] || [ "$actual_tts_model" != "$OMNI_LOCAL_TTS_MODEL" ]; then
+      echo 'Local speech model selection changed. Drain and stop/start the complete cascade.' >&2
+      exit 2
     fi
     actual_tts=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-tts" }}' "$current_head")
     case "$actual_tts" in ""|"<no value>") actual_tts=0 ;; esac
@@ -206,7 +195,6 @@ start_parallel() {
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
   if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then workers="$workers tts-api"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
-  if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
   started_at=$(date +%s)
@@ -417,7 +405,6 @@ upgrade_instance() {
   head_running || { echo 'Upgrade requires a running baseline; recover stopped deployment manually' >&2; return 2; }
   compose config --quiet
   native_services="head asr judge llm talker code2wav"
-  if [ "$OMNI_STAGE_PROFILE" = aura ]; then native_services="head asr llm talker code2wav"; fi
   if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then native_services="$native_services tts-api"; fi
   old_head=$(compose ps -q head)
   if [ -n "${OMNI_EXPECTED_HEAD_ID:-}" ]; then
@@ -450,7 +437,6 @@ upgrade_instance() {
     [ "$(docker inspect --format '{{.State.Status}}' "$cid")" = running ] || { echo "$stage not running after upgrade" >&2; return 1; }
   done
   expected=5
-  if [ "$OMNI_STAGE_PROFILE" = aura ]; then expected=4; fi
   if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then expected=$((expected + 1)); fi
   elapsed=0
   while [ "$elapsed" -lt 120 ]; do
@@ -495,7 +481,7 @@ start_instance() {
     compose up -d --no-build --no-recreate head
     start_stage asr 0
     if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
-    if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
+    start_stage judge 1
     start_stage llm "$OMNI_LLM_STAGE_ID"
     if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
     start_stage talker "$OMNI_TALKER_STAGE_ID"
@@ -506,7 +492,6 @@ start_instance() {
 }
 
 service=${3:-}
-if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
 case "${2:-}" in
   config) compose config ;;
   start)

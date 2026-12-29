@@ -72,7 +72,7 @@ def monitor_observations(name, scope, view, stamp, policy=None):
 def performance_observations(db, issuer, stamp, policies=None):
     r, s = RealtimeResponse, RealtimeSession
     scope = select(s.id).join(User, User.id == s.user_id).where(User.issuer == issuer,
-        s.model.in_(("cascade","aura","minicpm-o"))).subquery()
+        s.model.in_(("cascade","minicpm-o"))).subquery()
     turn = completed_turn_latency(scope)
     latencies = {model:(p95,n) for model,p95,n in db.execute(select(s.model,
         func.percentile_cont(.95).within_group(turn.c.ttfa_ms), func.count(turn.c.ttfa_ms))
@@ -83,7 +83,7 @@ def performance_observations(db, issuer, stamp, policies=None):
         func.count(r.id).filter(r.status=="failed"), func.count(r.id))
         .join(s,s.id==r.session_id).join(User,User.id==s.user_id)
         .where(User.issuer==issuer,r.ended_at>=stamp-timedelta(hours=24),r.ended_at<stamp,
-               r.status.in_(("completed","failed")),s.model.in_(("cascade","aura","minicpm-o")))
+               r.status.in_(("completed","failed")),s.model.in_(("cascade","minicpm-o")))
         .group_by(s.model))}
     for service in sorted(latencies.keys() | responses.keys()):
         p95,n = latencies.get(service,(None,0))
@@ -175,7 +175,7 @@ async def collect_alerts(engine,cfg):
     async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
         views=await asyncio.gather(*(probe(name,entry,client) for name,entry in targets))
     upstreams=[]
-    for service in ("cascade","aura"):
+    for service in ("cascade",):
         service_targets=cfg.upstreams_for(service)
         if len(service_targets)==1:
             upstreams.append((service,service_targets[0]))

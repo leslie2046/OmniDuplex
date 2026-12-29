@@ -26,13 +26,13 @@ export function localName(id:string|null|undefined,role:Role){
 }
 
 export function localModelId(inventory:LocalInventory|undefined,draft:BindingDraft|undefined,role:Role){
-  if(!draft||draft.model!=='cascade'&&draft.model!=='aura')return undefined
+  if(!draft||draft.model!=='cascade')return undefined
   const managed=draft.model==='cascade'&&Boolean(draft.provider_model_id||draft.asr_model_id||draft.tts_model_id)
   return inventory?.[draft.model]?.[managed?'managed':'local']?.[role]
 }
 
 export function localModel(inventory:LocalInventory|undefined,draft:BindingDraft|undefined,role:Role){
-  if(!draft||draft.model!=='cascade'&&draft.model!=='aura')return undefined
+  if(!draft||draft.model!=='cascade')return undefined
   return localName(localModelId(inventory,draft,role),role)
 }
 

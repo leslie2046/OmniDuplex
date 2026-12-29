@@ -44,8 +44,8 @@ if(offset>=rows.length)offset=0
 return table(cols,rows.slice(offset,offset+6).map(format))+`<div class="between"><small>共 ${rows.length} 条</small>${rows.length>6?`<div class="row"><button data-do="prev" aria-label="上一页" ${offset?'':'disabled'}>${I('ChevronLeft',15)}</button>${1+offset/6} / ${Math.ceil(rows.length/6)}<button data-do="next" aria-label="下一页" ${offset+6<rows.length?'':'disabled'}>${I('ChevronRight',15)}</button></div>`:''}</div>`
 }
 const colors=['','teal','blue','purple','gold']
-const modes=['全级联','全级联','端到端','AURA 2'], ids=['cascade','cascade','minicpm-o','aura']
-const publicModes=[0,2,3], serviceModes=publicModes
+const modes=['全级联','全级联','端到端'], ids=['cascade','cascade','minicpm-o']
+const publicModes=[0,2], serviceModes=publicModes
 const publicMode=i=>i===1?0:i
 const byMode=(a,i)=>publicMode(a.mode)===i
 const modelIds=['qwen3.5-9b','qwen3.5-4b','chat-small']
@@ -78,7 +78,7 @@ const a=apps[[0,1,2,0,1,0,2][i%7]]
 return {id:'rt_72'+(9431-i*37),a,mode:a.mode,model:a.model,k:i%3===0?a.keys[0]:null,when:['14:26:08','14:15:21','14:08:36','13:52:16','13:39:40','13:35:11','13:21:08','13:08:36','12:58:08','12:39:16','12:31:50','12:19:21','12:06:36','11:52:16','11:39:40'][i],duration:['02:14','08:42','03:51','06:23','05:10'][i%5],lat:[324,348,296,331,319][i%5],status:i<4?'进行中':i===5?'失败':'已结束'}
 })
 const app=()=>apps[active]
-const llm=a=>[ 'Qwen3.5-9B',modelIds[a.model],'MiniCPM-o 4.5','aurateam/AURA_2'][a.mode]
+const llm=a=>[ 'Qwen3.5-9B',modelIds[a.model],'MiniCPM-o 4.5'][a.mode]
 const ready=a=>a.enabled&&(a.mode!==1||providers.some(p=>availableLLMs(p).includes(a.model)))
 const activeTools=a=>a.tools.filter(t=>servers.some(s=>s.enabled&&s.allowed.some(n=>toolName(s,n)===t)))
 const counts=()=>sessions.filter(r=>r.status==='进行中')
@@ -126,7 +126,7 @@ function modelForm(a){
  return `<div class="stack">${field('推理模式',`<select aria-label="推理模式" name="mode">${publicModes.map(i=>`<option value="${i}" ${i===publicMode(a.mode)?'selected':''}>${modes[i]}</option>`).join('')}</select>`)}<div id="binding">${bindContent(a.mode,a.model,a.asr)}</div></div>`
 }
 function bindContent(mode,index,asr=''){
- if(mode>1)return info(mode===3?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
+ if(mode>1)return info('MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
  const llms=providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${mode===1&&n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')
  const unavailable=mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''
  return field('语言模型（LLM）',`<select name="model" required>${unavailable}<option value="local" ${mode===0?'selected':''}>本地 LLM · 服务端配置</option>${llms}</select>`,'选择远程 LLM 会将文本及相关工具上下文发送至供应商。')+
@@ -307,7 +307,7 @@ return title('MCP',isAdmin?act('addServer','注册 MCP 服务','Plus','primary')
 (list.length?`<div class="grid tiles">${list.map(s=>{const i=servers.indexOf(s)
 return `<div class="card"><div class="between">${ident(s.icon,e(s.name),e(s.id),colors[i%5])}${s.enabled?dot('已启用'):dot('已停用','off')}</div><small>${e(s.host)}</small><div class="row">${s.allowed.map(n=>tag(n)).join('')||'未开放工具'}</div><div class="between rule"><small>${s.allowed.length} 个工具 · ${refs(s).length} 个应用</small>${act('server:'+i,'管理服务','ChevronRight','text')}</div></div>`}).join('')}</div>`:blank())+info('服务凭证仅在服务端使用。客户端 Function 由客户端按会话注册，无需在这里创建。')
 }
-const stageRows=i=>i===3?[['AURA Head','AURA 2',311,'GPU 3']]:i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM','应用绑定（本地或供应商）',129,'随来源'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
+const stageRows=i=>i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM','应用绑定（本地或供应商）',129,'随来源'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
 const servicePicker=()=>`<select name="svc" aria-label="推理服务">${serviceModes.map(i=>`<option value="${i}" ${i===svc?'selected':''}>${modes[i]}</option>`).join('')}</select>`
 
 const byService=i=>allConnections().filter(s=>byMode(s,i)).length

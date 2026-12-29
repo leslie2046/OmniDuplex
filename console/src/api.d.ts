@@ -1768,7 +1768,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade" | "minicpm-o" | "aura";
+            service: "cascade" | "minicpm-o";
             /** Ttfa Ms */
             ttfa_ms: number;
             /** Version */
@@ -1852,7 +1852,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o";
             /** Name */
             name: string;
             /** Provider Model Id */
@@ -1873,7 +1873,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o";
             /** Name */
             name: string;
             /** Provider Model Id */
@@ -2034,7 +2034,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o";
             /** Name */
             name: string;
             /** Owner Id */
@@ -2159,7 +2159,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "aura" | "cascade_judge_9b" | "cascade_shared";
+            profile: "cascade_judge_9b" | "cascade_shared";
             /** Project */
             project: string;
             /** Revision */
@@ -2201,7 +2201,7 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Services */
-            services: ("cascade" | "minicpm-o" | "aura")[];
+            services: ("cascade" | "minicpm-o")[];
             /** Version */
             version: number;
         };
@@ -2230,7 +2230,7 @@ export interface components {
             /** Name */
             name: string;
             /** Services */
-            services: ("cascade" | "minicpm-o" | "aura")[];
+            services: ("cascade" | "minicpm-o")[];
             /** Signed */
             signed?: boolean | null;
             /**
@@ -2495,7 +2495,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o";
             /**
              * Semantic Interrupt Supported
              * @default false
@@ -2864,7 +2864,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "cascade" | "minicpm-o" | "aura";
+            id: "cascade" | "minicpm-o";
             /**
              * Measured Responses
              * @default 0
@@ -2897,7 +2897,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade" | "aura" | "minicpm-o";
+            service: "cascade" | "minicpm-o";
             /** Service Paused */
             service_paused: boolean;
             /**
@@ -3023,7 +3023,6 @@ export interface components {
         };
         /** LocalModelInventory */
         LocalModelInventory: {
-            aura?: components["schemas"]["ModelRoutes"];
             cascade?: components["schemas"]["ModelRoutes"];
         };
         /** LocalTraceDetail */
@@ -3099,7 +3098,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade" | "aura" | "minicpm-o";
+            service: "cascade" | "minicpm-o";
             /**
              * State
              * @enum {string}
@@ -3126,7 +3125,7 @@ export interface components {
             /** Name */
             name: string;
             /** Services */
-            services: ("cascade" | "minicpm-o" | "aura")[];
+            services: ("cascade" | "minicpm-o")[];
             /** Signing Secret */
             signing_secret?: string | null;
             /** Version */
@@ -3389,12 +3388,12 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "aura" | "e2e";
+            profile: "cascade_judge_9b" | "e2e";
             /**
              * Service
              * @enum {string}
              */
-            service: "cascade" | "aura" | "minicpm-o";
+            service: "cascade" | "minicpm-o";
             snapshot?: components["schemas"]["Snapshot"] | null;
             /**
              * Status
@@ -4170,9 +4169,9 @@ export interface components {
             id: string;
             /**
              * Service
-             * @enum {string}
+             * @constant
              */
-            service: "cascade" | "aura";
+            service: "cascade";
             /**
              * Stage
              * @enum {string}
@@ -4189,9 +4188,9 @@ export interface components {
             release_ref?: string | null;
             /**
              * Service
-             * @enum {string}
+             * @constant
              */
-            service: "cascade" | "aura";
+            service: "cascade";
             /** Stages */
             stages: ("asr" | "judge" | "llm" | "talker" | "code2wav" | "release")[];
         };
@@ -4225,9 +4224,9 @@ export interface components {
             release_ref?: string | null;
             /**
              * Service
-             * @enum {string}
+             * @constant
              */
-            service: "cascade" | "aura";
+            service: "cascade";
             /**
              * Stage
              * @enum {string}
@@ -4540,8 +4539,6 @@ export interface components {
         SettingsView: {
             /** Active Sessions */
             active_sessions: number;
-            /** Aura Configured */
-            aura_configured: boolean;
             /** Auto Approve */
             auto_approve: boolean;
             /** Cascade Configured */
@@ -4619,7 +4616,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "aura" | "e2e";
+            profile: "cascade_judge_9b" | "e2e";
             /**
              * Sampled At
              * Format: date-time
@@ -5073,7 +5070,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "cascade" | "minicpm-o" | "aura";
+                service: "cascade" | "minicpm-o";
             };
             cookie?: never;
         };
@@ -5312,7 +5309,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "cascade" | "aura" | "minicpm-o";
+                service: "cascade" | "minicpm-o";
             };
             cookie?: never;
         };
@@ -5456,7 +5453,7 @@ export interface operations {
         parameters: {
             query: {
                 hours?: number;
-                service: "cascade" | "minicpm-o" | "aura";
+                service: "cascade" | "minicpm-o";
             };
             header?: never;
             path?: never;

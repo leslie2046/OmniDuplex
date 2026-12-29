@@ -72,8 +72,8 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
         (self.root / ".env.build").write_text("CONSOLE_TAG=build-only\nPUSH=1\n")
         (self.root / ".env.console").write_text(
             self.settings + "CONSOLE_OMNI_NETWORK='omniduplex-node-agent_default'\n"
-            "CONSOLE_PROVIDER_RESOLVER_HOST=true\nCONSOLE_AURA_HOST=false\n")
-        self.env.update(CONSOLE_TAG="ambient", CONSOLE_REGISTRY="wrong", CONSOLE_AURA_HOST="1")
+            "CONSOLE_PROVIDER_RESOLVER_HOST=true\n")
+        self.env.update(CONSOLE_TAG="ambient", CONSOLE_REGISTRY="wrong")
         self.assertEqual(self.invoke("pull"), [["pull", IMAGE], ["pull", IMAGE.replace("-api:", "-web:")]])
         calls = self.invoke("start")
         self.assertFalse(any(c[0] in ("build", "push") or "--build" in c for c in calls))
@@ -84,7 +84,6 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
             self.assertIn("--no-build", c)
             self.assertIn("deploy/console/omni-network.yml", c)
             self.assertIn("deploy/console/provider-resolver-host.yml", c)
-            self.assertNotIn("deploy/console/aura-host.yml", c)
         self.assertTrue(any(c[-3:] == ["alembic", "upgrade", "head"] for c in calls))
 
     def test_agent_probe_uses_container_credentials_and_project_paths(self):
@@ -119,7 +118,7 @@ class Mock:
 
     def test_reject_duplicate_or_invalid_values_before_docker(self):
         for setting in ("CONSOLE_TAG=other", "CONSOLE_OMNI_NETWORK=bad name",
-                        "CONSOLE_PROVIDER_RESOLVER_HOST=maybe", "CONSOLE_AURA_HOST=maybe"):
+                        "CONSOLE_PROVIDER_RESOLVER_HOST=maybe"):
             (self.root / ".env.console").write_text(self.settings + setting + "\n")
             result = subprocess.run(["sh", "scripts/console.sh", "start"], cwd=self.root,
                                     env=self.env, capture_output=True)

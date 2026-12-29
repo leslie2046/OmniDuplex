@@ -11,7 +11,7 @@ test.beforeEach(async({page})=>{
   await page.route('**/api/me/apps/*/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:'user',name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,{...app,id:'other',enabled:false}]}))
-  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade',defaults:{allow_override:true}}}))
+  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:'cascade',defaults:{allow_override:true}}}))
 })
 
 test('Playground 临时 VAD 正确传入、确认、锁定及恢复继承',async({page})=>{
@@ -311,90 +311,6 @@ test('双主题和窄屏布局',async({page})=>{
     }
   }
 })
-
-test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
-  const aura={...app,id:'aura-demo',name:'AURA 调试',model:'aura'}
-  let created=false
-  let sessions=0
-  await page.route('**/api/me/apps',route=>{
-    if(route.request().method()==='POST'){
-      expect(route.request().postDataJSON()).toMatchObject({model:'aura',name:aura.name})
-      created=true
-      return route.fulfill({status:201,json:aura})
-    }
-    return route.fulfill({json:created?[aura,app]:[app]})
-  })
-  await page.route('**/v1/realtime/tickets',route=>{
-    expect(route.request().postDataJSON()).toEqual({app_id:aura.id})
-    return route.fulfill({status:204})
-  })
-  await page.routeWebSocket('**/v1/realtime?model=aura&protocol=od-v2&diagnostics=performance%2Cmcp%2Creasoning',ws=>{
-    let audioReceived=false
-    let textReceived=false
-    ws.onMessage(raw=>{
-      const event=JSON.parse(String(raw))
-      const send=(event:object)=>ws.send(JSON.stringify(event))
-      switch(event.type){
-        case 'session.update':
-          expect(event.session).toMatchObject({
-            type:'realtime',model:'aura',output_modalities:++sessions===1?['text']:['audio'],
-            extra_body:{auto_response:false,presence_penalty:0,repetition_penalty:1}
-          })
-          send(playgroundOpened(event))
-          break
-        case 'conversation.item.create':
-          expect(event.item.content).toEqual([{type:'input_text',text:'你好 AURA'}])
-          textReceived=true
-          break
-        case 'response.create':
-          expect(textReceived).toBe(true)
-          send({type:'response.output_text.delta',response_id:'text',delta:'AURA 文本回复'})
-          send({type:'response.done',response:{status:'completed'}})
-          break
-        case 'input_audio_buffer.append':
-          if(audioReceived) break
-          audioReceived=true
-          expect(Buffer.from(event.audio,'base64')).toHaveLength(640)
-          send({type:'conversation.item.input_audio_transcription.completed',item_id:'speech',transcript:'语音输入'})
-          send({type:'response.output_audio.delta',response_id:'speech-reply',delta:Buffer.alloc(960).toString('base64')})
-          break
-        case 'playback.ack':
-          send({type:'response.output_audio_transcript.delta',response_id:'speech-reply',delta:'AURA 语音回复'})
-      }
-    })
-  })
-  await page.setViewportSize({width:390,height:844})
-  await page.goto('/apps')
-  await page.getByRole('link',{name:'创建应用',exact:true}).click()
-  await page.getByLabel('应用名称').fill(aura.name)
-  const mode=page.getByRole('combobox',{name:'推理模式',exact:true})
-  // Ant Design overlays the readonly combobox input with its visible selected value.
-  // Click the visible value, as a user would, rather than the obscured input.
-  await page.locator('.ant-select[aria-label="推理模式"]').getByText('全级联',{exact:true}).click({timeout:5000})
-  await expect(mode).toHaveAttribute('aria-expanded','true')
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('AURA 2',{exact:true}).click({timeout:5000})
-  await expect(mode).toHaveAttribute('aria-expanded','false')
-  await expect(page.locator('.ant-select[aria-label="推理模式"]')).toContainText('AURA 2')
-  await expect(page.getByText(/AURA 2 连接已运行的 AURA Stage 服务/)).toHaveCount(0)
-  await page.getByRole('button',{name:/创\s*建\s*应\s*用/}).click()
-  await expect(page.getByText(/\/v1\/realtime\?model=aura/)).toBeVisible()
-  await page.getByRole('link',{name:'在线调试'}).click()
-  await expect(page.getByText(/AURA 2\s*·\s*aura/)).toBeVisible()
-  await startPlaygroundText(page)
-  const input=page.getByLabel('输入消息')
-  await input.fill('你好 AURA')
-  await input.press('Enter')
-  await expect(page.getByRole('log')).toContainText('AURA 文本回复')
-  await page.getByRole('button',{name:'结束通话'}).click()
-  await page.getByRole('combobox',{name:'输入模式'}).press('ArrowDown')
-  await page.getByRole('option',{name:'语音＋文本输入',exact:true}).click()
-  await page.getByRole('button',{name:'开始通话'}).click()
-  await expect(page.getByRole('log')).toContainText('语音输入')
-  await expect(page.getByRole('log')).toContainText('AURA 语音回复')
-  await page.getByRole('button',{name:'结束通话'}).click()
-  expect(sessions).toBe(2)
-})
-
 
 test('云端工具保留等待状态，显示 Logo、结果与输入输出',async({page,context})=>{
   let complete=()=>{}

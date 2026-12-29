@@ -242,7 +242,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   }
   return <section className="panel cfgPipeline" onKeyDown={e=>{if(e.key==='Escape')setOpen(undefined)}}>
     <h2>流水线模型</h2>
-    {stages.filter(stage=>stage!=='judge'||app.model!=='aura').map(stageRow)}
+    {stages.map(stageRow)}
     {api&&(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{if(llms.isError)void llms.refetch();if(asrs.isError)void asrs.refetch()}}>重试</Button>}/>}
     {api&&llms.isSuccess&&draft.provider_model_id&&!llmChoice&&<Notice>原绑定已不可用，请重新选择。</Notice>}
   </section>

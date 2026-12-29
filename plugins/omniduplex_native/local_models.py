@@ -5,7 +5,6 @@ FIELD = "omniduplex_local_models"
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}(?:/[A-Za-z0-9][A-Za-z0-9_.-]{0,119})?")
 STAGES = {
     "omniduplex_cascade_judged": {0: "asr", 1: "judge", 2: "llm", 3: "tts", 4: "codec"},
-    "aura_omni": {0: "asr", 1: "llm", 2: "tts", 3: "codec"},
 }
 _current = {}
 

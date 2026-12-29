@@ -38,13 +38,13 @@ Copy-Item .env.example .env
 
 迁移 0003 新增 realtime_tickets，降级到 0002 会丢弃所有未消费票据。应用或登录会话删除时级联删除对应票据，签发时清理过期记录。
 
-同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。已批准用户可为同一身份域内已启用、所属账号有效且路由可用的 `cascade` 或 `aura` 应用申请。票据绑定实际发起者的登录会话，不把应用所有者的身份授予访客。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
+同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。已批准用户可为同一身份域内已启用、所属账号有效且路由可用的 `cascade` 或 `minicpm-o` 应用申请。票据绑定实际发起者的登录会话，不把应用所有者的身份授予访客。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
 
-## Native Cascade 与 AURA 2 实时网关
+## Native Cascade 与 MiniCPM-o 实时网关
 
-安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_AURA_UPSTREAM` 配置内部 AURA 2 实例。两者都使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
+安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_E2E_UPSTREAM` 配置独立 MiniCPM-o 实例，使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
 
-连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 发送 `Authorization: Bearer <应用密钥>`，可选发送 `X-OmniDuplex-User-Id`（连接参数 `user_id`），不发送 Origin。身份字段格式、默认组、示例和限制见[对外协议](../../docs/INFERENCE_SERVICES.md#对外协议)。接入示例见「开发文档」，WebSocket 地址可在应用详情的「接入检查」复制。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `minicpm-o` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 发送 `Authorization: Bearer <应用密钥>`，可选发送 `X-OmniDuplex-User-Id`（连接参数 `user_id`），不发送 Origin。身份字段格式、默认组、示例和限制见[对外协议](../../docs/INFERENCE_SERVICES.md#对外协议)。接入示例见「开发文档」，WebSocket 地址可在应用详情的「接入检查」复制。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。全级联支持 JSON 文本事件和客户端 function 工具，MiniCPM-o 仅支持文档声明的原生语音交互，详见 [端到端接入](../../docs/END_TO_END.md)。不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
 
@@ -93,7 +93,7 @@ Copy-Item .env.example .env
 
 ## 推理服务只读管理
 
-新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计全级联、AURA 2 和端到端的应用绑定。全级联与 AURA 2 已有网关路由；MiniCPM-o 标记待接入。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
+新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计全级联与端到端的应用绑定。全级联和 MiniCPM-o 均支持独立网关路由；健康与网关接入状态分别显示。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
 
 ## 模型供应商目录
 
@@ -105,7 +105,7 @@ Copy-Item .env.example .env
 
 ## MCP 共享目录与应用授权
 
-迁移顺序修正为 AURA 0005 → 供应商 0006 → MCP 0007，消除上一批重复 revision 0005。升级前备份 PostgreSQL；若已手工处理过重复迁移，应先核对实际表结构与版本，不要盲目 stamp。
+迁移顺序修正为 0005 → 供应商 0006 → MCP 0007，消除上一批重复 revision 0005。升级前备份 PostgreSQL；若已手工处理过重复迁移，应先核对实际表结构与版本，不要盲目 stamp。
 
 管理员注册 MCP 服务、发现 Streamable HTTP 工具、维护白名单及启停；普通用户只能为本人应用保存工具选择。新工具默认不开放，新应用默认未授权。停用服务保留选择，取消白名单或删除工具清除关联授权。每个应用最多选择 32 个工具。应用授权更新增加配置版本，沿用当前网关的旧连接断开机制。
 
@@ -113,19 +113,19 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 ## Realtime MCP 执行链路
 
-新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
+新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
-`console.mcp.completed` 含 call_id、name、request_id、status、elapsed_ms。浏览器会话额外接收 `console.mcp.started` 的输入及 `console.mcp.completed` 的输入、输出与响应关联，供当前 Playground 对话调试。SDK 完成事件和历史 MCP Trace 只记录执行元数据。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。真实 Native Cascade 与 AURA 的 Function 事件、混合调用、播放确认及打断仍需部署联调。
+`console.mcp.completed` 含 call_id、name、request_id、status、elapsed_ms。浏览器会话额外接收 `console.mcp.started` 的输入及 `console.mcp.completed` 的输入、输出与响应关联，供当前 Playground 对话调试。SDK 完成事件和历史 MCP Trace 只记录执行元数据。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。真实 Native Cascade 的 Function 事件、混合调用、播放确认及打断仍需部署联调。
 
 ## 应用会话默认值
 
 迁移 0008 为 apps 增加 JSONB 配置字段，已有应用使用空配置，升级前备份 PostgreSQL。新增本人应用 `GET /api/me/apps/{app_id}/defaults` 与 `PATCH /api/me/apps/{app_id}/defaults`，后者接收 `{"version":1,"defaults":{"allow_override":true,"temperature":0.3}}`，完整替换配置（空对象重置）；版本冲突拒绝保存。审计只记应用 ID 和状态，不记提示词内容。UI 按原型呈现系统提示词、采样、音色、打断策略、是否允许客户端覆盖、参数优先级，并增加高级采样、合成语言/提示词、历史轮数、工具轮数及结果等待时间。留空表示不设应用值；0 是有效的 Temperature / history_turns / min_p 等数值。
 
-本地级联与 AURA 使用相同配置表单；AURA 原生字段 max_response_output_tokens、aura_history_turns、aura_max_tool_rounds 在网关做模型相关映射，兼容原有 max_tokens 和 cascade_* 公共别名（同时提供冲突别名则拒绝）。AURA 两个固定惩罚参数不允许在应用默认值中配置，切换至 AURA 时清除不兼容的两项。未接入网关的模式保留兼容配置但不允许编辑或应用。
+本地级联使用模型能力声明配置参数。
 
 网关在认证时固定应用版本及默认值，在首次 session.update 注入缺省字段；allow_override=false 时仅锁定已设置字段，对后续热更新同样生效，未设置字段仍由客户端与 Runtime 决定。打断策略与已有 VAD interrupt_response 同步，文本模式 turn_detection=null 保持原样。Playground 读取配置供预览，空提示词继承服务端，不会将 UI 占位值覆盖应用默认值。原有固定连接地址、凭据与工具白名单限制不变；MCP 网关的独立自动续轮上限仍为 4，模型工具轮数配置不会放宽该限制。
 
-当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade/AURA 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。
+当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。
 
 ## 响应性能追踪
 
@@ -143,7 +143,7 @@ GET/PATCH /api/admin/settings 管理站点名称和默认准入，版本冲突�
 
 ## 全局网关并发与会话保留
 
-迁移 0011 新增 max_sessions、retention_days、lease_until。两项设置默认 0（不限并发 / 不自动删除），在系统设置中版本化保存，旧客户端省略字段保持原值。开启或缩短保留期限需要 confirm_retention=true；变更写入审计。并发限制作用于同一个 OIDC issuer、同一 PostgreSQL 库内所有升级后的 Console API Worker 及 Cascade/AURA 的浏览器和 SDK 连接，不包含绕过网关的直连推理请求。连接授权事务借助原有 PostgreSQL advisory transaction lock 原子检查并发与占位，满载不连接上游、不消费浏览器票据，返回 error.code=capacity_exhausted 和 WebSocket close 1013。降低上限仅阻止新连接，不主动断开现有连接。默认 30 秒租约，每 5 秒续约；仍每秒复核授权，数据库复核失败/超时关闭连接，过期租约禁止恢复。正常断线释放占位，崩溃后有效租约到期即不计入并发，后台标记 lease_expired。过期连接的结束时间是租约截止而非实际断线时间。不是严格 GPU 执行槽位或网络分区下的分布式强 fencing；模型服务仍须设置自身容量。升级时统一停掉旧版本 API Worker，不混跑旧网关。系统设置展示读取时的有效租约数。
+迁移 0011 新增 max_sessions、retention_days、lease_until。两项设置默认 0（不限并发 / 不自动删除），在系统设置中版本化保存，旧客户端省略字段保持原值。开启或缩短保留期限需要 confirm_retention=true；变更写入审计。并发限制作用于同一个 OIDC issuer、同一 PostgreSQL 库内所有升级后的 Console API Worker 及 Cascade 的浏览器和 SDK 连接，不包含绕过网关的直连推理请求。连接授权事务借助原有 PostgreSQL advisory transaction lock 原子检查并发与占位，满载不连接上游、不消费浏览器票据，返回 error.code=capacity_exhausted 和 WebSocket close 1013。降低上限仅阻止新连接，不主动断开现有连接。默认 30 秒租约，每 5 秒续约；仍每秒复核授权，数据库复核失败/超时关闭连接，过期租约禁止恢复。正常断线释放占位，崩溃后有效租约到期即不计入并发，后台标记 lease_expired。过期连接的结束时间是租约截止而非实际断线时间。不是严格 GPU 执行槽位或网络分区下的分布式强 fencing；模型服务仍须设置自身容量。升级时统一停掉旧版本 API Worker，不混跑旧网关。系统设置展示读取时的有效租约数。
 
 API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试），同一时刻通过事务锁避免重复处理；单批最多回收 200 条过期租约和删除 200 条到期已结束会话，多个 Worker 可在一分钟内先后处理多个批次。按 ended_at 与 UTC 滚动天数清理，响应性能记录由外键级联删除，历史仪表盘统计会随保留范围减少。旧版未结束且没有租约的记录不自动关闭或删除；当前有效连接、其他 issuer、账号、密钥、审计日志均不删除。启用前备份数据库；修改保留期限无法恢复已删除记录。当前无自动删除审计日志。真实多 Worker 压力、断网及模型并发测试仍需实机验证。
 
@@ -171,7 +171,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员和已启用普通用户均可只读查看同域会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。普通 MCP 性能接口不返回真实工具输入/输出；独立授权内容接口使用本次执行请求 ID，不能跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
 
-测试覆盖 Cascade/AURA 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
+测试覆盖 Cascade 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
 
 ## 浏览器首播性能观测
 
@@ -179,7 +179,7 @@ GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer
 
 实时性能保留本次本地观测，即使旧网关不支持上报。新版网关仅在浏览器连接上、观测到该响应有效音频包及终态后，通过 console.performance.response 的 playback_response_id 字段告知浏览器关联机会。浏览器以 salted response_ref 提交 console.performance.playback，三个数值字段按 0–120000 ms 整数校验、未关联锚点保持 null。每个有资格响应最多接受一条，拒绝未知、重复或无效记录，不转发 Native / MCP，也不开放给 Bearer SDK；非法可选浏览器样本忽略，不影响语音交互。已有响应异步写库队列按 session_id + response_ref 更新，终态先插入再更新，无新同步数据库调用；断线、队列溢出或旧网关可能只保留本地测量，历史缺失不代表无声。仅持久化数值与原有响应引用，保留策略沿用响应记录级联清理，不存音频、原始输入/响应 ID 或额外设备信息。浏览器上报可由客户端伪造，明确作为客户端观测，不用于服务端 TTFA/P95、计费或可信 SLO。会话详情与 Playground 分别展示客户端指标，网关 TTFA 与 Stage 瀑布图保持原有口径和独立时间轴。
 
-新增 Cascade/AURA 模拟上游网关测试，覆盖绑定响应、未知及重复上报、未关联锚点、SDK 拒绝和数据库读取；浏览器自动化用确定性输出时钟测试首播、首播前打断、不支持时间戳和会话详情。无需重新构建 Native 推理镜像，Console 后端与前端应同时升级。真实物理扬声器延迟、不同浏览器/操作系统的输出时间戳准确度以及真实语音并发仍需实机验证。原生 Stage 成员注册和模型就绪状态仍待开发，不以容器状态替代。
+新增 Cascade 模拟上游网关测试，覆盖绑定响应、未知及重复上报、未关联锚点、SDK 拒绝和数据库读取；浏览器自动化用确定性输出时钟测试首播、首播前打断、不支持时间戳和会话详情。无需重新构建 Native 推理镜像，Console 后端与前端应同时升级。真实物理扬声器延迟、不同浏览器/操作系统的输出时间戳准确度以及真实语音并发仍需实机验证。原生 Stage 成员注册和模型就绪状态仍待开发，不以容器状态替代。
 
 ## OpenAPI HTTP 接口契约同步
 

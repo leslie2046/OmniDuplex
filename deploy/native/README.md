@@ -1,5 +1,5 @@
 # Native Runtime build and deployment
-One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and targeted compatibility patches for listen_only and shared-GPU headless initialization. The native profiles share one image; AURA uses independent headless stages and MiniCPM-o uses the unified end-to-end deployment.
+One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and targeted compatibility patches for listen_only and shared-GPU headless initialization. The native profiles share one image; Cascade uses independent headless stages and MiniCPM-o uses the unified end-to-end deployment.
 
 MiniCPM-o uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> Response Judge -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
 

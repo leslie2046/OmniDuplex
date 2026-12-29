@@ -61,7 +61,7 @@ class LogsOnlyTests(unittest.TestCase):
                         stack.enter_context(patch("opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter")),
                         stack.enter_context(patch("opentelemetry.exporter.otlp.proto.http.metric_exporter.OTLPMetricExporter")),
                     ]
-                    for pipeline, component in (("omniduplex_cascade_judged", "cascade"), ("aura_omni", "aura")):
+                    for pipeline, component in (("omniduplex_cascade_judged", "cascade"),):
                         fake = {
                             "omniduplex_native.api_profile": module("omniduplex_native.api_profile",
                                 prepare_profile=lambda *_:None,write_profile=lambda *_:None),
@@ -131,7 +131,7 @@ class LogsOnlyTests(unittest.TestCase):
                         self.assertFalse(record.span_id)
                         attrs={a.key:a.value.string_value for a in record.attributes}
                         events.add((attrs["omniduplex.component"],attrs["omniduplex.event"]))
-        for component in ("cascade","aura","asr","llm","tts"):
+        for component in ("cascade","asr","llm","tts"):
             self.assertTrue({(component,"runtime.started"),(component,"runtime.stopping"),
                              (component,"request.finished")} <= events)
         for component in otel_logs.STAGE_COMPONENTS:

@@ -72,8 +72,8 @@ elif args[0] == "stop" and os.environ.get("STOP_TEST_FAIL") == "stop":
         rows = [row("1", PROJECT + "-db-1", service="db"),
                 row("2", PROJECT + "-api-1", service="api"),
                 row("3", PROJECT + "-web-1", service="web"),
-                row("4", PROJECT + "-aura-bridge-1", service="aura-bridge"),
-                row("5", PROJECT + "-aura-host-1", service="aura-host"),
+                row("4", PROJECT + "-provider-resolver-host-1", service="provider-resolver-host"),
+                row("5", PROJECT + "-optional-sidecar-1", service="optional-sidecar"),
                 row("6", PROJECT + "-backup-1", service="backup"),
                 row("7", PROJECT + "-api-run-task", service="api", oneoff="True")]
         result, calls = self.invoke(rows, [row("8", RELAY, project="", oneoff="")])
