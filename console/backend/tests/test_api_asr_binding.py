@@ -258,7 +258,7 @@ def test_volcengine_streaming_app_options_are_signed_and_partial_is_forwarded(se
                 if LOCAL_ASR_PROOF in extra and ack_local[0]:
                     route=claims(extra[LOCAL_ASR_PROOF])
                     assert route["route"]=="local_asr"
-                    assert route["model_id"]=="Qwen/Qwen3-ASR-1.7B"
+                    assert route["model_id"]=="Qwen/Qwen3-ASR-0.6B"
                     session[LOCAL_ASR_ACK]=route["parameters"]
                 ws.send(json.dumps({"type":"session.updated","session":session}))
             elif event["type"]=="input_audio_buffer.append":

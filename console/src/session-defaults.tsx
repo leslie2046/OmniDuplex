@@ -121,14 +121,14 @@ function AsrParameters({profile,values,onApply}:{profile:Schema["ModelProfile"];
   </Row>)}</div><div className="appFormActions"><Button type="link" onClick={()=>setDraft({})}>恢复默认值</Button><Button type="primary" disabled={invalid} onClick={()=>onApply(draft)}>确定</Button></div></div>
 }
 
-function LocalTtsSettings({draft,service,onApply}:{draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
+function LocalTtsSettings({draft,service,onApply,supportsInstructions}:{supportsInstructions:boolean;draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
   const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??undefined)
   const [instruct,setInstruct]=useState(draft.defaults.tts_instruct??undefined)
   return <div className="appForm">
-    <LocalTtsFields speaker={speaker} instruct={instruct} inheritedSpeaker={service?.tts_speaker} inheritedInstruct={service?.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
+    <LocalTtsFields supportsInstructions={supportsInstructions} speaker={speaker} instruct={instruct} inheritedSpeaker={service?.tts_speaker} inheritedInstruct={service?.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
     <div className="appFormActions">
       <Button type="link" onClick={()=>{setSpeaker(undefined);setInstruct(undefined)}}>恢复默认值</Button>
-      <Button type="primary" onClick={()=>onApply({
+      <Button type="primary" disabled={!supportsInstructions&&!!instruct?.trim()} onClick={()=>onApply({
         ...draft.defaults,tts_speaker:speaker??null,
         tts_instruct:instruct?.trim()?instruct:null,
       })}>确定</Button>
@@ -173,7 +173,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
         <small>{current?modelName(current):localTTS}</small>
         {current?<TTSParameters key={id} model={current} values={draft.tts_parameters??{}}
           onApply={(values:TTSValues)=>apply({tts_parameters:values})}/>:
-          <LocalTtsSettings key="local" draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
+          <LocalTtsSettings key="local" supportsInstructions={(spec.profiles[app.model==="cascade"?"cascade_tts":"tts"]??spec.profiles.tts).parameters.includes("tts_instruct")} draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
       </div>
       return <Row key="tts" title={labels.tts} hint="TTS">
         <div className="cfgPick">

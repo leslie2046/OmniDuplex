@@ -215,7 +215,15 @@ def load_catalog(root: Path) -> ModelCatalog:
 
 @lru_cache
 def catalog() -> ModelCatalog:
-    return load_catalog(Path(__file__).with_name("providers"))
+    result = load_catalog(Path(__file__).with_name("providers"))
+    from .protocol import NATIVE_TTS_MODEL
+    from omniduplex_native.api_tts_profile import local_tts_supports_instructions
+    local = result.profiles["tts"].model_copy(deep=True)
+    if not local_tts_supports_instructions(NATIVE_TTS_MODEL):
+        local.parameters.remove("tts_instruct")
+        local.features = [feature for feature in local.features if feature != "风格提示"]
+    result.profiles["cascade_tts"] = local
+    return result
 
 
 def model_profile(preset, model_id, kind="llm", thinking=False):

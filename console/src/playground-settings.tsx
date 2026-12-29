@@ -42,8 +42,8 @@ export function turnPreview(view?: View,baseline?:Defaults,override?:TurnOverrid
 }
 const advancedKeys=['top_p','top_k','min_p','presence_penalty','repetition_penalty'] as const
 
-function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,localTTS,appTTS,semantic,textOnly,onApply,onCancel}:{cascade:boolean;rules:Partial<Record<Keys,Rule>>;baseline:Defaults;preferences?:View;
-  profile?:Schema['ModelProfile']|null;initial:PlaygroundOverrides;locked:boolean;tts?:TTSChoice;localTTS?:string;appTTS?:TTSValues;
+function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,localTTS,appTTS,supportsInstructions,semantic,textOnly,onApply,onCancel}:{cascade:boolean;rules:Partial<Record<Keys,Rule>>;baseline:Defaults;preferences?:View;
+  profile?:Schema['ModelProfile']|null;initial:PlaygroundOverrides;locked:boolean;tts?:TTSChoice;localTTS?:string;supportsInstructions:boolean;appTTS?:TTSValues;
   semantic:boolean;textOnly:boolean;
   onApply:(patch:PlaygroundOverrides)=>void;onCancel:()=>void}) {
   const generation=useRef<HTMLDetailsElement>(null)
@@ -153,9 +153,9 @@ function Editor({cascade,rules,baseline,preferences,profile,initial,locked,tts,l
     </details>
     <details className="pgSettingsSection"><summary>语音合成 <small>{tts?modelName(tts)+' · '+String(ttsDraft.voice??appTTS?.voice??tts.default_voice??'模型默认'):(localTTS??'本地 TTS')+' · '+(speaker??baseline.tts_speaker??'服务默认')}</small></summary>
       <div className="pgAdvancedBody">{tts?<TTSParameters key={ttsReset} model={tts} values={ttsDraft} inherited={appTTS} onDraft={changeTTS} groupAdvanced/>:
-      <LocalTtsFields speaker={speaker} instruct={instruct} inheritedSpeaker={baseline.tts_speaker} inheritedInstruct={baseline.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>}</div></details>
+      <LocalTtsFields supportsInstructions={supportsInstructions} speaker={speaker} instruct={instruct} inheritedSpeaker={baseline.tts_speaker} inheritedInstruct={baseline.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>}</div></details>
     {invalid&&<Alert type="error" message={invalid}/>}
-    <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复本弹窗默认</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid} onClick={apply}>应用</Button></div>
+    <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复本弹窗默认</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid||(!tts&&!supportsInstructions&&!!instruct?.trim())} onClick={apply}>应用</Button></div>
   </div>
 }
 
@@ -188,7 +188,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
     <Editor cascade={cascade} rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,turn:initial.turn,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
-      preferences={preferences} profile={profile} textOnly={textOnly} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
+      preferences={preferences} profile={profile} textOnly={textOnly} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} supportsInstructions={(catalog?.profiles[cascade?"cascade_tts":"tts"]??catalog?.profiles.tts)?.parameters.includes("tts_instruct")??true} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }
 

@@ -25,3 +25,33 @@ def configure(profile):
 
 def public_models():
     return dict(_current)
+
+
+
+def select_cascade_models(profile, environ):
+    """Apply explicit deployment selections before model advertisement/startup.
+
+    The same environment is passed to all distributed Native processes.
+    Other pipelines and all unrelated YAML fields remain unchanged.
+    """
+    if profile.get("pipeline") != "omniduplex_cascade_judged":
+        return False
+    asr_models = ("Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B")
+    tts_models = ("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
+    asr = environ.get("OMNI_LOCAL_ASR_MODEL", asr_models[0])
+    tts = environ.get("OMNI_LOCAL_TTS_MODEL", tts_models[0])
+    if asr not in asr_models or tts not in tts_models:
+        raise ValueError("Unsupported local Cascade model selection")
+    stages = profile.get("stages", [])
+    targets = {0: asr, 3: tts, 4: tts}
+    for stage_id in targets:
+        matches = [stage for stage in stages if stage.get("stage_id") == stage_id]
+        if len(matches) != 1 or matches[0].get("backend") == "api":
+            raise ValueError("Missing local Cascade stage")
+    changed = False
+    for stage in stages:
+        if stage.get("stage_id") in targets:
+            model = targets[stage["stage_id"]]
+            changed |= stage.get("model") != model
+            stage["model"] = model
+    return changed

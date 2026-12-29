@@ -49,7 +49,8 @@ class ModelContractTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 load_stream_models(root)
         self.assertTrue(local_asr_supported("Qwen/Qwen3-ASR-1.7B"))
-        self.assertFalse(local_asr_supported("Qwen/Qwen3-ASR-0.6B"))
+        self.assertTrue(local_asr_supported("Qwen/Qwen3-ASR-0.6B"))
+        self.assertFalse(local_asr_supported("Qwen/Qwen3-ASR-unknown"))
         self.assertEqual(local_asr_values({"temperature":0,"max_tokens":256}),{"temperature":0,"max_tokens":256})
         with self.assertRaises(ValueError):
             local_asr_values({"max_tokens":2049})

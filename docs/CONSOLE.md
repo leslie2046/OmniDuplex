@@ -25,7 +25,7 @@
 [已审核交互原型](design/console/cascade-defaults-review.html) 覆盖模型参数、会话、工具与监控。配置示例见 [.env.console.example](../.env.console.example)。同域已启用用户可读取这些应用配置，提示词只填写可公开给应用用户的内容。
 
 - `OD_SESSION_DEFAULTS` 为按服务模式分组的 JSON。配置空对象或省略的模式均沿用原生服务透传；只下发显式配置字段，不用 Console 参考默认值覆盖实际部署采样。页面未上报的模型参数保持未知，模型 Schema 推荐值仅用于编辑参考。应用覆盖值优先，允许客户端覆盖时客户端显式参数优先。关闭参数开关或在会话、工具页面恢复默认后保存，后续新会话继承服务配置。工具页只重置调用限制，保留 MCP 授权。未限制历史轮数时按上下文容量裁剪。API 模式按绑定模型过滤采样字段并限制到供应商范围。
-- 本地 ASR 和 Judge 的 Console 配置参考值分别由 `OD_ASR_DEFAULTS`、`OD_JUDGE_DEFAULTS` 提供。在 Console 和推理主机的 Compose 环境中同步设置相同 JSON，使用包含新启动逻辑的推理镜像并重建受影响容器。模型身份取自部署配置；当前 Head 未上报实际加载的采样参数，Console 配置参考值不代表其已生效。远程 ASR 由供应商执行；已确认的本地 Qwen3-ASR-1.7B 可按应用模型 Schema 配置温度和最大输出 Token，Judge 仍只读。
+- 本地 ASR 和 Judge 的 Console 配置参考值分别由 `OD_ASR_DEFAULTS`、`OD_JUDGE_DEFAULTS` 提供。在 Console 和推理主机的 Compose 环境中同步设置相同 JSON，使用包含新启动逻辑的推理镜像并重建受影响容器。模型身份取自部署配置；当前 Head 未上报实际加载的采样参数，Console 配置参考值不代表其已生效。远程 ASR 由供应商执行；声明支持的本地 Qwen3-ASR-0.6B/1.7B 可按应用模型 Schema 配置温度和最大输出 Token，Judge 仍只读。
 - 全级联服务下按真实端点配置实例，每个共享 Head 只配置一个采集器；独立端点分别配置。Stage 就绪状态不代替外部供应商的调用结果。
 
 ## 入口与页面
@@ -433,7 +433,7 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 模型配置、快速接入、创建／编辑应用和 Playground 的 API 模型标签统一用「模型供应商 / 模型名」；本地模型使用「本地ASR/型号」「本地LLM/型号」「本地TTS/型号」「本地Judge/型号」，非重复的仓库命名空间保留，不使用技术绑定 ID。本地型号来自实际启动的 Native Head 配置，不用仓库示例猜测。连接前读取当前身份域中与网关上游明确关联的 Node Agent（`gateway_upstream`）快照；多实例不一致、未配置监控或型号未知时明确显示型号未上报（旧历史仍为型号未记录），不显示假型号。API 绑定只展示已有目录名称，不用内部绑定 ID 替代。连接历史只使用该连接初次确认时保存的模型身份，旧会话未记录的型号不会回填，当时已记录的旧型号仍可查看。需升级 Native、Node Agent 和 Console；无需新增数据库迁移。
 
-应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可绑定已授权的 LLM、ASR 和 TTS。本地模型由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，每个可选推理参数使用统一的覆盖开关：关闭即移除应用覆盖并沿用服务/模型默认值，开启后才可编辑实际值（布尔与枚举为下拉、数值为滑块及数值输入，文本为输入框；无合法有限范围的数值保留输入框）。明确设置 false 与未设置不同。Playground 对现有允许临时覆盖的参数同理，不扩大原授权。参见[已审核统一参数原型](design/console/model-parameter-overrides-approved.html)。切换模型后清空该阶段不适用的参数覆盖。ASR 参数按实际模型 YAML 动态设置：火山引擎流式模型及已确认的本地 Qwen3-ASR-1.7B 可配置对应字段；无支持字段的模型如实显示。流式模型名称旁显示 STREAM-ASR，Playground 在同一用户气泡持续更新临时文本，最终结果才进入历史。详见 [API ASR](API_ASR.md)。工具只配置授权、调用轮数和结果等待时间。 [托管 API TTS 配置](API_TTS.md)
+应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可绑定已授权的 LLM、ASR 和 TTS。本地模型由服务指定，Judge 仅查看。本地 Cascade ASR/TTS 默认 0.6B，部署可独立选择 1.7B（见 [部署指南](DEPLOYMENT.md)）；0.6B TTS 不支持风格提示词。已有风格覆盖须手动清除或保留 1.7B，不自动删除。模型配置通过右侧图标打开参数，每个可选推理参数使用统一的覆盖开关：关闭即移除应用覆盖并沿用服务/模型默认值，开启后才可编辑实际值（布尔与枚举为下拉、数值为滑块及数值输入，文本为输入框；无合法有限范围的数值保留输入框）。明确设置 false 与未设置不同。Playground 对现有允许临时覆盖的参数同理，不扩大原授权。参见[已审核统一参数原型](design/console/model-parameter-overrides-approved.html)。切换模型后清空该阶段不适用的参数覆盖。ASR 参数按实际模型 YAML 动态设置：火山引擎流式模型及声明支持的本地 Qwen3-ASR-0.6B/1.7B 可配置对应字段；无支持字段的模型如实显示。流式模型名称旁显示 STREAM-ASR，Playground 在同一用户气泡持续更新临时文本，最终结果才进入历史。详见 [API ASR](API_ASR.md)。工具只配置授权、调用轮数和结果等待时间。 [托管 API TTS 配置](API_TTS.md)
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
 

@@ -16,12 +16,13 @@ def streaming_model(preset, model):
     return preset is not None and is_stream_model(model, preset)
 
 def local_asr_model():
-    # Existing wire contract has one immutable local ASR model identity. Do
-    # not guess which model is loaded if a future declaration lists several.
-    models = local_asr_profile()[0]
-    if len(models) != 1:
-        raise ValueError("ambiguous local ASR model")
-    return models[0]
+    # The Gateway's internal Cascade model identity is fixed by the deployed
+    # protocol, not inferred from order in the catalog or client fields.
+    # Keep older known model declarations for strict recognition by Native.
+    from .protocol import NATIVE_MODEL
+    if NATIVE_MODEL not in local_asr_profile()[0]:
+        raise ValueError("undeclared local ASR model")
+    return NATIVE_MODEL
 
 def validated_local_asr(values):
     return local_asr_values(values)

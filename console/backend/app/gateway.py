@@ -346,6 +346,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             attach_tts(event, grant.tts_binding, key, values)
         elif overrides is not None:
             raise ValueError("api_tts_binding_required")
+        elif grant.model == "cascade":
+            from .protocol import validate_local_tts_style
+            validate_local_tts_style(extra.get("tts_instruct"))
     tool_io = ToolIOWriter(engine, cfg, grant.id) if cfg.mcp_executor_enabled else None
     if tool_io is not None and hot.enabled:tool_io.hotpath=hot
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue, tool_io.observe) if tool_io else None

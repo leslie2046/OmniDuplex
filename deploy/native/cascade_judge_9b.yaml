@@ -34,7 +34,7 @@ stages:
     max_model_len: 4096
     max_num_batched_tokens: 4096
     devices: "0"
-    model: Qwen/Qwen3-ASR-1.7B
+    model: Qwen/Qwen3-ASR-0.6B
     default_sampling_params:
       temperature: 0.0
       top_p: 1.0
@@ -117,7 +117,7 @@ stages:
     output_connectors:
       to_stage_4: connector_of_shared_memory
     # CustomVoice IDs are listed under native_qwen3_tts in the TTS provider catalog.
-    model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    model: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
     # model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
     default_sampling_params:
       temperature: 0.9
@@ -143,7 +143,7 @@ stages:
     devices: "0"
     input_connectors:
       from_stage_3: connector_of_shared_memory
-    model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    model: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
     # model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
     default_sampling_params:
       temperature: 0.0

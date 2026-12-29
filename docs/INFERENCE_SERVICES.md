@@ -4,7 +4,7 @@
 
 | 服务 | 服务标识（非全部可走网关） | 部署模式 | 原生上游 model |
 | --- | --- | --- | --- |
-| 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade` | `Qwen/Qwen3-ASR-1.7B` |
+| 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade` | `Qwen/Qwen3-ASR-0.6B` |
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
 | AURA 2 | `aura` | `aura` 独立 Stage | `aurateam/AURA_2` |
 

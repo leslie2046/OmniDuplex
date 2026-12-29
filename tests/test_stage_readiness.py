@@ -72,3 +72,32 @@ class ReadinessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class LocalModelSelectionTest(unittest.TestCase):
+    def test_select_both_sizes_and_preserve_other_pipeline_stages(self):
+        from copy import deepcopy
+        from pathlib import Path
+        import yaml
+        from omniduplex_native.local_models import select_cascade_models
+        source = yaml.safe_load((Path(__file__).resolve().parents[1] / "deploy/native/cascade_judge_9b.yaml").read_text())
+        for asr_size in ("0.6B", "1.7B"):
+            for tts_size in ("0.6B", "1.7B"):
+                profile = deepcopy(source)
+                asr = f"Qwen/Qwen3-ASR-{asr_size}"
+                tts = f"Qwen/Qwen3-TTS-12Hz-{tts_size}-CustomVoice"
+                select_cascade_models(profile, {"OMNI_LOCAL_ASR_MODEL": asr, "OMNI_LOCAL_TTS_MODEL": tts})
+                configure(profile)
+                current = public_models()
+                self.assertEqual(current["asr"], asr)
+                self.assertEqual(current["tts"], tts)
+                self.assertEqual(current["codec"], tts)
+                self.assertEqual(profile["stages"][1:3], source["stages"][1:3])
+        profile = deepcopy(source)
+        self.assertFalse(select_cascade_models(profile, {}))
+        with self.assertRaises(ValueError):
+            select_cascade_models(profile, {"OMNI_LOCAL_TTS_MODEL": ""})
+        aura = {"pipeline": "aura_omni"}
+        self.assertFalse(select_cascade_models(aura, {"OMNI_LOCAL_TTS_MODEL": "invalid"}))
+        self.assertEqual(aura, {"pipeline": "aura_omni"})

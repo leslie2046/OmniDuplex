@@ -18,7 +18,20 @@ OMNI_TALKER_STAGE_ID=3
 OMNI_CODEC_STAGE_ID=4
 OMNI_API_TTS_STAGE_ID=5
 API_LLM=0
-OMNI_STAGE_MODEL=Qwen/Qwen3-ASR-1.7B
+# Never source the environment file as executable shell. Exact model coordinates only.
+local_model_setting() {
+  key=$1; fallback=$2
+  line=$(grep "^$key=" .env.pipeline || true)
+  if [ -n "$line" ]; then printf '%s' "${line#*=}"; else printf '%s' "$fallback"; fi
+}
+OMNI_LOCAL_ASR_MODEL=${OMNI_LOCAL_ASR_MODEL-$(local_model_setting OMNI_LOCAL_ASR_MODEL Qwen/Qwen3-ASR-0.6B)}
+OMNI_LOCAL_TTS_MODEL=${OMNI_LOCAL_TTS_MODEL-$(local_model_setting OMNI_LOCAL_TTS_MODEL Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)}
+if [ "$OMNI_STAGE_PROFILE" != aura ]; then
+  case "$OMNI_LOCAL_ASR_MODEL" in Qwen/Qwen3-ASR-0.6B|Qwen/Qwen3-ASR-1.7B) ;; *) echo "Unsupported OMNI_LOCAL_ASR_MODEL" >&2; exit 2 ;; esac
+  case "$OMNI_LOCAL_TTS_MODEL" in Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice|Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) ;; *) echo "Unsupported OMNI_LOCAL_TTS_MODEL" >&2; exit 2 ;; esac
+fi
+export OMNI_LOCAL_ASR_MODEL OMNI_LOCAL_TTS_MODEL
+OMNI_STAGE_MODEL=$OMNI_LOCAL_ASR_MODEL
 if [ "$OMNI_STAGE_PROFILE" = aura ]; then
   OMNI_STAGE_MODEL=aurateam/AURA_2
   OMNI_LLM_STAGE_ID=1
@@ -109,6 +122,14 @@ check_head_generation() {
   fi
   if head_running; then
     current_head=$(compose ps -q head)
+    if [ "$OMNI_STAGE_PROFILE" != aura ]; then
+      actual_asr_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-asr-model" }}' "$current_head")
+      actual_tts_model=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.local-tts-model" }}' "$current_head")
+      if [ "$actual_asr_model" != "$OMNI_LOCAL_ASR_MODEL" ] || [ "$actual_tts_model" != "$OMNI_LOCAL_TTS_MODEL" ]; then
+        echo 'Local speech model selection changed. Drain and stop/start the complete cascade.' >&2
+        exit 2
+      fi
+    fi
     actual_tts=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-tts" }}' "$current_head")
     case "$actual_tts" in ""|"<no value>") actual_tts=0 ;; esac
     if [ "$actual_tts" != "$OMNI_TTS_API_ENABLED" ]; then

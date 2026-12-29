@@ -418,7 +418,11 @@ class LocalSampling(TestCase):
                         {"secret":"forbidden"},{}):
             with self.assertRaises(ValueError):
                 local.verify(self.token(options),"k"*32,local.MODEL)
-        for supplied, model in ((token,"other"),(self.token(value, route="api"),local.MODEL),
+        older = "Qwen/Qwen3-ASR-1.7B"
+        self.assertEqual(local.verify(self.token(value, model_id=older),"k"*32,older),value)
+        # Both declared checkpoints are supported but an exact identity
+        # mismatch remains a rejection; never reuse an old model proof.
+        for supplied, model in ((token,older),(token,"other"),(self.token(value, route="api"),local.MODEL),
                                 (token+"x",local.MODEL)):
             with self.assertRaises(ValueError):
                 local.verify(supplied,"k"*32,model)

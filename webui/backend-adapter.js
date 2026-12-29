@@ -2,7 +2,7 @@ import {nativeModalities,nativeTurnPolicy,nativeInstructions} from "./native-ses
 import {nativeToolInstructions} from "./native-tool-mode.js?v=multi1";
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
- nativecascade:{model:"Qwen/Qwen3-ASR-1.7B",label:"Cascade · Native experimental",name:"Cascade",path:"/v1/realtime"},
+ nativecascade:{model:"Qwen/Qwen3-ASR-0.6B",label:"Cascade · Native experimental",name:"Cascade",path:"/v1/realtime"},
  pipecat:{model:"pipecat-cascade",label:"Pipecat · Cascade",name:"Pipecat",path:"/cascade/v1/realtime"},
  minicpm:{model:"openbmb/MiniCPM-o-4_5",label:"MiniCPM-o 4.5 · Native Duplex",name:"MiniCPM",path:"/e2e/v1/realtime"},
 };
