@@ -16,6 +16,12 @@ on:
       - 'tests/test_stage_control.py'
       - 'tests/test_wait_head_http.py'
       - 'tests/test-stages.sh'
+      - 'tests/test-nginx-configs.sh'
+      - 'deploy/native/nginx*.conf*'
+      - 'deploy/nginx-pipecat.conf'
+      - 'docker-compose.stages.yml'
+      - 'docker-compose.unified.yml'
+      - 'docker-compose.pipecat.yml'
       - 'tests/test_build_all.py'
       - 'tests/test_host_lifecycle.py'
       - '.github/ci/**'
@@ -50,6 +56,7 @@ jobs:
           python -m unittest discover -s tests -p test_build_all.py -v
           python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh
+          sh tests/test-nginx-configs.sh
           for s in scripts/*.sh; do sh -n "$s"; done
       - if: steps.scope.outputs.run_agent != 'false'
         run: |

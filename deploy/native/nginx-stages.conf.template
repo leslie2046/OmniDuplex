@@ -8,10 +8,7 @@ server {
   location = /native-profile.json {
     default_type application/json;
     add_header Cache-Control no-store;
-    if ("${OMNI_STAGE_PROFILE}" = cascade_judge_9b) {
-      return 200 '{"backend":"nativecascade","model":"${OMNI_STAGE_MODEL}","tts_model":"${OMNI_LOCAL_TTS_MODEL}","judge":true}';
-    }
-    alias /etc/nginx/native-profile.json;
+    return 200 '{"backend":"nativecascade","model":"${OMNI_STAGE_MODEL}","tts_model":"${OMNI_LOCAL_TTS_MODEL}","judge":true}';
   }
   location / { try_files $uri $uri/ /index.html; }
   location ~ ^/(e2e/)?v1/realtime$ {
