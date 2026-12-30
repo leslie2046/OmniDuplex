@@ -665,8 +665,16 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             except (ValueError, RecursionError, TimeoutError):
                 return "invalid_frame", 1008
 
+    def observe_stage_io(snapshots):
+        nonlocal stage_io
+        if snapshots and stage_io_requested and route_update_sent and route_ready.is_set():
+            if stage_io is None:
+                stage_io = StageIOWriter(engine, cfg, grant.id, trace.collector.ref)
+                if hot.enabled:stage_io.hotpath=hot
+            hot.call("stage_io_observe",stage_io.observe,snapshots)
+
     async def download():
-        nonlocal initial_parameters, stage_io
+        nonlocal initial_parameters
         async for raw in upstream:
             received_tick = monotonic()
             if not isinstance(raw, str):
@@ -684,15 +692,28 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     if projected is not None:
                         await hot.wait("client_send", socket.send_json(projected))
                 continue
+            if event["type"] == SEMANTIC_PREFLIGHT_EVENT:
+                # DuplexRawEvent wraps the private metadata in "event".
+                # Never forward the envelope to public, guard or MCP paths.
+                private = event.get("event")
+                if not isinstance(private, dict) or not semantic_ready.is_set() or not route_ready.is_set():
+                    continue
+                typed = "text_outcome" in private
+                if not (semantic_requested or (typed and policy.text_policy == SEMANTIC_APP_POLICY)):
+                    continue
+                snapshots = hot.call("download_private_extract",extract_private,private)
+                accepted = hot.call("trace_observe",trace.observe,event,received_tick)
+                if snapshots and accepted:
+                    observe_stage_io([s for s in snapshots if isinstance(s, dict)
+                                      and isinstance(s.get("request_ref"), str) and isinstance(s.get("stage_id"), str)
+                                      and (s["request_ref"], s["stage_id"]) in accepted])
+                if typed:
+                    await send_metrics()
+                continue
             # Remove private content before guard, MCP, public projections, and
             # the ordinary performance observer. Never trust a client copy.
             if hot.call("download_private_check",has_private,event):
-                snapshots = hot.call("download_private_extract",extract_private,event)
-                if snapshots and stage_io_requested and route_update_sent and route_ready.is_set():
-                    if stage_io is None:
-                        stage_io = StageIOWriter(engine, cfg, grant.id, trace.collector.ref)
-                        if hot.enabled:stage_io.hotpath=hot
-                    hot.call("stage_io_observe",stage_io.observe,snapshots)
+                observe_stage_io(hot.call("download_private_extract",extract_private,event))
                 raw = hot.call("download_json_encode",json.dumps,event,allow_nan=False,separators=(",", ":"))
             if event["type"] == "omniduplex.stage_io":
                 continue  # Reject the unnegotiated standalone event form.
@@ -720,12 +741,6 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
-                    hot.call("trace_observe",trace.observe,event,received_tick)
-                continue
-            if event["type"] == SEMANTIC_PREFLIGHT_EVENT:
-                # Never expose private timing to SDK, browser or MCP. Accept
-                # only on the acknowledged semantic-interrupt route.
-                if semantic_requested and semantic_ready.is_set() and route_ready.is_set():
                     hot.call("trace_observe",trace.observe,event,received_tick)
                 continue
             if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding or local_asr_values):

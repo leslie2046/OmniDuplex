@@ -20,7 +20,7 @@ export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_toke
 export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
 
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;startedAt?:number;endedAt?:number;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
-export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages'];ignoredNative?:{sessionId:string;requestRef:string}}
+export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages'];ignoredNative?:{sessionId:string;requestRef:string;offset?:number}}
 export type PacketTiming={textAt?:number;audioAt?:number}
 export type GatewayLatency={ttft_ms:number|null;ttfa_ms:number|null}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
@@ -474,7 +474,7 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,state?:string,next_seq?:number,committed?:boolean,response?:{id:string,status:string,metadata?:{source?:string;request_id?:string},status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_speech?:string,omniduplex_semantic_interrupt?:boolean,model?:string,modalities?:string[],input_audio_format?:string,output_audio_format?:string,turn_detection?:unknown,overlap_policy?:string,playback_commit_policy?:string},reason?:string,metadata?:{input_item_id?:string,response_id?:string,ignored_input_item_ids?:unknown},
-    segment_id?:string,duration_ms?:number,input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    segment_id?:string,duration_ms?:number,input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;preflight_offset_ms?:number;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{item_id?:string;committed_ms?:number;semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string;request_id?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     const task=this.speech
     if(type===reasoningDelta||type===reasoningDone){
@@ -672,7 +672,7 @@ export class Call {
     if(type==='console.performance.ignored') {
       const ref=e.native_request?.request_ref,input=realtimeId(e.input_item_id)
       if(input&&typeof e.session_id==='string'&&typeof ref==='string'&&/^[a-f0-9]{64}$/.test(ref)&&e.native_request?.stages&&typeof e.native_request.stages==='object')
-        this.events.inputTiming?.(input,{ignored:e.native_request.stages,ignoredNative:{sessionId:e.session_id,requestRef:ref}})
+        this.events.inputTiming?.(input,{ignored:e.native_request.stages,ignoredNative:{sessionId:e.session_id,requestRef:ref,offset:e.native_request.preflight_offset_ms}})
       return
     }
     if(type==='console.performance.first_packet') {

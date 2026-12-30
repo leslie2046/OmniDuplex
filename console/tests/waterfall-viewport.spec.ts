@@ -8,6 +8,8 @@ test('瀑布图刻度数与宽度相关，精确线性坐标、窗口裁剪不�
   const full=fullWindow(observedEnd(raw))
   expect(position(1237.4,full)).toBeCloseTo(1237.4/14100*100,8)
   expect(axisTicks(full,600,true).length).toBeLessThanOrEqual(7)
+  expect(axisTicks(fullWindow(478.6),434,true)).toEqual([0,100,200,300,478.6])
+  expect(axisTicks(fullWindow(478.6),160,true)).toEqual([0,478.6])
   expect(axisTicks(full,120,true)).toEqual([0,14100])
   expect(axisTicks(fullWindow(15433.6),156,true)).toEqual([0,15433.6])
   expect(axisTicks(fullWindow(86400000),80,true).length).toBeLessThanOrEqual(4)
@@ -54,7 +56,7 @@ for(const viewport of [{width:1440,height:920},{width:390,height:844},{width:320
             send({type:'response.output_text.delta',response_id:id,delta:'瀑布数值演示'})
             send({type:'response.done',response:{id,status:'completed'}})
             send({type:'console.performance.response',playback_response_id:id,trace:{id:'trace-'+id,status:'completed',
-              stages:{},trace_detail:{native_requests:[{request_ref:id,stages:{
+              stages:{},trace_detail:{gateway:{input_ms:0,response_created_ms:0},native_requests:[{request_ref:id,stages:{
                 '1':obs(1200,1237,1255),'2':obs(1270,1503,6980),'5':obs(1536,5270,13840.27),
                 '9':{omni_observed_submit_ms:13000*scale,omni_observed_first_ms:14000*scale,omni_observed_last_ms:14200*scale},
                 '10':{omni_observed_submit_ms:200*scale},
@@ -95,7 +97,7 @@ for(const viewport of [{width:1440,height:920},{width:390,height:844},{width:320
       if(mobile)await stage(5).tap()
       else {await stage(2).focus();await page.keyboard.press('ArrowDown');await expect(stage(5)).toBeFocused()}
       await expect(detail).toContainText('API 语音合成')
-      await expect(detail.locator('dd')).toHaveText(['1.536 s','5.27 s','13.84027 s','12.30427 s'])
+      await expect(detail.locator('dd')).toHaveText(['≈1.536 s','≈5.27 s','≈13.84027 s','12.30427 s'])
       const synthesis=stage(5).locator('code')
       await expect(synthesis.first()).toHaveText('3.734 s')
       await expect(synthesis.first()).toHaveAttribute('title','3.734 s')
@@ -132,7 +134,7 @@ for(const viewport of [{width:1440,height:920},{width:390,height:844},{width:320
       await expect(window).toContainText('0 ms 至 14.2 s')
       await stage(10).click()
       await expect(zoom).toBeDisabled()
-      await expect(detail.locator('dd')).toHaveText(['200 ms','—','—','—'])
+      await expect(detail.locator('dd')).toHaveText(['≈200 ms','—','—','—'])
       await stage(1).click()
       await zoom.click()
       await expect(window).toContainText('1.189 s 至 1.266 s')

@@ -1,6 +1,7 @@
 from contextlib import ExitStack
 import json
 from threading import Thread
+from time import monotonic, sleep
 
 import pytest
 from fastapi import WebSocketDisconnect
@@ -9,6 +10,7 @@ from websockets.sync.server import serve
 
 from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD
 from app.main import create_app
+from app.performance import Collector
 from app.playground_modes import NATIVE_CAPABLE, OPEN_ACK, START
 from app.protocol import LLM_ACK_FIELD, SEMANTIC_INTERRUPT, native_event
 from app.session_defaults import SessionPolicy
@@ -27,6 +29,7 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
     supported = [True]
 
     def head(ws):
+        current = None
         for raw in ws:
             event = json.loads(raw)
             received.append(event)
@@ -43,7 +46,29 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                 if extras.get(SEMANTIC_INTERRUPT) and supported[0]:
                     session[SEMANTIC_INTERRUPT] = True
                 ws.send(json.dumps({"type": "session.updated", "session": session}))
+            elif event["type"] == "conversation.item.create":
+                current = event["item"]["id"]
+                ws.send(json.dumps(event))
             elif event["type"] == "response.create":
+                reply = current == "question"
+                probe_ref = ("d" if reply else "b") * 64
+                ws.send(json.dumps({"type":"duplex.omniduplex.semantic_preflight.observed", "event":{
+                    "type":"omniduplex.semantic_preflight.observed", "input_item_id":current,
+                    "text_outcome":"reply" if reply else "ignore",
+                    "metadata":{"vllm_omni":{"omniduplex_stage_io":[
+                        {"request_ref":ref, "stage_id":"1", "status":"recorded",
+                         "fields":[{"label":"输入","value":"private judge input"}]} for ref in (probe_ref, "c"*64)
+                    ]}},
+                    "requests":[{"request_ref":probe_ref, "stages":{"1":{"omni_observed_submit_ms":0,
+                        "omni_observed_finish_ms":0.1}}, "submit_age_ms":0.1}]}}))
+                if reply:
+                    ws.send(json.dumps({"type":"response.created", "response":{"id":"answer"}}))
+                    ws.send(json.dumps({"type":"response.output_text.delta", "response_id":"answer", "delta":"你好",
+                        "metadata":{"vllm_omni":{"omniduplex_input_item_id":current,
+                            "omniduplex_request_trace":{"request_ref":"a"*64,"stages":{"2":{
+                                "omni_observed_submit_ms":0,"omni_observed_finish_ms":1}}}}}}))
+                    ws.send(json.dumps({"type":"response.done","response":{"id":"answer","status":"completed"}}))
+                    continue
                 ws.send(json.dumps({"type":"overlap.decision", "policy":"listen_only", "reason":"text_listen",
                                     "metadata":{"input_item_id":"typed", "policy":"listen_only"}}))
             else:
@@ -173,7 +198,7 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             assert ws.receive_json()["session"][SEMANTIC_INTERRUPT] is True
 
         for mode in ("voice", "text"):
-            with proxy.websocket_connect("/v1/realtime", headers=browser()) as ws:
+            with proxy.websocket_connect("/v1/realtime?protocol=od-v2&diagnostics=performance", headers=browser()) as ws:
                 session = {**OPEN["session"], "extra_body": {START: {"id":PG_ID, "input":mode,"audio":True}}}
                 if mode == "text":
                     session["turn_detection"] = None
@@ -184,6 +209,46 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
                 if mode == "text":
                     assert ack["session"]["text_overlap_policy"] == APP_POLICY
                     assert received[-1]["session"]["turn_detection"] is None
+                    ws.send_json({"type":"conversation.item.create", "item":{"type":"message", "role":"user",
+                                  "id":"typed", "content":[{"type":"input_text", "text":"嗯"}]}})
+                    assert ws.receive_json()["item"]["id"] == "typed"
+                    ws.send_json({"type":"response.create"})
+                    ignored = ws.receive_json()
+                    assert ignored["type"] == "console.performance.ignored"
+                    assert ignored["input_item_id"] == "typed"
+                    assert ignored["native_request"]["stages"]["1"]["omni_observed_finish_ms"] == 0.1
+                    assert ignored["native_request"]["preflight_offset_ms"] >= 0
+                    assert "b"*64 not in str(ignored) and "private judge input" not in str(ignored)
+                    assert ws.receive_json()["reason"] == "text_listen"
+                    ws.send_json({"type":"conversation.item.create", "item":{"type":"message", "role":"user",
+                                  "id":"question", "content":[{"type":"input_text", "text":"你好"}]}})
+                    assert ws.receive_json()["item"]["id"] == "question"
+                    ws.send_json({"type":"response.create"})
+                    assert ws.receive_json()["type"] == "response.created"
+                    assert ws.receive_json()["type"] == "response.output_text.delta"
+                    first = ws.receive_json()
+                    assert first["type"] == "console.performance.first_packet"
+                    assert ws.receive_json()["type"] == "response.done"
+                    result = ws.receive_json()
+                    assert result["type"] == "console.performance.response"
+                    assert result["trace"]["ttft_ms"] == first["ttft_ms"]
+                    judge, generation = result["trace"]["trace_detail"]["native_requests"]
+                    assert list(judge["stages"]) == ["1"] and list(generation["stages"]) == ["2"]
+                    assert judge["request_ref"] != ignored["native_request"]["request_ref"]
+                    assert "private judge input" not in str(result)
+
+        sid = ignored["session_id"]
+        ref = ignored["native_request"]["request_ref"]
+        other = Collector(sid, lambda _:None).ref("native_request", "c"*64)
+        # The separate encrypted Stage writer flushes asynchronously.
+        deadline = monotonic() + 5
+        while True:
+            detail = client.get(f"/api/me/sessions/{sid}/stage-io/{ref}/1").json()
+            if detail["status"] != "unavailable" or monotonic() >= deadline:
+                break
+            sleep(.05)
+        assert detail["fields"] == [{"label":"输入","value":"private judge input","truncated":False}]
+        assert client.get(f"/api/me/sessions/{sid}/stage-io/{other}/1").json()["status"] == "unavailable"
 
         with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
             ws.send_json({**OPEN,"session":{"modalities":["text"],"turn_detection":None}})

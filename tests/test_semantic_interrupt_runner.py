@@ -209,6 +209,43 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         await text.release()
         self.runner._start_response_from_committed_audio.assert_awaited_once()
 
+    async def test_text_confirmed_submit_without_completion_is_not_a_full_duration(self):
+        text = self.text_fixture("semantic_interrupt")
+        async def acknowledge(op):
+            return op.context
+        self.stage.submit.side_effect = acknowledge
+        with (patch("omniduplex_native.semantic_interrupt_text.DEADLINE_S", 0.05),
+              self.assertLogs("vllm.omniduplex.semantic_interrupt_text", "WARNING")):
+            await text.accept(self.create)
+            _, data = await asyncio.wait_for(self.ready.get(), 2)
+            await text.decide(**data)
+        [event] = self.preflight_events
+        self.assertEqual(event["text_outcome"], "fallback")
+        self.assertEqual(event["requests"][0]["stages"], {"1":{"omni_observed_submit_ms":0}})
+        self.assertEqual(self.events[-1]["reason"], "text_fallback")
+        self.assertEqual(self.session.active_response_id, "resp-old")
+
+    async def test_text_capture_has_same_request_ref_and_is_opt_in(self):
+        from omniduplex_native.stage_io import ENABLED, PROMPT_FIELDS, WIRE, fields
+        text = self.text_fixture("semantic_interrupt")
+        self.session.runtime_config[ENABLED] = True
+        self.runner.plugin.semantic_judge_prompt = Mock(return_value={PROMPT_FIELDS:fields(("输入", "测试"))})
+        async def submit(op):
+            c = op.context
+            self.bridge.offer_output(c.request_id, stage_id=1, fence=c.fence, finished=True, output="NO")
+            return c
+        self.stage.submit.side_effect = submit
+        self.assertTrue(await text.accept(self.create))
+        _, data = await asyncio.wait_for(self.ready.get(), 2)
+        await text.decide(**data)
+        self.assertTrue(self.runner.plugin.semantic_judge_prompt.call_args.kwargs["capture"])
+        [event] = self.preflight_events
+        [io] = event["metadata"]["vllm_omni"][WIRE]
+        self.assertEqual(io["request_ref"], event["requests"][0]["request_ref"])
+        self.assertEqual(io["stage_id"], "1")
+        self.assertEqual(io["fields"], fields(("输入", "测试"), ("输出 · 判定结果", "NO")))
+        self.assertNotIn("测试", str(event["requests"]))
+
     async def judge_text(self, reply, *, stale=False, idle=False, drained=False, expired=False, response_changed=False, probe_expired=False):
         text = self.text_fixture("semantic_interrupt")
         if idle:
@@ -249,6 +286,18 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         else:
             await text.decide(**data)
         self.assertFalse(text.ports)
+        if stale or response_changed:
+            self.assertEqual(self.preflight_events, [])
+        else:
+            [event] = self.preflight_events
+            self.assertEqual(event["input_item_id"], "typed")
+            self.assertEqual(event["text_outcome"], "fallback" if expired or reply not in ("YES", "NO")
+                             else "reply" if reply == "YES" else "ignore")
+            [request] = event["requests"]
+            self.assertEqual(list(request["stages"]), ["1"])
+            self.assertGreaterEqual(request["submit_age_ms"], request["stages"]["1"]["omni_observed_finish_ms"])
+            self.assertNotIn("下一问", str(event))
+            self.assertNotIn("metadata", event)
         late = "old.r.auxiliary-semantic-text-" + uuid4().hex
         self.assertTrue(self.bridge.offer_error(late))
         self.assertFalse(self.bridge.offer_error("ordinary-response"))

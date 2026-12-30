@@ -187,7 +187,8 @@
   .turnStats { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .turnStats div:nth-child(odd) { padding:0;border:0 }
   .turnStats dd { font-size:var(--od-heading) }
-  .turnTimingRow { gap:var(--od-space-1);padding-inline:var(--od-space-1);grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) minmax(0,.75fr);min-height:var(--od-hit) }
+  .turnTimingRow { gap:var(--od-space-1);padding-inline:var(--od-space-1);grid-template-columns:minmax(0,1.23fr) minmax(0,2fr) minmax(0,.96fr);min-height:var(--od-hit) }
+  .turnTimingRow>code { font-family:inherit }
   .turnTimingRow>:nth-child(3) { display:none }
   .turnTimingItem>span { display:block }
   .turnTimingItem>span svg { vertical-align:middle }

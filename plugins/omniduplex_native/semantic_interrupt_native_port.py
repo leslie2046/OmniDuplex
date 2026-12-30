@@ -76,6 +76,7 @@ class NativeSemanticProbeStages:
         self.waiting: dict[str, Awaited] = {}
         self.clock = clock
         self.observations: list[dict] = []
+        self._starts: list[float] = []
         self.stage_io_observations: list[dict] = []
 
     def offer_output(self, request_id: str, *, stage_id: int, fence: object,
@@ -125,10 +126,20 @@ class NativeSemanticProbeStages:
         if api:
             row.update(omni_api_asr_completed=True, omni_api_asr_total_ms=elapsed,
                        omni_observed_first_ms=elapsed, omni_observed_last_ms=elapsed)
+        self._record(request_id, stage_id, started, row)
+
+    def _record(self, request_id, stage_id, started, row):
         snapshot = request_trace_snapshot({"data_plane_request_id": request_id,
                                            "stage_metrics": {str(stage_id): row}})
         if snapshot is not None and len(self.observations) < 2:
             self.observations.append(snapshot)
+            self._starts.append(started)
+
+    def timed_requests(self):
+        # Relative ages only. The Head and Gateway do not share a clock.
+        now = self.clock()
+        return [{**snapshot, "submit_age_ms": (now - started) * 1000}
+                for snapshot, started in zip(self.observations, self._starts, strict=True)]
 
     def _observe_io(self, request_id, stage_id, prompt, output):
         try:
@@ -183,7 +194,14 @@ class NativeSemanticProbeStages:
             )
             if submitted.request_id != request_id or submitted.stage_id != stage_id:
                 raise RuntimeError("semantic_probe_stage_mismatch")
-            result = await slot.done
+            try:
+                result = await slot.done
+            except (asyncio.CancelledError, Exception):
+                # The Stage acknowledged submission. Preserve that fact, but
+                # never turn a timeout or error into a completion timestamp.
+                if observe and self._is_current(probe):
+                    self._record(request_id, stage_id, slot.submitted_at, {"omni_observed_submit_ms": 0.0})
+                raise
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
             if observe:

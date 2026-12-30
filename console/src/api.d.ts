@@ -3455,6 +3455,8 @@ export interface components {
         };
         /** NativeRequestTrace */
         NativeRequestTrace: {
+            /** Preflight Offset Ms */
+            preflight_offset_ms?: number | null;
             /** Request Ref */
             request_ref: string;
             /** Stages */

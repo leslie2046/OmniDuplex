@@ -38,6 +38,7 @@ class StageMetadata(BaseModel):
 
 class NativeRequestTrace(StageMetadata):
     request_ref: str
+    preflight_offset_ms: float | None = None
 
 
 class SpeechTiming(BaseModel):

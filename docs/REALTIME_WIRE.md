@@ -148,6 +148,8 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 
 被动重叠治理验收：在已更新 Native Head 的专用测试 App 选择播放期间聆听，等待一段语音回复期间保持静音，再开口并完成会话，导出 Playground Realtime 事件。同一响应/输入/gate 上下文内连续 `drop / silence_or_noise` 或已知无关联 `listen / policy_listen_only` 仅首条及状态变化通知，不依赖逐帧累计时长；身份、配置、语音边缘、播放 gate、终态变化后首条保留。`semantic_interrupt_restore`、text_*、真正打断、未知形状、明确归属判定以及播放 ACK 不合并。
 
+性能订阅中，`console.performance.response` 的 `trace.trace_detail.native_requests[]` 和 `console.performance.ignored` 的 `native_request` 可带 `preflight_offset_ms`。该值是辅助请求提交相对网关收到本轮输入（最终转写或文字提交）的估算偏移，单位毫秒，允许负值。缺失时不能推断同步。请求内各 Stage 仍使用原生请求自己的计时。网关只关联相同会话与明确输入的观测，忽略重复或冲突的归属，预判不参与生成 Token 统计。文字 RJ 判定无需回复时，订阅性能的浏览器可按 `input_item_id` 匹配判定耗时，回复行为仍由 `overlap.decision` 表达。
+
 音频和音频字幕增量：Gateway 在服务端观察完整 Native 事件后，仅对 `response.output_audio.delta` 与 `response.output_audio_transcript.delta` 去除 `vllm_omni.stage_metrics` 和 `vllm_omni.omniduplex_request_trace` 的重复快照；保留 `omniduplex_input_item_id`、其他归属字段、PCM/delta、格式、播放 cursor / epoch / audio_text_marks、终态摘要及原服务端采集。需要实时阶段耗时使用 `diagnostics=performance` 的 `console.performance.first_packet / response / ignored`，不从媒体包估算；Console 与 Android 的关联/ACK 无需改变，直连 Head 的内部 Native WebUI 仍可用其独立 Native 指标，非 Gateway OD-v2 SDK 公共承诺。测试脚本对 Gateway 媒体包中重新出现的两个重快照报 `redundant_media_trace_snapshot`。导出日志的媒体占位不等于线上 Base64 字节，重放比较仅度量同一导出 JSON 口径。
 
 
