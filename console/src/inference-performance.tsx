@@ -1,6 +1,6 @@
 import {useMemo,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Empty,HistoryTrend,Icon,Select,Spin,type TrendPoint,type TrendReading} from './ui'
+import {Alert,Button,Empty,HistoryTrend,Icon,Popover,Select,Spin,type TrendPoint,type TrendReading} from './ui'
 import {currentConsoleZone,formatTime,request} from './client'
 import {consoleZone} from './console-time'
 import type {ApiResponse} from './api-contract'
@@ -14,7 +14,15 @@ const metrics=[
   {name:'响应量',unit:'次',labels:['已测响应'],variant:'bar' as const,values:(b:Bucket)=>[b.measured]}
 ]
 export const historyHours=[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]
-export const historyInteractionHelp='悬停看数值，点击或点触固定。键盘可用 ← / → 选点，回车固定，Esc 清除。'
+
+export function HistoryChartHelp(){
+  const [open,setOpen]=useState(false)
+  return <Popover placement="bottom" trigger="click" open={open} onOpenChange={setOpen}
+    content={<div className="inferenceHelp">悬停看数值，点击或点触固定。键盘可用 ← / → 选点，回车固定，Esc 清除。</div>}>
+    <Button type="text" size="small" aria-label="图表操作说明" aria-expanded={open} icon={<Icon name="Info" size={16}/>}
+      onKeyDown={event=>{if(event.key==='Escape')setOpen(false)}}/>
+  </Popover>
+}
 
 export default function InferencePerformance({service,hours,setHours}:{service:string;hours:number;setHours:(value:number)=>void}){
   const [reading,setReading]=useState<TrendReading|null>(null)
@@ -34,17 +42,16 @@ export default function InferencePerformance({service,hours,setHours}:{service:s
   },[data])
   const refresh=()=>void query.refetch()
   return <section className="panel inferenceHistorySection" aria-label="历史响应性能">
-    <div className="title"><div><h2>历史响应性能</h2><small>服务级 · 不按实例筛选</small></div><div className="tools inferenceHistoryFilters">
+    <div className="title"><div><div className="tools"><h2>历史响应性能</h2>{!!charts?.count.measured&&<HistoryChartHelp/>}</div><small>服务级 · 不按实例筛选</small></div><div className="tools inferenceHistoryFilters">
       <Select aria-label="性能时间范围" virtual={false} value={hours} onChange={v=>{setReading(null);setHours(v)}} options={historyHours}/>
       <Button icon={<Icon name="RotateCcw" size={16}/>} disabled={query.isFetching} loading={query.isFetching} onClick={refresh}>刷新性能</Button>
     </div></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取历史响应性能" action={<Button onClick={refresh}>重试</Button>}/>:data&&charts&&<>
       <small>{formatTime(data.start)} — {formatTime(data.end)} · 每 {data.step_minutes} 分钟聚合 · {consoleZone(zone).label}</small>
       {!charts.count.measured?<Empty description="所选范围内暂无已测响应"/>:<>
-        <small>{historyInteractionHelp}</small>
         <div className="inferenceHistoryCharts">
           {metrics.map((m,i)=><HistoryTrend key={m.name} title={m.name} unit={m.unit} labels={m.labels} points={charts.chartPoints[i]} range={charts.range}
-            kind="bucket" reading={reading} onReadingChange={setReading} zone={zone} variant={m.variant} note={m.variant==='failure'?'纵轴随范围调整 · 无测量时留空':m.variant==='bar'?'每根柱代表一个时间桶':'平均值与 P95 同轴显示'} empty="该指标暂无有效样本"/>)}
+            kind="bucket" reading={reading} onReadingChange={setReading} zone={zone} variant={m.variant} empty="该指标暂无有效样本"/>)}
         </div>
         <small>TTFT 有效样本 {charts.count.ttft} · TTFA 有效样本 {charts.count.ttfa} · 失败 {charts.count.failed} / {charts.count.measured}</small>
       </>}

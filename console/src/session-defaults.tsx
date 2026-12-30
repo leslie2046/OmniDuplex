@@ -398,7 +398,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
             disabled={!selectedIds.has(t.id)&&(!t.available||selected.length>=32)}
             onChange={on=>change({tool_ids:on?[...selected,t.id]:selected.filter(v=>v!==t.id)})}/>
         </Row>):<Empty image={<Icon name="Inbox" size={24}/>} description={list.tools.length
-          ?<><b>没有匹配的工具</b><small>试试工具名称或来源。</small></>
+          ?<b>没有匹配的工具</b>
           :<><b>暂无可用工具</b><small>请联系管理员注册 MCP。</small></>}>
           {!!list.tools.length&&<Button onClick={clear}>清除搜索</Button>}
         </Empty>}

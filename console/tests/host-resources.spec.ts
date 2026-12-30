@@ -89,6 +89,11 @@ test('从非首实例进入GPU历史：保持原别名、宿主去重和缺测',
   await openHistory()
   await expect(gpu).toContainText('监控实例 node-b ·')
   await expect(gpu.getByRole('region',{name:'显存占用',exact:true})).toContainText('8 GiB')
+  const help=gpu.getByRole('button',{name:'图表操作说明'})
+  await help.click()
+  await expect(page.getByText(/悬停看数值/)).toBeVisible()
+  await help.click()
+  await expect(page.getByText(/悬停看数值/)).toBeHidden()
   await expect(page.getByText('采样缺失或过期',{exact:true})).toBeVisible()
   expect(gpuRequests).toEqual(['node-b'])
 

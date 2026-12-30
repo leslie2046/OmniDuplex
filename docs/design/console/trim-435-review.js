@@ -9,7 +9,19 @@ const scenes = [
   ['注册 MCP 服务','去掉注册表单底部整条提示，保留标识规则。管理服务弹窗维持原样。'],
   ['推理服务','去掉标题下的实例与详情入口说明。'],
   ['历史响应性能','去掉样本数下方的统计口径说明框，保留图例、操作说明与样本数。'],
-  ['模型供应商','去掉标题下的连接、余额与目录说明。']
+  ['模型供应商','去掉标题下的连接、余额与目录说明。'],
+  ['告警中心','A1 · 去掉标题说明，保留标签和各项计数。'],
+  ['审计日志','A2 · 标题下直接展示操作记录和筛选条件。'],
+  ['性能 · 图表','A3–A6 / B1 · 删除四条图注，操作说明移到标题旁的帮助按钮。'],
+  ['GPU 历史趋势','B1 / B2 · 展开帮助示例。底部仅显示数据保留期、缺测及采样规则。'],
+  ['工具 · 无匹配','A7 · 保留空状态和清除搜索按钮。'],
+  ['MCP · 空目录','A8 · 保留尚未发现工具和更新按钮。'],
+  ['用户 · 人工审批','B3 · 标题下显示审批模式，保留待审批人数。'],
+  ['用户 · 自动审批','B3 · 根据设置显示自动审批。'],
+  ['应用 · 会话日志','B4 · 时区随开始时间列展示，手机上放在对应字段名中。'],
+  ['管理服务 · 原值','B5 · 未改连接时不显示目录更新说明。'],
+  ['管理服务 · 已启用','B5 · 修改连接后提示保存时自动更新目录。'],
+  ['管理服务 · 已停用','B5 · 修改连接后提示启用服务后手动更新。']
 ]
 const params = new URLSearchParams(location.search)
 const n = Number(params.get('scene'))
@@ -180,19 +192,72 @@ function providers(){
     <div class="between"><code>Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice　TTS</code>${dot()}${btn('音色管理','','text')}</div></section>
     <section class="stack"><h2>其他模型</h2><p>没有匹配模型。</p></section></div></div>`
 }
+function extra(){
+  const view=(title,desc,box,actions='')=>head(title,desc,actions)+box
+  const empty=(s,tip)=>`<div class="empty stack tight">${I.Inbox}<p>${s}</p>${old('<small>'+tip+'</small>')}</div>`
+  const fields=(labels,row)=>`<div class="wide"><table><thead><tr>${labels.map(l=>'<th>'+l+'</th>').join('')}</tr></thead><tbody><tr>${row.map(v=>'<td>'+v+'</td>').join('')}</tr></tbody></table></div>
+    <div class="compactFields stack">${labels.map((l,i)=>`<div class="between"><small>${l}</small>${row[i]}</div>`).join('')}</div><small>共 1 条</small>`
+  const action=btn('详情','','text')
+  const time='2026-12-30 09:19:39'
+  const panel=(title,filters,body)=>`<section class="stack"><div class="between"><h2>${title}</h2>${refresh}</div><div class="bar">${filters}</div>${body}</section>`
+  if(n===11)return view('告警中心','查看当前故障、历史告警及通知投递记录。',`<div class="tabs">${btn('当前告警 (0)','','on')}${btn('历史告警')}${btn('通知记录')}</div>
+    <div class="grid"><section>${metric('当前告警',0)}<small>尚未恢复</small></section><section>${metric('严重告警',0)}<small>当前告警中</small></section>
+    <section class="stack tight"><small>告警引擎</small>${dot('正常')}<small>最后检测 ${time} · 8 项观测</small></section></div>
+    <section class="stack"><div class="between"><h2>当前告警</h2><small>0 条未恢复</small></div><p class="empty">${I.Inbox}暂无当前告警</p></section>`,refresh)
+  if(n===12)return view('审计日志','记录账号、应用、接入凭证和平台配置变更。',panel('操作记录',search('搜索操作者、操作或目标')+filter('全部操作')+filter('全部结果')+filter('今天')+btn('重置','','text'),
+    fields(['时间','操作者','操作','目标','结果','操作'],[time,'demo','创建应用','服务咨询',dot('成功'),action])))
+  if(n===13||n===14){
+    const help='悬停看数值，点击或点触固定。键盘可用 ← / → 选点，回车固定，Esc 清除。'
+    const hint=before?'':`<div class="hintBox"><button type="button" aria-label="图表操作说明" class="ghost" popovertarget="help">${I.Info}</button><div id="help" popover>${help}</div></div>`
+    const base=performancePage().replace('<h2>历史响应性能</h2>',`<div class="row"><h2>历史响应性能</h2>${hint}</div>`)
+      .replace('<small>'+help+'</small>',old('<small>'+help+'</small>')).replace(/<div class="oldNote">.*?<\/div>/,'')
+    if(n===13)return before?base:base.replace(/<small>(平均值与 P95 同轴显示|纵轴随范围调整 · 无测量时留空|每根柱代表一个时间桶)<\/small>/g,'')
+    const gpu=['显存占用','GPU 利用率','温度','功耗'].map((name,i)=>{
+      const unit=['GiB','%','°C','W'][i],step=[6,25,20,80][i]
+      return `<section class="stack tight"><div class="between"><h2>${name}</h2><small>最近有效采样　<b>${step*2} ${unit}</b></small></div>
+        <small>━　${name}</small><div class="graph"><small class="ticks">${[4,3,2,1,0].map(t=>'<span>'+t*step+'</span>').join('')}</small>
+        <svg class="plot" viewBox="0 0 480 120" preserveAspectRatio="none"><path d="M0 0h480M0 30h480M0 60h480M0 90h480M0 120h480" stroke="var(--od-line)"/>
+        <path d="M0 90L60 75L100 84L200 30L280 70L370 50L420 75L480 60" stroke="var(--od-chart-line)" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/></svg></div>
+        <small class="between plotText">09:00 <span>21:00</span> 09:00</small><small>有效样本 1,440 · 范围 ${step} ${unit} – ${step*3} ${unit}</small></section>`
+    }).join('')
+    return base.split('<div class="grid two">')[0].replace('历史响应性能','GPU 历史趋势').replace('服务级 · 不按实例筛选','监控实例 demo · 所选物理 GPU').replace('刷新性能','刷新历史指标').replace('每 60 分钟聚合','每 1 分钟最多一个实际样本 · 1440 条').replace('</select>','</select>'+filter('GPU 0 · Demo'))+
+      `<div class="grid two">${gpu}</div><div class="oldNote">${I.Info} ${before?'数据来自 Console PostgreSQL，保留 30 天。缺失区间不连线、不填零。7 天视图取每 5 分钟最后一条实际样本（非平均值）。GPU 为主机级物理设备指标，不代表 Stage 的资源归属。设备选项包含近期历史设备，不代表当前在线状态。':'数据保留 30 天，缺测处留空。7 天视图取每 5 分钟最后一个样本。'}</div></section>`
+  }
+  if(n===15)return appHeader('工具')+`<div class="split"><section class="stack toolsList"><div class="between"><h2>MCP 工具</h2><small>已启用 0 / 9</small></div>
+    ${search('搜索工具名称或来源').replace('type="search"','type="search" value="example"')}${empty('没有匹配的工具','试试工具名称或来源。')}${btn('清除搜索')}<small>匹配 0 / 9 项</small></section>`+toolsPage().split('toolsList">')[1].split('</section>')[1]+'</section></div>'
+  if(n===17||n===18){
+    const auto=n===18
+    return `<div class="between approval"><div><h1>用户管理</h1><p>${before?(auto?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。'):(auto?'自动审批':'人工审批')}</p></div><b class="inset">0 人等待审批</b></div>`+
+      panel('平台用户',search('搜索用户名、姓名或邮箱')+filter('全部状态')+filter('全部角色'),fields(['用户','角色','账号状态','最近登录','操作'],['demo','普通用户',dot(),time,action]))
+  }
+  if(n===19)return appHeader('日志')+panel('会话日志',search('搜索会话 ID 或密钥名称')+filter('全部状态')+filter('全部接入方式'),
+    old('<small>时间使用 <b>中国标准时间</b></small>')+fields(['会话 ID','用户','状态','时长',before?'开始时间':'开始时间（中国标准时间）','操作'],['ses_demo','demo',dot('已结束',true),'00:00:45',time,action]))
+  return mcp()
+}
+function extraDialog(){
+  const drawer=n===16
+  const content=drawer?`<div class="stack inset"><div class="between"><small>Endpoint</small>${dot()}</div>https://mcp.example.com/mcp</div>
+    <div class="between"><small>引用 0 个应用</small>${btn('管理服务','Settings2')}</div>
+    <div class="row divided"><h2>工具目录</h2><small>0 个工具</small><div class="push">${btn('更新','RotateCcw')}</div></div>
+    <p class="empty">${I.Inbox}尚未发现工具</p>${old('<p class="empty">更新目录以获取工具说明和参数。</p>')}`:
+    register()+(!before&&n!==20?`<div class="oldNote">${I.Info} ${n===21?'保存后将自动更新工具目录。':'保存后请先启用服务，再更新工具目录。'}</div>`:'')+btn('删除服务','','danger')
+  odDialog($('dialog'),{title:drawer?'出行服务':'管理服务',content,drawer,submit:drawer?'':'保存'})
+  if(!drawer)document.querySelectorAll('dialog input').forEach((e,i)=>e.value=['出行服务','demo',n===20?'https://mcp.example.com/mcp':'https://mcp.example.com/v2',''][i])
+}
+
 function draw(){
   document.documentElement.dataset.theme=params.has('dark')?'dark':'light'
   document.body.classList.toggle('before',before)
   const pages=[dashboard,apps,toolsPage,history,history,mcp,mcp,inference,performancePage,providers]
-  const navIndex=[0,2,2,2,2,3,3,4,4,5][n-1]
+  const navIndex=[0,2,2,2,2,3,3,4,4,5,6,8,4,4,2,3,7,7,2,3,3,3][n-1]
   const names=['仪表盘','Playground','应用','MCP','推理服务','模型供应商','告警中心','用户管理','审计日志','系统设置']
   const links=['ChartNoAxesCombined','Mic','Blocks','Mcp','Workflow','Cloud','ShieldAlert','Users','ScrollText','Settings2']
   const groups={0:'个人',4:'推理管理',7:'系统管理'}
   document.body.innerHTML=`<aside><div class="brand"><i>${I.AudioLines}</i>OmniDuplex</div>
     ${names.map((name,i)=>(groups[i]?'<small>'+groups[i]+'</small>':'')+`<div class="navlink ${i===navIndex?'on':''}">${I[links[i]]}${name}</div>`).join('')}</aside>
-    <header><div class="row crumb">${I.PanelLeft}<small>${navIndex<4?'个人':'推理管理'}</small>${I.ChevronRight} ${names[navIndex]}</div>
+    <header><div class="row crumb">${I.PanelLeft}<small>${navIndex<4?'个人':navIndex<7?'推理管理':'系统管理'}</small>${I.ChevronRight} ${names[navIndex]}</div>
     <div class="row">${params.has('dark')?I.Sun:I.Moon} ${I.Bell}<span class="sep"></span>${I.UserRound}<small class="wide">demo　管理员</small>${I.ChevronDown}</div></header>
-    <main>${pages[n-1]()}</main><dialog aria-labelledby="dialogTitle"></dialog>`
+    <main>${(pages[n-1]||extra)()}</main><dialog aria-labelledby="dialogTitle"></dialog>`
   const dialog=$('dialog')
   let selected=1
   function open(action){
@@ -218,6 +283,9 @@ function draw(){
     if(dialog.classList.contains('inspect')){e.preventDefault();open('back')}
   }
   dialog.onsubmit=e=>e.preventDefault()
+  if(n===16||n>=20)extraDialog()
+  if(n===14&&!before)$('.hintBox button').click()
+  if(n===19)$('.tabs .on').scrollIntoView({block:'nearest',inline:'nearest'})
   if(n===7||n===4||n===5){
     const launch=$(n===7?'[data-do="register"]':'[data-do="history"]')
     launch.focus({preventScroll:true})

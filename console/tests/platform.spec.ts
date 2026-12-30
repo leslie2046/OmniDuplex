@@ -22,6 +22,7 @@ for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async
   await expect(page.getByRole('heading',{name:'审计日志'})).toBeVisible()
   const row=page.locator('.od-detail-row:visible')
   await expect(row).toContainText('批准')
+  await expect(page.getByText('记录账号、应用、接入凭证和平台配置变更。')).toHaveCount(0)
   await expect(row).toContainText('linzhou')
   await expect(row).toContainText('zhouyao')
   const detail=page.getByRole('button',{name:'详情',exact:true})

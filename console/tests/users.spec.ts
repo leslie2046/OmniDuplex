@@ -20,6 +20,7 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
     const toggle = page.getByRole('button',{name:'切换侧栏'})
     await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
     await expect(page.getByText('1 人等待审批')).toBeVisible()
+    await expect(page.getByText('人工审批',{exact:true})).toBeVisible()
 
     if (viewport.width === 390) {
       await expect(navigation).toBeHidden()
@@ -67,7 +68,7 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
 
 test('用户列表加载失败可重试，空筛选可清除', async ({page}) => {
   let initial = true
-  await page.route('**/api/me', route => route.fulfill({json:{csrf:'test',user:admin,auto_approve:false}}))
+  await page.route('**/api/me', route => route.fulfill({json:{csrf:'test',user:admin,auto_approve:true}}))
   await page.route('**/api/admin/users?*', route => {
     if (initial) {
       initial = false
@@ -77,6 +78,7 @@ test('用户列表加载失败可重试，空筛选可清除', async ({page}) =>
     return route.fulfill({json:{items:filtered?[]:[admin],total:filtered?0:1,pending:0}})
   })
   await page.goto('/users')
+  await expect(page.getByText('自动审批',{exact:true})).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('无法加载用户')
   await page.getByRole('button',{name:'重试'}).click()
   await expect(page.getByRole('table')).toContainText(admin.username!)

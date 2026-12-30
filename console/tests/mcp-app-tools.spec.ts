@@ -113,6 +113,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
 
     await search.fill('opaque-h')
     await expect(catalog.getByText('没有匹配的工具')).toBeVisible()
+    await expect(catalog.getByText('试试工具名称或来源。')).toHaveCount(0)
     await catalog.getByRole('button',{name:'清除搜索'}).last().click()
     await expect(search).toHaveValue('')
     await expect(search).toBeFocused()

@@ -74,3 +74,11 @@
   .grid.four{gap:var(--od-space-2)}
   .grid.four section{padding:var(--od-space-3)}
 }
+.hintBox{position:relative}
+.hintBox button{anchor-name:--helpButton}
+#help{position-anchor:--helpButton;position:absolute;inset:anchor(bottom) auto auto max(var(--od-gap),min(anchor(left),calc(100vw - 330px)));margin:var(--od-space-1) 0 0;background:var(--od-surface);color:var(--od-text);width:min(300px,86vw);border-radius:var(--od-control-radius);border:1px solid var(--od-line);padding:var(--od-space-3);box-shadow:var(--od-elevation);font:var(--od-body)/1.6 var(--od-font)}
+.compactFields{display:none}
+@media(max-width:700px){
+ .compactFields{display:grid}
+ .approval{align-items:flex-start;flex-direction:column}
+}
