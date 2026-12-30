@@ -40,7 +40,7 @@ for(const role of ['admin','user'] as const)test('平台汇总和明细共享同
   await expect(page.getByRole('img',{name:/浏览器 1 次，SDK 1 次/})).toBeVisible()
   await expect(page.getByText(/平台汇总 · 当前身份域|统计时区/)).toHaveCount(0)
   await expect(page.locator('.dashboardFreshness')).toContainText('最近更新')
-  await expect(page.locator('.dashboardFreshness')).toHaveCSS('text-align','end')
+  await expect(page.locator('.dashboardFreshness [role=status]')).toHaveCSS('text-align','end')
   const aggregate=page.getByRole('combobox',{name:'筛选平台用量应用'})
   await aggregate.press('ArrowDown')
   const dropdown=page.locator('.ant-select-dropdown:visible')

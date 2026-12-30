@@ -332,6 +332,9 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await expect(activeModal).toHaveCount(0)
   expect(posts).toBe(1)
   await page.setViewportSize({width:390,height:844})
+  // A forced click skips the stability check. Wait for the narrow layout to settle before targeting Head.
+  await head.scrollIntoViewIfNeeded()
+  await expect(head).toBeInViewport({ratio:1})
   await head.click({force:true})
   await expect(page.getByRole('tooltip',{name:'Head 重启须协调停止并启动整条 Pipeline',exact:true})).toBeVisible()
   await expect(dialog).not.toBeVisible()
