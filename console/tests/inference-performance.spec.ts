@@ -25,6 +25,8 @@ test('服务历史性能独立查询、缺失延迟不补零与时间切换',asy
   await expect(ttft).toBeVisible()
   const charts=panel.locator('.od-history-trend')
   await expect(charts).toHaveCount(4)
+  await expect(panel.getByText(/按完成或失败响应的结束时间分桶/)).toHaveCount(0)
+  await expect(panel.getByText(/TTFT 有效样本/)).toBeVisible()
   await expect.poll(()=>charts.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-variant')))).toEqual(['line', 'line', 'failure', 'bar'])
   await expect(panel.getByLabel('首音延迟（TTFA）图表',{exact:true})).toHaveCount(0)
   const first=panel.getByRole('region',{name:'首字延迟（TTFT）',exact:true})

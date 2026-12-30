@@ -411,7 +411,6 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
           <Button disabled={page===pages} onClick={()=>turnPage(page+1)}>下一页</Button>
         </div>}
       </div>
-      <small>同一应用的所有密钥共享授权，最多 32 项。</small>
     </section><section className="panel"><h2>调用限制</h2>
       {number('max_tool_rounds','最大调用轮数',1,5)}
       {number('tool_result_timeout_s','结果等待（秒）',1,120)}

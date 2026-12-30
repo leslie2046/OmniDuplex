@@ -48,6 +48,7 @@ for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${wid
   await page.goto('/providers')
   await page.getByRole('button',{name:'TTS',exact:true}).click()
   await page.locator('.providerRail').getByRole('button',{name:/MiniMax/}).click()
+  await expect(page.getByText(/管理供应商连接、账户余额及模型目录/)).toHaveCount(0)
   await page.getByRole('button',{name:'查看音色'}).click()
   await expect(page.getByRole('heading',{name:model})).toBeFocused()
   await expect(page.getByText('官方预置',{exact:true}).filter({visible:true})).toBeVisible()

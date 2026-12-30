@@ -322,7 +322,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   const title=editor?.type==='remove'?'移除 '+editor.items.length+' 个模型？':editor?.type==='provider'?'连接配置 · '+(editor.provider?.name||editor.preset?.name):editor?.type==='model'?'添加模型':
     editor?.type==='import'?'批量添加模型 · '+editor.provider.name:editor?.type==='disable'?(editor.model?'停用模型':'停用供应商'):''
   return <>
-    <div className="title"><div><h1>模型供应商</h1><p>管理供应商连接、账户余额及模型目录。</p></div></div>
+    <div className="title"><h1>模型供应商</h1></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取供应商" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:<>
       <div className="title providerToolbar"><div className="tools">{[['','全部'],['llm','LLM'],['asr','ASR'],['tts','TTS']].map(([v,label])=><Button key={label} type={kind===v?'primary':'default'} aria-pressed={kind===v} onClick={()=>{setKind(v);setPage(1)}}>{label}</Button>)}</div>
         <div className="filters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索供应商、模型 ID" placeholder="搜索供应商、模型 ID" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}}/>

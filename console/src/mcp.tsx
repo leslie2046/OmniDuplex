@@ -208,7 +208,7 @@ export default function McpPanel({session}:{session:Session}){
   const feedback=<>{error&&<Alert type="error" message={error}/>}
     {notice&&<Alert type="warning" message={notice}/>}</>
   return <>
-    <div className="title"><div><h1>MCP</h1><p>所有已启用用户均可编辑服务名称和开放工具。更改会影响引用此服务的应用。</p></div>{admin&&<Button type="primary" icon={<Icon name="Plus"/>} disabled={busy} onClick={()=>open('new')}>注册 MCP 服务</Button>}</div>
+    <div className="title"><h1>MCP</h1>{admin&&<Button type="primary" icon={<Icon name="Plus"/>} disabled={busy} onClick={()=>open('new')}>注册 MCP 服务</Button>}</div>
     <div className="filters mcpFilters"><Input allowClear prefix={<Icon name="Search"/>} value={q} aria-label="搜索服务或工具" placeholder="搜索服务或工具" onChange={e=>setQ(e.target.value)}/><Select aria-label="服务状态" value={filter} options={[{value:'',label:'全部状态'},{value:'enabled',label:'已启用'},{value:'disabled',label:'已停用'}]} onChange={setFilter}/></div>
     {!editor&&!selected&&feedback}
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取 MCP 目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:!servers.length?<section className="panel"><Empty description="暂无匹配的 MCP 服务">{(q||filter)&&<Button onClick={()=>{setQ('');setFilter('')}}>清除筛选</Button>}</Empty></section>:<div className="mcpCards">{servers.map(s=>
@@ -250,7 +250,7 @@ export default function McpPanel({session}:{session:Session}){
           {labelError&&<Alert type="error" message={labelError}/>}
           <label>Endpoint<Input value={endpoint} autoComplete="off" spellCheck={false} maxLength={4096} onChange={e=>setEndpoint(e.target.value)} placeholder="https://mcp.example.com/mcp"/></label>
           <label>Authorization（可选）<Input value={authorization} autoComplete="off" spellCheck={false} maxLength={8192} onChange={e=>setAuthorization(e.target.value)} placeholder="Bearer token"/></label>
-          <Notice>支持 Streamable HTTP。配置和凭据加密存储，修改连接后需重新更新工具目录。</Notice>
+          {editor==='edit'&&<Notice>支持 Streamable HTTP。配置和凭据加密存储，修改连接后需重新更新工具目录。</Notice>}
           {editor==='edit'&&editing&&<div className="mcpDangerZone"><Button danger onClick={()=>open('delete',editing)}>删除服务</Button></div>}</>:<Notice>连接地址和访问凭证由管理员维护。</Notice>}
         </>}
         {editor==='delete'&&<p>确认删除「{editing?.name}」及其工具目录和所有应用授权？不会删除上游服务。</p>}

@@ -159,6 +159,7 @@ test('注册 MCP 校验服务标识格式与重复',async({page})=>{
   await page.getByRole('button',{name:'注册 MCP 服务'}).click()
   const field=page.getByLabel('服务标识',{exact:true})
   await expect(field).toHaveAttribute('maxlength','24')
+  await expect(page.getByText(/所有已启用用户均可编辑服务名称|支持 Streamable HTTP/)).toHaveCount(0)
   await field.fill('Bad')
   await expect(field).toHaveAttribute('aria-invalid','true')
   await field.fill('juhe')

@@ -1,6 +1,6 @@
 import {useMemo,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Empty,HistoryTrend,Icon,Notice,Select,Spin,type TrendPoint,type TrendReading} from './ui'
+import {Alert,Button,Empty,HistoryTrend,Icon,Select,Spin,type TrendPoint,type TrendReading} from './ui'
 import {currentConsoleZone,formatTime,request} from './client'
 import {consoleZone} from './console-time'
 import type {ApiResponse} from './api-contract'
@@ -48,7 +48,6 @@ export default function InferencePerformance({service,hours,setHours}:{service:s
         </div>
         <small>TTFT 有效样本 {charts.count.ttft} · TTFA 有效样本 {charts.count.ttfa} · 失败 {charts.count.failed} / {charts.count.measured}</small>
       </>}
-      <Notice>按完成或失败响应的结束时间分桶；首尾可能是不完整时间桶。延迟只统计已完成且有对应测量的响应；失败率不含取消和未完成。没有测量时延迟和失败率显示为 —，响应量为实际记录数。</Notice>
     </>}
   </section>
 }
