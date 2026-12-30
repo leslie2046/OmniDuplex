@@ -8,6 +8,7 @@ test('瀑布图刻度数与宽度相关，精确线性坐标、窗口裁剪不�
   const full=fullWindow(observedEnd(raw))
   expect(position(1237.4,full)).toBeCloseTo(1237.4/14100*100,8)
   expect(axisTicks(full,600,true).length).toBeLessThanOrEqual(7)
+  expect(axisTicks(fullWindow(478.6),434,true)).toEqual([0,100,200,300,478.6])
   expect(axisTicks(fullWindow(478.6),160,true)).toEqual([0,478.6])
   expect(axisTicks(full,120,true)).toEqual([0,14100])
   expect(axisTicks(fullWindow(15433.6),156,true)).toEqual([0,15433.6])
