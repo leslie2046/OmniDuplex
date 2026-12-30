@@ -98,8 +98,10 @@ class SessionPatchTests(unittest.TestCase):
     def test_effective_local_temperature_capture_and_readback(self):
         import ast
         from omniduplex_native import patch_public_session
-        root = Path(__file__).resolve().parents[1]
-        tree = ast.parse((root / "plugins/omniduplex_native/cascade.py").read_text())
+        # Resolve the installed plugin, not the test checkout: Docker builds
+        # bind-mount tests into a separate directory.
+        path = Path(patch_public_session.__file__).with_name("cascade.py")
+        tree = ast.parse(path.read_text())
         plugin = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CascadeDuplexPlugin")
         method = next(n for n in plugin.body if isinstance(n, ast.FunctionDef) and n.name == "capture_session_sampling")
         field = "_omniduplex_local_temperature_readback"
