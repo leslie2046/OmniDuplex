@@ -50,6 +50,7 @@ export default function DashboardPanel({session}:{session:Session}){
     queryFn:()=>request<Dashboard>('/api/me/dashboard?'+params),enabled:valid,
     refetchInterval:interval>0?interval*1000:false,refetchOnWindowFocus:false,refetchOnReconnect:false})
   const data=query.data
+  const comparison=valid?data?.comparison:null
   const detail=opened&&(data?.rows.find(row=>row.id===opened.id)??opened)
   const platformHistory=data?.session_history_scope==='issuer'
   const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('')}
@@ -71,12 +72,12 @@ export default function DashboardPanel({session}:{session:Session}){
       <Select aria-label="自动刷新频率" value={interval} options={intervals} onChange={changeInterval}/></div>
     </div></div>
     {period==='custom'&&<div className="filters dashboardDates"><label>开始日期<Input type="date" value={start} max={today} onChange={e=>{setStart(e.target.value);setPage(1)}}/></label><label>结束日期<Input type="date" value={end} max={today} onChange={e=>{setEnd(e.target.value);setPage(1)}}/></label></div>}
-    <div className="title dashboardFreshness"><small>统计时区 <b>{zoneLabel}</b></small><small role="status">{query.isFetching?'刷新中…':query.dataUpdatedAt?`${query.isRefetchError?'最近成功更新':'最近更新'} ${zonedClock(query.dataUpdatedAt,zone)}`:''}</small></div>
+    <div className="title dashboardFreshness"><small>统计时区 <b>{zoneLabel}</b></small>{comparison&&<small className="dashboardComparisonPeriod">对比区间 {comparison.start} 至 {comparison.end}{comparison.cutoff&&` ${zonedClock(comparison.cutoff,zone).slice(0,5)}`}</small>}<small role="status">{query.isFetching?'刷新中…':query.dataUpdatedAt?`${query.isRefetchError?'最近成功更新':'最近更新'} ${zonedClock(query.dataUpdatedAt,zone)}`:''}</small></div>
     {!valid?<Alert type="warning" message="请选择有效日期，范围不超过 31 天且不得晚于今天。"/>:query.isPending?<Spin/>:!data?<Alert type="error" message="无法读取仪表盘数据" action={<Button onClick={()=>void query.refetch()}>重试</Button>}/>:<>
       {query.isRefetchError&&<Alert type="warning" message="刷新失败，仍显示上次成功采样。"/>}
       {!admin&&!data.apps.length?<section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>创建应用后即可在 Playground 测试语音和文本对话。</p><Button type="primary" href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section>:null}
       {!Array.isArray(data.platform_apps)?<Alert type="warning" message="当前 Console API 版本不支持平台汇总，请同步更新 Console API 和 Web。"/>:<>
-        <UsageMetrics key={`${app}:${zone}:${lower}:${upper}`} data={data} zone={zone}/>
+        <UsageMetrics key={`${app}:${zone}:${lower}:${upper}`} data={data} zone={zone} comparison={comparison}/>
       </>}
       <section className="panel dashboardRecords" aria-labelledby="dashboard-records-title"><div className="title"><h2 id="dashboard-records-title">{platformHistory||admin?'会话记录':'我的应用会话'}</h2><div className="filters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索会话 ID 或应用"
         aria-label="搜索会话 ID 或应用" value={q} maxLength={100} onChange={event=>{setQuery(event.target.value);setPage(1)}}/></div></div>

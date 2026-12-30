@@ -266,3 +266,145 @@ def test_console_days_and_elapsed_time_across_dst(setup, monkeypatch):
     assert {row["id"]: row["duration_seconds"] for row in logs["items"]} == {
         "first": 3600, "second": 3600, "next-day": 3600,
     }
+
+
+def test_previous_window_local_calendar_and_cutoff():
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    from app.dashboard import previous_window, relative_delta
+    zone = ZoneInfo("Asia/Kathmandu")
+    # Local noon on New Year's Day, crossing both month/year boundaries.
+    stamp = datetime(2027, 1, 1, 6, 15, tzinfo=timezone.utc)
+    start, end, lower, upper, cutoff = previous_window(
+        date(2026, 12, 26), date(2027, 1, 1), stamp, zone)
+    assert (start, end) == (date(2026, 12, 19), date(2026, 12, 25))
+    assert lower.astimezone(timezone.utc) == datetime(2026, 12, 18, 18, 15, tzinfo=timezone.utc)
+    assert upper.astimezone(timezone.utc) == datetime(2026, 12, 25, 18, 15, tzinfo=timezone.utc)
+    assert cutoff == datetime(2026, 12, 25, 6, 15, tzinfo=timezone.utc)
+    completed = previous_window(date(2026, 12, 24), date(2026, 12, 25), stamp, zone)
+    assert completed[:2] == (date(2026, 12, 22), date(2026, 12, 23))
+    assert completed[-1] is None
+
+    # Previous local day includes the spring-forward transition; cutoff is a
+    # real instant and follows the wall clock, not a fixed UTC offset.
+    la = ZoneInfo("America/Los_Angeles")
+    after = datetime(2026, 3, 9, 19, tzinfo=timezone.utc)
+    dst = previous_window(date(2026, 3, 9), date(2026, 3, 9), after, la)
+    assert dst[0] == dst[1] == date(2026, 3, 8)
+    assert dst[-1] == datetime(2026, 3, 8, 19, tzinfo=timezone.utc)
+    assert (dst[3].astimezone(timezone.utc) - dst[2].astimezone(timezone.utc)).total_seconds() == 23 * 3600
+    fall = previous_window(date(2026, 11, 2), date(2026, 11, 2),
+                           datetime(2026, 11, 2, 20, tzinfo=timezone.utc), la)
+    assert fall[-1] == datetime(2026, 11, 1, 20, tzinfo=timezone.utc)
+    assert (fall[3].astimezone(timezone.utc) - fall[2].astimezone(timezone.utc)).total_seconds() == 25 * 3600
+    assert previous_window(date.min, date.min, stamp, zone) is None
+    for current, previous in ((0, 1), (1, 0), (0, 0), (None, 8), (8, None)):
+        assert relative_delta(current, previous) is None
+    assert relative_delta(2, 2) == 0.0
+    assert relative_delta(3, 2) == 50.0
+    assert relative_delta(1, 2) == -50.0
+
+
+def test_dashboard_comparison_same_scope_and_partial_previous_day(setup, monkeypatch):
+    from app.models import Audit
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    app = admin.post("/api/me/apps", json={"name": "Comparison", "model": "cascade"}).json()
+    other = admin.post("/api/me/apps", json={"name": "Other", "model": "cascade"}).json()
+    uid = profile(admin)["id"]
+    actor_id = profile(member)["id"]
+    stamp = datetime(2026, 12, 30, 4, tzinfo=timezone.utc)  # UTC+08 local noon
+    monkeypatch.setattr("app.dashboard.now", lambda: stamp)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.get(Application, app["id"]).created_at = stamp - timedelta(days=40)
+            db.get(Application, other["id"]).created_at = stamp - timedelta(days=40)
+            outsider = User(issuer="https://outside-comparison.test", subject="out", name="Outside",
+                            status="active", role="user")
+            db.add(outsider)
+            db.flush()
+            db.add(Application(id="outside-comparison", owner_id=outsider.id, name="Outside",
+                               description="", model="cascade"))
+            # 2 completed prior / 3 current, plus one crossing cutoff. Prior local 12/23 13:00 and current local
+            # 12/30 13:00 are beyond the shared local-noon cutoff.
+            rows = [
+                ("p1", app["id"], uid, None, 16, 17, 60, True, 400, 50, 50),
+                ("p2", app["id"], uid, None, 22, 17, 60, False, 400, 50, 50),
+                ("p-after", app["id"], uid, None, 23, 5, 600, True, 900, 999, 999),
+                ("c1", app["id"], uid, None, 23, 17, 120, True, 200, 100, 100),
+                ("c2", app["id"], uid, actor_id, 25, 17, 120, True, 200, 100, 100),
+                ("c3", app["id"], uid, None, 29, 17, 120, True, 200, 100, 100),
+                ("c-after", app["id"], uid, None, 30, 5, 600, True, 900, 999, 999),
+                ("other-p", other["id"], uid, None, 20, 17, 600, True, 900, 999, 999),
+                ("foreign-p", "outside-comparison", outsider.id, None, 20, 17, 600, True, 900, 999, 999),
+            ]
+            for i, (sid, aid, owner, browser_user, day, hour, seconds, ready, latency, inp, out) in enumerate(rows):
+                started = datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+                db.add(RealtimeSession(id=sid, user_id=owner, browser_user_id=browser_user, app_id=aid,
+                    app_version=1, source="browser", started_at=started, ended_at=started+timedelta(seconds=seconds),
+                    ready_at=started if ready else None, trace_enabled=True, end_reason="client_closed"))
+                db.flush()
+                db.add(RealtimeResponse(id=f"{i+1:064x}", session_id=sid, input_ref=f"{i+1:064x}",
+                    started_at=started, ended_at=started+timedelta(seconds=1), status="completed",
+                    ttfa_ms=latency, input_tokens=inp, output_tokens=out))
+            crossing = datetime(2026, 12, 23, 3, 30, tzinfo=timezone.utc)
+            later = crossing + timedelta(hours=2)
+            db.add(RealtimeSession(id="cross-cutoff", user_id=uid, app_id=app["id"],
+                app_version=1, source="browser", started_at=crossing, ended_at=later,
+                ready_at=later, trace_enabled=True, end_reason="client_closed"))
+            db.flush()
+            db.add(RealtimeResponse(id="f"*64, session_id="cross-cutoff", input_ref="f"*64,
+                started_at=crossing, ended_at=later, status="completed",
+                ttfa_ms=999, input_tokens=999, output_tokens=999))
+            # A later continuation must not make an earlier observed turn's
+            # latest terminal timestamp/first packet disappear at the cutoff.
+            db.add(RealtimeResponse(id="e"*64, session_id="p1", input_ref=f"{1:064x}",
+                started_at=later, ended_at=later+timedelta(seconds=1), status="completed",
+                ttfa_ms=1, input_tokens=999, output_tokens=999))
+        params = {"app_id": app["id"], "start": "2026-12-24", "end": "2026-12-30"}
+        endpoint = "/api/me/dashboard"
+        current = member.get(endpoint, params=params)
+        assert current.is_success, current.text
+        data = current.json()
+        assert (data["sessions"], data["turns"], data["active_users"], data["closed_duration_seconds"]) == (3, 3, 2, 360)
+        result = data["comparison"]
+        assert result["start"] == "2026-12-17" and result["end"] == "2026-12-23"
+        assert datetime.fromisoformat(result["cutoff"]) == datetime(2026, 12, 23, 4, tzinfo=timezone.utc)
+        assert {k: result[k] for k in ("sessions", "turns", "total_tokens", "duration",
+                                        "avg_ttfa_ms", "connection_success_pp", "active_users")} == {
+            "sessions": 0.0, "turns": 50.0, "total_tokens": 200.0, "duration": 200.0,
+            "avg_ttfa_ms": -50.0, "connection_success_pp": 50.0, "active_users": 100.0,
+        }
+        # Details filters and pagination never change KPI comparisons.
+        filtered = member.get(endpoint, params={**params, "q": "does-not-exist", "page": 2}).json()
+        assert filtered["comparison"] == result and not filtered["rows"]
+        assert admin.get(endpoint, params=params).json()["comparison"] == result
+        assert member.get(endpoint, params={**params, "app_id": "outside-comparison"}).json()["comparison"] == \
+               member.get(endpoint, params={**params, "app_id": "unknown"}).json()["comparison"]
+        other_comparison = member.get(endpoint, params={**params, "app_id": other["id"]}).json()["comparison"]
+        assert all(other_comparison[k] is None for k in result if k not in ("start", "end", "cutoff"))
+        assert "comparison" not in member.get("/api/me/apps/" + app["id"] + "/monitor?days=7").json()
+
+        # Prior cutoff is now before the retention floor, even though test data
+        # itself has not yet been deleted by maintenance.
+        with Session(engine) as db, db.begin():
+            settings = db.get(PlatformSettings, setup.oidc_issuer)
+            if settings is None:
+                settings = PlatformSettings(issuer=setup.oidc_issuer, site_name="OmniDuplex", auto_approve=False, version=1)
+                db.add(settings)
+            settings.retention_days = 7
+        hidden = member.get(endpoint, params=params).json()
+        assert hidden["sessions"] == data["sessions"]
+        assert all(hidden["comparison"][k] is None for k in result if k not in ("start", "end", "cutoff"))
+        # Removing retention policy cannot restore earlier deleted data.
+        with Session(engine) as db, db.begin():
+            db.get(PlatformSettings, setup.oidc_issuer).retention_days = 0
+            db.add(Audit(actor_id=uid, user_id=uid, action="settings.update", result="success",
+                         request_id="comparison-retention-change", before="auto_approve=false; max_sessions=0; retention_days=7",
+                         after="auto_approve=false; max_sessions=0; retention_days=0", created_at=stamp-timedelta(days=1)))
+        hidden = member.get(endpoint, params=params).json()["comparison"]
+        assert all(hidden[k] is None for k in result if k not in ("start", "end", "cutoff"))
+    finally:
+        engine.dispose()

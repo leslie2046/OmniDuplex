@@ -10,7 +10,7 @@ const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
-async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250],usageValues=[1,1]){
+async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250],usageValues=[1,1],comparison?: (params:URLSearchParams)=>unknown){
   let next:URLSearchParams|null=null
   let calls=0
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'演示',username:'demo',role,status:'active'},csrf:'test'}}))
@@ -24,7 +24,9 @@ async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[78
     return r.fulfill({json:{session_history_scope:"issuer",platform_apps:catalog,apps,start:stamp.slice(0,10),end:stamp.slice(0,10),
       sessions:app==='removed'?0:app===a.id?usageValues[0]:app===b.id?usageValues[1]:usageValues[0]+usageValues[1],active_sessions:app===b.id?0:1,completed_sessions:app===a.id?0:1,turns:4,
       input_tokens:tokenValues[0],output_tokens:tokenValues[1],browser_sessions:app===b.id||app==='removed'?0:usageValues[0],
-      sdk_sessions:app===a.id||app==='removed'?0:usageValues[1],closed_duration_seconds:24,hours:[
+      sdk_sessions:app===a.id||app==='removed'?0:usageValues[1],closed_duration_seconds:comparison?120:24,
+      active_users:2,avg_ttfa_ms:203,measured_attempts:2,ready_sessions:2,
+      ...(comparison?{comparison:comparison(p)}:{}),hours:[
         {hour:`${stamp.slice(0,10)}T00:00:00Z`,sessions:1,completed_sessions:1,turns:3},
         {hour:`${stamp.slice(0,10)}T01:00:00Z`,sessions:1,completed_sessions:0,turns:1},
       ],rows,total:rows.length}})
@@ -216,3 +218,59 @@ for(const width of [1440,390])for(const theme of ['light','dark'] as const){
     await expect(filteredArcs.first()).toHaveAttribute('r','41')
   })
 }
+
+const validComparison={start:'2026-12-19',end:'2026-12-19',cutoff:'2026-12-19T08:30:00Z',sessions:12.5,turns:-65.4,
+  total_tokens:7,duration:0,avg_ttfa_ms:-20,connection_success_pp:2,active_users:-25}
+
+for(const width of [1440,390])for(const theme of ['light','dark'] as const){
+  test(`仪表盘环比仅显示七项总指标 · ${width} ${theme}`,async({page},info)=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    const {request}=await fixture(page,'admin',false,[7880,2250],[42,8],p=>p.get('app_id')?
+      {...validComparison,sessions:null,turns:null,total_tokens:null,duration:null,avg_ttfa_ms:null,connection_success_pp:null,active_users:null}:
+      p.get('start')==='2026-12-14'?{...validComparison,start:'2026-12-07',end:'2026-12-13',cutoff:'2026-12-13T08:30:00Z'}:validComparison)
+    await page.clock.install({time:new Date('2026-12-20T08:30:00Z')})
+    await page.goto('/dashboard')
+    const trend=page.locator('.dashboardComparison')
+    await expect(trend).toHaveCount(7)
+    const card=(name:string)=>page.getByRole('region',{name,exact:true})
+    const session=card('会话数').locator('.dashboardComparison')
+    await expect(session).toHaveText('+12.5%')
+    await expect(session).toHaveAttribute('data-direction','up')
+    await expect(session.locator('svg path')).toHaveAttribute('d','M3 17L9 11L13 15L21 7M15 7H21V13')
+    const turns=card('对话轮数').locator('.dashboardComparison')
+    await expect(turns).toHaveText('−65.4%')
+    await expect(turns).toHaveAttribute('data-direction','down')
+    await expect(turns.locator('svg path')).toHaveAttribute('d','M3 7L9 13L13 9L21 17M15 17H21V11')
+    await expect(card('会话数').locator('.dashboardSessionSplit .dashboardComparison')).toHaveCount(0)
+    await expect(card('Token 用量').locator('.dashboardComparison')).toHaveCount(1)
+    await expect(card('Token 用量').locator('dl>div').filter({has:page.getByText('总量',{exact:true})}).locator('.dashboardComparison')).toHaveText('+7.0%')
+    await expect(card('用量分布').locator('.dashboardComparison')).toHaveCount(0)
+    await expect(card('通话时长').locator('.dashboardComparison')).toHaveText('0.0%')
+    await expect(card('通话时长').locator('.dashboardComparison svg')).toHaveCount(0)
+    await expect(card('平均首音延迟').locator('.dashboardComparison')).toHaveAttribute('data-tone','positive')
+    await expect(card('连接成功率').locator('.dashboardComparison')).toHaveText('+2.0 个百分点')
+    await expect(card('活跃用户数').locator('.dashboardComparison')).toHaveText('−25.0%')
+    await expect(page.locator('.dashboardComparisonPeriod')).toHaveText('对比区间 2026-12-19 至 2026-12-19 16:30')
+    await expect(page.getByText(/较上一周期/)).toHaveCount(0)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    await page.locator('.dashboardStats').screenshot({path:info.outputPath('dashboard-comparison.png'),animations:'disabled'})
+    await page.getByRole('combobox',{name:'时间范围',exact:true}).press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText('近 7 天',{exact:true}).click()
+    await expect.poll(()=>request()?.get('start')).toBe('2026-12-14')
+    await expect(page.locator('.dashboardComparisonPeriod')).toHaveText('对比区间 2026-12-07 至 2026-12-13 16:30')
+    await page.getByRole('combobox',{name:'筛选平台用量应用'}).press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText('SDK 应用',{exact:true}).click()
+    await expect.poll(()=>request()?.get('app_id')).toBe(b.id)
+    await expect(trend).toHaveCount(0)
+    await expect(card('会话数').locator('.dashboardNumber')).toHaveText('8')
+    await expect(card('Token 用量')).toContainText('10.1 K')
+  })
+}
+
+test('旧接口或无可比期间不显示环比',async({page})=>{
+  await fixture(page,'user',false,[7880,2250],[1,1],()=>null)
+  await page.goto('/dashboard')
+  await expect(page.getByRole('region',{name:'会话数',exact:true})).toBeVisible()
+  await expect(page.locator('.dashboardComparison, .dashboardComparisonPeriod')).toHaveCount(0)
+})

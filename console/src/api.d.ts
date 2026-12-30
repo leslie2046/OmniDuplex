@@ -2346,6 +2346,35 @@ export interface components {
             /** Owner */
             owner: string;
         };
+        /** DashboardComparison */
+        DashboardComparison: {
+            /** Active Users */
+            active_users?: number | null;
+            /** Avg Ttfa Ms */
+            avg_ttfa_ms?: number | null;
+            /** Connection Success Pp */
+            connection_success_pp?: number | null;
+            /** Cutoff */
+            cutoff?: string | null;
+            /** Duration */
+            duration?: number | null;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Sessions */
+            sessions?: number | null;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Total Tokens */
+            total_tokens?: number | null;
+            /** Turns */
+            turns?: number | null;
+        };
         /** DashboardRollupApp */
         DashboardRollupApp: {
             /** Id */
@@ -2407,6 +2436,7 @@ export interface components {
             browser_sessions: number;
             /** Closed Duration Seconds */
             closed_duration_seconds: number;
+            comparison?: components["schemas"]["DashboardComparison"] | null;
             /** Completed Sessions */
             completed_sessions: number;
             /**
