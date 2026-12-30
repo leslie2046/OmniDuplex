@@ -84,7 +84,7 @@ for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','re
   await second.locator('.perfStage summary').click()
   await expect(first.getByText('首输出 12 ms',{exact:false})).toBeVisible()
   await expect(second.getByText('首输出 40 ms',{exact:false})).toBeVisible()
-  await expect(native.getByText('各原生请求时钟与网关独立。',{exact:false})).toBeVisible()
+  await expect(native.getByText('各原生请求时钟与网关独立。',{exact:false})).toHaveCount(0)
   expect(filtered).toEqual([])
   await expect(panel.locator('.perfTools')).toContainText('test__lookup')
   await expect(panel.locator('.perfGateway')).not.toContainText('test__lookup')

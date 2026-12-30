@@ -3,7 +3,7 @@ import {useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table,drawerRow} from './ui'
 import {request,type Session} from './client'
-import {consoleZone, defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp} from './console-time'
+import {defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp} from './console-time'
 import wave from '../.generated/wave.svg?raw'
 import {UsageMetrics} from './usage-metrics'
 import {SessionDrawer} from './session-detail'
@@ -28,7 +28,6 @@ function badge(row:Row){
 export default function DashboardPanel({session}:{session:Session}){
   const admin=session.user.role==='admin'
   const zone=session.time_zone??defaultConsoleZone
-  const zoneLabel=consoleZone(zone).label
   const [app,setApp]=useState('')
   const [period,setPeriod]=useState('1')
   const [start,setStart]=useState(relativeConsoleDate(zone))
@@ -63,7 +62,7 @@ export default function DashboardPanel({session}:{session:Session}){
   }
 
   return <>
-    <div className="title"><div><h1>仪表盘</h1><small>平台汇总 · 当前身份域</small></div><div className="tools"><Button href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button><Button type="primary" href="/playground" icon={<Icon name="Mic"/>}>在线调试</Button></div></div>
+    <div className="title"><h1>仪表盘</h1><div className="tools"><Button href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button><Button type="primary" href="/playground" icon={<Icon name="Mic"/>}>在线调试</Button></div></div>
     <div className="title dashboardFilters"><h2>会话与用量</h2><div className="filters">
       <Select aria-label="筛选平台用量应用" value={app} options={[{value:'',label:'全部应用'},...(data?.platform_apps??[]).map(a=>({value:a.id,label:a.name})),...(app&&!(data?.platform_apps??[]).some(a=>a.id===app)?[{value:app,label:'已选应用不可用'}]:[])]} onChange={setApp}/>
       <Select aria-label="时间范围" value={period} options={[{value:'1',label:'今天'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'},{value:'custom',label:'自定义日期'}]} onChange={value=>{setPeriod(value);setPage(1)}}/>
@@ -72,7 +71,7 @@ export default function DashboardPanel({session}:{session:Session}){
       <Select aria-label="自动刷新频率" value={interval} options={intervals} onChange={changeInterval}/></div>
     </div></div>
     {period==='custom'&&<div className="filters dashboardDates"><label>开始日期<Input type="date" value={start} max={today} onChange={e=>{setStart(e.target.value);setPage(1)}}/></label><label>结束日期<Input type="date" value={end} max={today} onChange={e=>{setEnd(e.target.value);setPage(1)}}/></label></div>}
-    <div className="title dashboardFreshness"><small>统计时区 <b>{zoneLabel}</b></small>{comparison&&<small className="dashboardComparisonPeriod">对比区间 {comparison.start} 至 {comparison.end}{comparison.cutoff&&` ${zonedClock(comparison.cutoff,zone).slice(0,5)}`}</small>}<small role="status">{query.isFetching?'刷新中…':query.dataUpdatedAt?`${query.isRefetchError?'最近成功更新':'最近更新'} ${zonedClock(query.dataUpdatedAt,zone)}`:''}</small></div>
+    <div className="title dashboardFreshness">{comparison&&<small className="dashboardComparisonPeriod">对比区间 {comparison.start} 至 {comparison.end}{comparison.cutoff&&` ${zonedClock(comparison.cutoff,zone).slice(0,5)}`}</small>}<small role="status">{query.isFetching?'刷新中…':query.dataUpdatedAt?`${query.isRefetchError?'最近成功更新':'最近更新'} ${zonedClock(query.dataUpdatedAt,zone)}`:''}</small></div>
     {!valid?<Alert type="warning" message="请选择有效日期，范围不超过 31 天且不得晚于今天。"/>:query.isPending?<Spin/>:!data?<Alert type="error" message="无法读取仪表盘数据" action={<Button onClick={()=>void query.refetch()}>重试</Button>}/>:<>
       {query.isRefetchError&&<Alert type="warning" message="刷新失败，仍显示上次成功采样。"/>}
       {!admin&&!data.apps.length?<section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>创建应用后即可在 Playground 测试语音和文本对话。</p><Button type="primary" href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section>:null}

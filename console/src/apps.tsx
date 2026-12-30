@@ -303,7 +303,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
       <p>选择推理服务后，就可以调试对话并创建应用密钥。</p>
       <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button>
     </section></>:<>
-      <div className="title"><div><h1>应用</h1><p>同一登录域内已启用用户共享应用、密钥及会话记录。创建者仅用于审计。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
+      <div className="title"><h1>应用</h1><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="title appFiltersBar"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>

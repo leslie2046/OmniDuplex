@@ -47,7 +47,7 @@ export default function AuditPanel({session}:{session:Session}){
   const open=(r:Row)=><Button type="link" aria-haspopup="dialog" icon={<Icon name="ChevronRight" size={16}/>} onClick={e=>showDetail(r,e.currentTarget)}>详情</Button>
   if(session.user.role!=='admin')return <Alert type="warning" message="需要管理员权限"/>
   return <>
-    <PageHeading title="审计日志" description="记录账号、应用、接入凭证和平台配置变更。"/>
+    <PageHeading title="审计日志"/>
     <section className="panel"><div className="title"><h2>操作记录</h2><Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching} disabled={!valid} onClick={()=>list.refetch()}>刷新</Button></div>
       <div className="filters auditFilters">
         <Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索操作者、操作或目标" placeholder="操作者、操作或目标" maxLength={100} value={q} onChange={e=>{setQ(e.target.value);setPage(1)}}/>

@@ -85,7 +85,7 @@ export default function UsersPanel({session}:{session:Session}){
   </Empty>
   return <>
     <PageHeading title="用户管理" badge={list.data&&`${list.data.pending} 人等待审批`}
-      description={session.auto_approve?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。'}/>
+      description={session.auto_approve?'自动审批':'人工审批'}/>
     <section className="panel directory" aria-labelledby="directory-title">
       <div className="title"><h2 id="directory-title">平台用户</h2>
         <Button type="text" size="small" title="刷新用户" aria-label="刷新用户" icon={<Icon name="RotateCcw"/>}

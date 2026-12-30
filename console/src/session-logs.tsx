@@ -38,7 +38,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
     refetchInterval:detail?false:15000
   })
   const rows=list.data?.items||[]
-  const zoneLabel=consoleZone(currentConsoleZone()).label
+  const startLabel=`开始时间（${consoleZone(currentConsoleZone()).label}）`
   const filtered=!!(q||status||channel)
   const searchLabel='搜索会话 ID 或密钥名称'
   const open=(row:Log,element:HTMLElement)=>{trigger.current=element;setDetail(row)}
@@ -58,7 +58,6 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
         onChange={value=>{setChannel(value);setPage(1)}}/>
       {filtered&&<Button type="link" onClick={()=>{setQuery('');setChannel('');setStatus('');setPage(1)}}>重置</Button>}
     </div>
-    <small>时间使用 <b>{zoneLabel}</b></small>
     {list.error?<Alert type="error" message="无法加载会话日志，请刷新重试。"/>:
       list.isPending?<Spin/>:!rows.length?<Empty description={filtered?'没有匹配的会话':'暂无会话记录'}/>:<>
         <div className="wide"><Table<Log> rowKey="id" dataSource={rows} onRow={rowAction} pagination={false} columns={[
@@ -66,14 +65,14 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
           {title:'用户',render:(_,row)=>row.user_username??'—'},
           {title:'状态',render:(_,row)=>badge(row)},
           {title:'时长',render:(_,row)=>duration(row.duration_seconds)},
-          {title:'开始时间',render:(_,row)=>formatTime(row.started_at)},
+          {title:startLabel,render:(_,row)=>formatTime(row.started_at)},
           {title:'操作',align:'right',render:(_,row)=>action(row)}
         ]}/></div>
         <div className="narrow">{rows.map(row=><article key={row.id} {...rowAction(row)}>
           <div className="title"><code title={row.id}>{correlationLabel('ses',row.id,rows.map(item=>item.id))}</code>{badge(row)}</div>
           <dl><dt>用户</dt><dd>{row.user_username??'—'}</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>
-            <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd></dl>
+            <dt>{startLabel}</dt><dd>{formatTime(row.started_at)}</dd></dl>
           <div className="title"><small>配置版本 v{row.app_version}</small>{action(row)}</div>
         </article>)}</div>
         <div className="title"><small>共 {list.data.total} 条</small>

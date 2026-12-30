@@ -47,7 +47,7 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
     runtimePending={runtime.isPending} runtimeError={!!runtime.error} sampledAt={query.data?.sampled_at??''}
     refreshing={query.isFetching||runtime.isFetching||policyQuery.isFetching}
     refresh={()=>{void query.refetch();void runtime.refetch();void policyQuery.refetch()}}/>
-  return <><div className="title"><div><h1>推理服务</h1><p>同一推理模式可配置多个实例。打开服务详情查看实际主机与运行状态。</p></div><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching||runtime.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button></div></div>
+  return <><div className="title"><h1>推理服务</h1><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching||runtime.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button></div></div>
     <div className="inferenceGrid">{services.map(s=>{
       const {running,ready,note}=runtimeCounts(forService(s.id),sharedCascade)
       return <section className="panel od-card-entry" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2><a className="od-card-link" href={route(s.id)} onClick={followLink} aria-label={appModes[s.id]+'服务详情'}>{appModes[s.id]}</a></h2><small>{s.id}</small></div></div>{s.id==='minicpm-o'?<div className="tools"><span className="state">模型运行：{nativeStatus(forService(s.id))}</span><span>Gateway：{badge(s)}</span></div>:badge(s)}</div>

@@ -95,8 +95,9 @@ export default function McpPanel({session}:{session:Session}){
   const legacy=editing&&editing.label===label&&!/^[a-z0-9_-]{1,24}$/.test(label)
   const labelError=legacy||!label?'':!/^[a-z0-9_-]{1,24}$/.test(label)?'服务标识格式不正确。':
     list.data?.servers.some(s=>s.id!==editing?.id&&s.label===label)?'该服务标识已被使用。':''
-  const oldEndpoint=maskedEndpoint(editing)
-  const oldAuth=maskedAuthorization(editing)
+  const endpointChanged=endpoint.trim()!==maskedEndpoint(editing)
+  const authChanged=authorization.trim()!==maskedAuthorization(editing)
+  const directoryChanged=endpointChanged||authChanged||label.trim()!==editing?.label
   // A native button loses focus when disabled during an async operation.
   // Restore focus after React has re-enabled the action, so the Drawer
   // receives keyboard events (including Escape) instead of the page body.
@@ -173,12 +174,10 @@ export default function McpPanel({session}:{session:Session}){
     if(editor!=='new'&&editor!=='edit')return
     const value=endpoint.trim(),auth=authorization.trim()
     if(!name.trim()||!label||labelError||!value){setError('请填写服务名称、有效的服务标识和 Endpoint。');return}
-    const endpointChanged=value!==oldEndpoint,authChanged=auth!==oldAuth
     if((endpointChanged&&containsMask(value))||(authChanged&&containsMask(auth))){setError('请输入完整的新凭据，不要保留脱敏占位符。');return}
     if(editing&&endpointChanged&&editing.has_authorization&&!authChanged){setError('更改 Endpoint 时，请重新填写 Authorization 或清空。');return}
     void run(async()=>{
       const common={name:name.trim(),label:label.trim(),enabled:editing?.enabled??true}
-      const changed=endpointChanged||authChanged||label.trim()!==editing?.label
       let saved:Server
       if(editing){
         const spec={...common,version:editing.version,...(endpointChanged?{endpoint:value}:{}),...(authChanged?{authorization:auth}:{})} satisfies ApiBody<'/api/admin/mcp/{sid}','patch'>
@@ -191,7 +190,7 @@ export default function McpPanel({session}:{session:Session}){
       await refresh()
       // Registration and connection changes discover the directory automatically.
       // Saving is committed even if the upstream is temporarily unreachable.
-      if(changed&&saved.enabled){
+      if(directoryChanged&&saved.enabled){
         try{await discover(saved)}
         catch{setNotice('服务已保存，但未能更新工具目录。请打开服务详情重试。')}
       }
@@ -208,7 +207,7 @@ export default function McpPanel({session}:{session:Session}){
   const feedback=<>{error&&<Alert type="error" message={error}/>}
     {notice&&<Alert type="warning" message={notice}/>}</>
   return <>
-    <div className="title"><div><h1>MCP</h1><p>所有已启用用户均可编辑服务名称和开放工具。更改会影响引用此服务的应用。</p></div>{admin&&<Button type="primary" icon={<Icon name="Plus"/>} disabled={busy} onClick={()=>open('new')}>注册 MCP 服务</Button>}</div>
+    <div className="title"><h1>MCP</h1>{admin&&<Button type="primary" icon={<Icon name="Plus"/>} disabled={busy} onClick={()=>open('new')}>注册 MCP 服务</Button>}</div>
     <div className="filters mcpFilters"><Input allowClear prefix={<Icon name="Search"/>} value={q} aria-label="搜索服务或工具" placeholder="搜索服务或工具" onChange={e=>setQ(e.target.value)}/><Select aria-label="服务状态" value={filter} options={[{value:'',label:'全部状态'},{value:'enabled',label:'已启用'},{value:'disabled',label:'已停用'}]} onChange={setFilter}/></div>
     {!editor&&!selected&&feedback}
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取 MCP 目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:!servers.length?<section className="panel"><Empty description="暂无匹配的 MCP 服务">{(q||filter)&&<Button onClick={()=>{setQ('');setFilter('')}}>清除筛选</Button>}</Empty></section>:<div className="mcpCards">{servers.map(s=>
@@ -234,7 +233,7 @@ export default function McpPanel({session}:{session:Session}){
             <Button disabled={busy} onClick={()=>setAllowlist(undefined)}>取消</Button>
             <Button type="primary" loading={busy} onClick={()=>saveTools(selected)}>保存白名单</Button>
           </div></>}
-          </div>:<Empty description="尚未发现工具"><p>更新目录以获取工具说明和参数。</p></Empty>}
+          </div>:<Empty description="尚未发现工具"/>}
       </div>}
     </Drawer>
     <Dialog open={!!editor} title={editor==='new'?'注册 MCP 服务':editor==='edit'?'管理服务':editor==='delete'?'删除服务':'工具详情'} footer={editor==='tool'?null:undefined}
@@ -250,7 +249,9 @@ export default function McpPanel({session}:{session:Session}){
           {labelError&&<Alert type="error" message={labelError}/>}
           <label>Endpoint<Input value={endpoint} autoComplete="off" spellCheck={false} maxLength={4096} onChange={e=>setEndpoint(e.target.value)} placeholder="https://mcp.example.com/mcp"/></label>
           <label>Authorization（可选）<Input value={authorization} autoComplete="off" spellCheck={false} maxLength={8192} onChange={e=>setAuthorization(e.target.value)} placeholder="Bearer token"/></label>
-          <Notice>支持 Streamable HTTP。配置和凭据加密存储，修改连接后需重新更新工具目录。</Notice>
+          {editor==='edit'&&editing&&directoryChanged&&<Notice>{editing.enabled
+            ?'保存后将自动更新工具目录。'
+            :'保存后请先启用服务，再更新工具目录。'}</Notice>}
           {editor==='edit'&&editing&&<div className="mcpDangerZone"><Button danger onClick={()=>open('delete',editing)}>删除服务</Button></div>}</>:<Notice>连接地址和访问凭证由管理员维护。</Notice>}
         </>}
         {editor==='delete'&&<p>确认删除「{editing?.name}」及其工具目录和所有应用授权？不会删除上游服务。</p>}

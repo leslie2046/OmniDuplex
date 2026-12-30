@@ -93,7 +93,6 @@ function NativeRequests({detail,model,sessionId,canRead,nativePeers}:{detail:Tra
     {detail.native_requests.map((r,i)=><section className="perfResponse" key={r.request_ref}>
       <Waterfall stages={r.stages} model={model} requestNumber={i+1} sessionId={sessionId} requestRef={r.request_ref} canRead={canRead} nativePeers={nativePeers}/>
     </section>)}
-    <small>各原生请求时钟与网关独立。条形为观测区间，竖线为首输出；未完成或缺测不补齐。</small>
     {detail.native_requests_truncated&&<Notice>该响应超过 8 个原生请求，仅保留前 8 个已关联请求的观测。</Notice>}
   </section>
 }

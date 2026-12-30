@@ -4,7 +4,7 @@ import {Alert,Button,Empty,HistoryTrend,Icon,Notice,Select,Spin,type TrendPoint,
 import {currentConsoleZone,formatTime,request} from './client'
 import {consoleZone} from './console-time'
 import type {ApiResponse} from './api-contract'
-import {historyHours,historyInteractionHelp} from './inference-performance'
+import {historyHours,HistoryChartHelp} from './inference-performance'
 
 type History=ApiResponse<'/api/admin/inference/gpu-history'>
 type Point=History['points'][number]
@@ -50,7 +50,7 @@ export default function GpuHistory({monitorId,hours,setHours,device,setDevice}:{
   },[data])
   const refresh=()=>void query.refetch()
   return <section className="panel inferenceHistorySection" aria-label="GPU 历史趋势">
-    <div className="title"><div><h2>GPU 历史趋势</h2><small>监控实例 {monitorId} · 所选物理 GPU</small></div>
+    <div className="title"><div><div className="tools"><h2>GPU 历史趋势</h2>{!!data?.points.length&&<HistoryChartHelp/>}</div><small>监控实例 {monitorId} · 所选物理 GPU</small></div>
       <div className="tools inferenceHistoryFilters">
         <Select aria-label="历史时间范围" value={hours} onChange={v=>{setReading(null);setHours(v);setDevice(undefined)}} options={historyHours}/>
         {data?.devices.length?<Select className="inferenceGpuDevice" aria-label="历史 GPU 设备" virtual={false} value={device??data.selected_device_ref??undefined}
@@ -62,12 +62,11 @@ export default function GpuHistory({monitorId,hours,setHours,device,setDevice}:{
       {!data.enabled&&<Notice>历史采集已关闭，仍可查看保留期限内已有记录。</Notice>}
       {!data.points.length?<Empty description="暂无历史采样。旧版采集器需要升级，且后台采集需等待首个有效设备样本。"/>:<>
         <small>{formatTime(data.start)} — {formatTime(data.end)} · 每 {data.step_minutes} 分钟最多一个实际样本 · {data.points.length} 条 · {consoleZone(zone).label}</small>
-        <small>{historyInteractionHelp}</small>
         <div className="inferenceHistoryCharts">{metrics.map((m,i)=><HistoryTrend key={m.name} title={m.name} unit={m.unit} labels={m.labels}
           points={charts.metrics[i].points} note={charts.metrics[i].note} range={charts.range} zone={zone} reading={reading} onReadingChange={setReading}
           variant={m.variant} ceiling={m.ceiling} kind="sample" empty="该指标暂无有效历史采样"/>)}</div>
       </>}
-      <Notice>数据来自 Console PostgreSQL，保留 {data.retention_days} 天。缺失区间不连线、不填零。7 天视图取每 5 分钟最后一条实际样本（非平均值）。GPU 为主机级物理设备指标，不代表 Stage 的资源归属。设备选项包含近期历史设备，不代表当前在线状态。</Notice>
+      <Notice>数据保留 {data.retention_days} 天，缺测处留空。7 天视图取每 5 分钟最后一个样本。</Notice>
     </>}
   </section>
 }

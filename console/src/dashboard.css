@@ -22,6 +22,7 @@
 .dashboardMiniStats .dashboardKpi { padding-block:var(--od-space-3);gap:var(--od-space-1) }
 .dashboardMiniStats .dashboardNumber { font-size:var(--od-title) }
 .dashboardPair { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);min-width:0 }
+.dashboardFreshness [role=status] { margin-inline-start:auto;text-align:end }
 .dashboardFilters .ant-select { min-width:120px;max-width:280px }
 .dashboardDates label { display:grid;gap:var(--od-space-2);flex:1 }
 .dashboardRefresh { gap:0 }

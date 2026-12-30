@@ -398,7 +398,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
             disabled={!selectedIds.has(t.id)&&(!t.available||selected.length>=32)}
             onChange={on=>change({tool_ids:on?[...selected,t.id]:selected.filter(v=>v!==t.id)})}/>
         </Row>):<Empty image={<Icon name="Inbox" size={24}/>} description={list.tools.length
-          ?<><b>没有匹配的工具</b><small>试试工具名称或来源。</small></>
+          ?<b>没有匹配的工具</b>
           :<><b>暂无可用工具</b><small>请联系管理员注册 MCP。</small></>}>
           {!!list.tools.length&&<Button onClick={clear}>清除搜索</Button>}
         </Empty>}
@@ -411,7 +411,6 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
           <Button disabled={page===pages} onClick={()=>turnPage(page+1)}>下一页</Button>
         </div>}
       </div>
-      <small>同一应用的所有密钥共享授权，最多 32 项。</small>
     </section><section className="panel"><h2>调用限制</h2>
       {number('max_tool_rounds','最大调用轮数',1,5)}
       {number('tool_result_timeout_s','结果等待（秒）',1,120)}

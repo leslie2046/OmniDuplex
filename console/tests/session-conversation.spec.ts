@@ -53,6 +53,8 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(chat.locator('.historyBubble')).toHaveCount(6)
     await expect(chat.getByText('ASR 识别记录',{exact:true})).toHaveCount(0)
     await expect(chat.locator('.historyTurn')).toHaveCount(3)
+    await expect(chat.locator('.historyTurn').nth(1)).toHaveCSS('border-top-width','0px')
+    await expect(chat.locator('.historyHeading')).toHaveCSS('border-bottom-width','1px')
     await expect(chat.locator('.historyTurn > .title').filter({hasText:/第\s*\d+\s*轮/})).toHaveCount(0)
     await expect(chat.locator('.historyTurn > .title small')).toHaveCount(3)
     if(drawer||mobile)await page.locator('.sessionBrief summary').click()

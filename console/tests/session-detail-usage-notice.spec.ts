@@ -87,6 +87,7 @@ for(const role of ['user','admin'] as const)test('D-56 通知只转告警中心�
     expect(alertsRequests).toBe(0)
   }else{
     await expect(page.getByRole('heading',{name:'告警中心'})).toBeVisible()
+    await expect(page.getByText('查看当前故障、历史告警及通知投递记录。')).toHaveCount(0)
     await expect.poll(()=>alertsRequests).toBe(1)
   }
 })

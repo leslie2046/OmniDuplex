@@ -46,7 +46,7 @@ function Records({session,route}:{session:Session;route:string}){
   const activeDetail=(a:AlertState):RecordDetail=>({kind:'active',record:a,trigger:open.get(a.alert_key)})
   const tabs=[{id:'active',label:'当前告警'+(history.isSuccess?' ('+states.length+')':''),href:'/alerts'},{id:'history',label:'历史告警',href:'/alerts/history'},{id:'notifications',label:'通知记录',href:'/alerts/notifications'}]
   return <div className="alertCenter">
-    <div className="title"><PageHeading title="告警中心" description="查看当前故障、历史告警及通知投递记录。"/><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching} onClick={()=>void query.refetch()}>{tab==='notifications'?'刷新通知':'刷新告警'}</Button><Button href="/settings/alerts" icon={<Icon name="Settings2"/>}>告警通知设置</Button></div></div>
+    <div className="title"><PageHeading title="告警中心"/><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching} onClick={()=>void query.refetch()}>{tab==='notifications'?'刷新通知':'刷新告警'}</Button><Button href="/settings/alerts" icon={<Icon name="Settings2"/>}>告警通知设置</Button></div></div>
     <PageTabs label="告警中心" items={tabs} current={tab}/>
     {query.isPending?<section className="panel"><Spin/></section>:query.isError?<Alert type="error" message={tab==='notifications'?'无法读取通知记录':'无法读取后台告警'} action={<Button onClick={()=>void query.refetch()}>重试</Button>}/>:tab==='notifications'?<>
       <div className="alertStats">{[['已送达',deliveries.filter(d=>d.status==='sent').length],['发送失败',deliveries.filter(d=>d.status==='failed').length],['待发送',deliveries.filter(d=>d.status==='pending'||d.status==='sending').length]].map(([label,count])=><section className="panel" key={label}><small>{label}</small><strong>{count}</strong></section>)}</div>

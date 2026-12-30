@@ -34,6 +34,7 @@ for (const {name, width, height} of views) {
       await page.goto('/users')
       await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
       await expect(page.getByText('2 人等待审批')).toBeVisible()
+      await expect(page.getByText('人工审批', {exact:true})).toBeVisible()
       await expect(page.getByText(`共 ${accounts.length} 条`)).toBeVisible()
       await screenshotFont(page)
       await page.mouse.move(0,0)

@@ -113,6 +113,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
 
     await search.fill('opaque-h')
     await expect(catalog.getByText('没有匹配的工具')).toBeVisible()
+    await expect(catalog.getByText('试试工具名称或来源。')).toHaveCount(0)
     await catalog.getByRole('button',{name:'清除搜索'}).last().click()
     await expect(search).toHaveValue('')
     await expect(search).toBeFocused()
@@ -147,6 +148,7 @@ test('搜索不能绕开 32 项上限，恢复调用限制不丢跨页选择，�
   const search=catalog.getByRole('textbox',{name:'搜索工具名称或来源'})
   await search.fill('Test__32')
   await expect(catalog.getByRole('switch',{name:'Test__32'})).toBeDisabled()
+  await expect(catalog.getByText(/所有密钥共享授权/)).toHaveCount(0)
   await search.fill('Test__00')
   await catalog.getByRole('switch',{name:'Test__00'}).click()
   await search.fill('Test__32')
