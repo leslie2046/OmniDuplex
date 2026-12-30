@@ -103,7 +103,7 @@ EDITS["engine/duplex/session/engine_session.py"].append((
 # autostart=0 handshake. Capture before that initial acknowledgement too.
 EDITS["engine/duplex/session/runner.py"].append((
     '        self.emit({"type": "session.created", "session": session.as_public_dict()})',
-    '        capture_sampling = getattr(self.plugin, "capture_session_sampling", None)\n'
+    '        capture_sampling = getattr(getattr(self, "plugin", None), "capture_session_sampling", None)\n'
     '        if callable(capture_sampling):\n'
     '            try:\n'
     '                runtime = dict(session.runtime_config)\n'

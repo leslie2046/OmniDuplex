@@ -133,6 +133,36 @@ class PinnedPlaygroundOpen(unittest.IsolatedAsyncioTestCase):
            RealtimeProjectionState=projection,
            DuplexPlaybackCommitPolicy=Box(ACK_ONLY=Box(value="ack_only")))["DuplexSessionRunner"]
 
+        # Actual Cascade sampling configuration and capture; only the stage
+        # port's defaults are simulated. API LLM and ASR routes are independent.
+        class Sampling:
+            def __init__(self, temperature):
+                self.temperature = temperature
+            def clone(self):
+                return Sampling(self.temperature)
+
+        temperature_field = "_omniduplex_local_temperature_readback"
+        cascade_src = ast.parse((Path(__file__).resolve().parents[1] /
+                                "plugins/omniduplex_native/cascade.py").read_text())
+        sampling_cls = execute("od_pinned_sampling", [methods(
+            cascade_src, "CascadeDuplexPlugin", "configure_sampling_params",
+            "capture_session_sampling",
+        )], SamplingParams=Sampling,
+           RequestOutputKind=Box(DELTA="delta", CUMULATIVE="cumulative", FINAL_ONLY="final"),
+           LOCAL_ASR_PARAMETERS="local_asr_parameters", ASR_INFO="api_asr_info",
+           LOCAL_TEMPERATURE_READBACK=temperature_field,
+           use_api=lambda config: config.get("managed_llm", False))["CascadeDuplexPlugin"]
+
+        from omniduplex_native.patch_public_session import EDITS
+        readback_source = EDITS["engine/duplex/session/engine_session.py"][-1][1]
+        def public_snapshot(session, metadata, capable):
+            payload = {"id":session.session_id, "metadata":metadata,
+                       "modalities":["text","audio"], ACK:capable, OUTPUT_ONLY:capable}
+            return readback(session, payload)
+        readback_scope = {}
+        exec("def readback(self, payload):\n" + readback_source, readback_scope)
+        readback = readback_scope["readback"]
+
         async def worker():
             return
 
@@ -143,21 +173,27 @@ class PinnedPlaygroundOpen(unittest.IsolatedAsyncioTestCase):
             {"type": "semantic_vad", "candidate_silence_ms": 1000, "max_silence_ms": 3000, "completion_threshold": .5},
             {"type": "semantic_vad", "candidate_silence_ms": 723, "max_silence_ms": 2140, "completion_threshold": .65},
         )
-        for requested, route, failure, capable in product(cases, ("local", "managed-api"), (False, True), (True, False)):
-            with self.subTest(requested=requested, route=route, failure=failure, capable=capable):
+        for requested, route, failure, capable, managed_llm in product(cases, ("local", "managed-api"), (False, True), (True, False), (False, True)):
+            with self.subTest(requested=requested, route=route, failure=failure, capable=capable, managed_llm=managed_llm):
                 fail_init = failure
                 metadata = {"omniduplex_console_output_id":"pg-fixture"}
                 extra = {"realtime_turn_detection":dict(requested, create_response=True, interrupt_response=False),
                          "realtime_metadata":metadata}
                 session = Box(session_id="fixture", config=Box(model="native", extra_body=extra),
-                              capabilities=Box(), runtime_config={RUNTIME: capable, "asr_route":route})
-                session.as_public_dict = lambda: {"id":session.session_id, "metadata":metadata,
-                    "modalities":["text","audio"], ACK:capable, OUTPUT_ONLY:capable}
+                              capabilities=Box(), runtime_config={RUNTIME: capable, "asr_route":route,
+                                                                   "managed_llm":managed_llm, "temperature":None})
+                session.as_public_dict = lambda: public_snapshot(session, metadata, capable)
+                session.replace_runtime_config = lambda value: setattr(session, "runtime_config", value)
                 c = control()
                 c._ctx = Box(session=session, manager=Box())
                 c._config, c._detector = None, None
                 runner = runner_cls()
                 runner.session, runner.control = session,c
+                runner.plugin = sampling_cls()
+                runner.plugin.llm, runner.plugin.codec = 2, 4
+                runner.plugin.api_tts_stage, runner.plugin.incremental_tts = None, False
+                defaults = (Sampling(.1), Sampling(.2), Sampling(.63))
+                runner.stage_port = Box(sampling_defaults=lambda: defaults)
                 # Exercise the installed start() hook, before any append or
                 # later session.update. The real managed buffer lifecycle is
                 # independently tested in test_managed_streaming_asr_head.
@@ -181,6 +217,12 @@ class PinnedPlaygroundOpen(unittest.IsolatedAsyncioTestCase):
                 for e in events:
                     snapshot = e["session"]
                     self.assertEqual(snapshot["metadata"], metadata)
+                    if managed_llm:
+                        self.assertNotIn("temperature", snapshot)
+                    else:
+                        self.assertEqual(snapshot["temperature"], .63)
+                    self.assertIsNone(session.runtime_config["temperature"])
+                    self.assertEqual(defaults[2].temperature, .63)
                     if capable and not failure:
                         self.assertEqual(snapshot[TURN_ACK], requested)
                         self.assertIsNotNone(c._detector)
