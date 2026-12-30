@@ -17,6 +17,6 @@
 | Realtime 公共事件协议 | [OD-v2 公共上下行事件](REALTIME_WIRE.md) |
 | Realtime 性能基准 | [全本地 / 全 API 多并发脚本](REALTIME_PERFORMANCE.md) |
 | 工具与实验 | [客户端工具](../CLIENT_TOOLS.md)、[实时 ASR](../REALTIME_ASR.md)、[Pipecat](../PIPECAT.md) |
-| UI 设计 | [设计档案](design/console/index.html)、[视觉规范](design/console/design-system.html)、[验收记录](design/console/REVIEW.md) |
+| UI 设计 | [前端信息与说明文案规范](design/frontend-content.md)、[设计档案](design/console/index.html)、[视觉规范](design/console/design-system.html)、[验收记录](design/console/REVIEW.md) |
 
 README 仅维护简介、快速开始与导航。计划文档不重复接口契约；接口以代码及 OpenAPI 为准。开发进度、迭代过程及人工验收只在 Issue/Project 管理，不重复维护阶段状态表。历史源码审计按固定版本保留，设计原型保留作为视觉验收依据。
