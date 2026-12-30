@@ -76,6 +76,47 @@ EDITS = {'engine/duplex/session/runner.py': [('            and session.capabilit
                                        'key not in {"text", "transcript", "assistant_text"}}\n'
                                        '        status = cast("str", event.get("status"))')]}
 
+# Capture the exact stage sampling configured during the accepted update. This
+# is optional for other plugins and never changes the actual sampling request.
+EDITS["engine/duplex/session/control.py"] = [(
+    '            self._ctx.plugin.configure_sampling_params(\n'
+    '                runtime_config=dict(candidate_runtime_config),\n'
+    '                defaults=tuple(self._ctx.stage_port.sampling_defaults()),\n'
+    '            )',
+    '            configured_sampling = self._ctx.plugin.configure_sampling_params(\n'
+    '                runtime_config=dict(candidate_runtime_config),\n'
+    '                defaults=tuple(self._ctx.stage_port.sampling_defaults()),\n'
+    '            )\n'
+    '            capture_sampling = getattr(self._ctx.plugin, "capture_session_sampling", None)\n'
+    '            if callable(capture_sampling):\n'
+    '                capture_sampling(candidate_runtime_config, configured_sampling)',
+)]
+EDITS["engine/duplex/session/engine_session.py"].append((
+    '        return payload\n',
+    '        temperature = self.runtime_config.get("_omniduplex_local_temperature_readback")\n'
+    '        if type(temperature) in (int, float) and 0 <= temperature <= 2:\n'
+    '            payload["temperature"] = temperature\n'
+    '        return payload\n',
+))
+
+# The first session.updated is projected from session.created on the usual
+# autostart=0 handshake. Capture before that initial acknowledgement too.
+EDITS["engine/duplex/session/runner.py"].append((
+    '        self.emit({"type": "session.created", "session": session.as_public_dict()})',
+    '        capture_sampling = getattr(getattr(self, "plugin", None), "capture_session_sampling", None)\n'
+    '        if callable(capture_sampling):\n'
+    '            try:\n'
+    '                runtime = dict(session.runtime_config)\n'
+    '                configured = self.plugin.configure_sampling_params(\n'
+    '                    runtime_config=dict(runtime), defaults=tuple(self.stage_port.sampling_defaults()))\n'
+    '                capture_sampling(runtime, configured)\n'
+    '                session.replace_runtime_config(runtime)\n'
+    '            except Exception:\n'
+    '                # Observation only; do not alter admission when sampling cannot be read.\n'
+    '                pass\n'
+    '        self.emit({"type": "session.created", "session": session.as_public_dict()})',
+))
+
 # Carry the committed user item IDs to the Cascade plugin on typed turns.
 # The marker distinguishes a new typed input from tool-result continuation.
 EDITS["engine/duplex/session/runner.py"].append((

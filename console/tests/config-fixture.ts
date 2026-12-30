@@ -14,7 +14,8 @@ export async function modelSchema(page:Page,localTtsInstructions=true){
   const fixed={features:['服务端配置'],parameters:[]}
   await localLlmCatalog(page,local)
   await page.route('**/api/me/apps/model-schema',r=>r.fulfill({json:{
-    profiles:{hosted_llm:llm,cascade:local,asr:fixed,judge:fixed,tts:{features:['语音合成'],parameters:['tts_speaker','tts_language','tts_instruct']},cascade_tts:{features:['语音合成'],parameters:['tts_speaker','tts_language',...(localTtsInstructions?['tts_instruct']:[])]}},
+    profiles:{hosted_llm:llm,cascade:local,asr:fixed,local_asr:{...fixed,models:['Qwen/Qwen3-ASR-0.6B','Qwen/Qwen3-ASR-1.7B'],asr_parameters:[{name:'temperature',scope:'upstream',type:'float',label:{zh_Hans:'温度'},min:0,max:2,step:0.01,default:0},{name:'max_tokens',scope:'upstream',type:'int',label:{zh_Hans:'最大输出 Token'},min:1,max:2048,step:1,default:256}]},judge:fixed,tts:{features:['语音合成'],parameters:['tts_speaker','tts_language','tts_instruct']},cascade_tts:{features:['语音合成'],parameters:['tts_speaker','tts_language',...(localTtsInstructions?['tts_instruct']:[])]}},
+    local_tts_default_voices:{'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice':'vivian','Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice':'vivian'},
     providers:{},rules:{temperature:{label:'温度',min:0,max:2,step:0.1,default:0.7},
       top_p:{label:'Top P',min:0.01,max:1,step:0.01},
       top_k:{label:'Top K',min:-1,max:100000,step:1,exclude:[0]},

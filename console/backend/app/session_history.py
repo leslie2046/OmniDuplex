@@ -78,6 +78,25 @@ def confirm_local_models(parameters, declaration, grant):
         parameters["model_names"] = names
 
 
+def confirm_local_parameters(parameters, session, grant):
+    """Complete the initial snapshot with actual Native-acknowledged values.
+
+    Native local TTS materializes the resolved speaker in runtime_config.
+    Hosted routes retain the signed Provider configuration, not local defaults.
+    Absent/invalid readback does not invent a value or erase an explicit request.
+    """
+    if grant.model != "cascade":
+        return
+    if not grant.tts_binding:
+        readback = session.get("tts_parameters")
+        if isinstance(readback, dict) and (voice := label(readback.get("tts_speaker"))):
+            parameters["speaker"] = voice
+    if not grant.binding or is_local(grant.binding):
+        temperature = session.get("temperature")
+        if type(temperature) in (int, float) and 0 <= temperature <= 2:
+            parameters["temperature"] = temperature
+
+
 @dataclass
 class Reply:
     """Text and spoken transcripts may mirror one another. Keep a single channel."""

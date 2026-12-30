@@ -51,7 +51,8 @@ from omniduplex_native.patch_console_output_modes import METADATA_ID, RUNTIME as
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
-PRIVATE = frozenset({ROUTE_INFO, LLM_THINKING_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
+LOCAL_TEMPERATURE_READBACK = "_omniduplex_local_temperature_readback"
+PRIVATE = frozenset({LOCAL_TEMPERATURE_READBACK, ROUTE_INFO, LLM_THINKING_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 PRIVATE |= {SEMANTIC_RUNTIME, LOCAL_ASR_PARAMETERS, LOCAL_ASR_HASH, LOCAL_ASR_ACK, "asr_parameters"}
 PRIVATE |= {"_speech_enabled", CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
@@ -360,6 +361,17 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                             setattr(params, key, runtime_config[key])
             configured.append(params)
         return tuple(configured)
+
+    def capture_session_sampling(self, runtime_config, configured):
+        """Snapshot the actual validated local LLM stage sampling for session ACK."""
+        runtime_config.pop(LOCAL_TEMPERATURE_READBACK, None)
+        if use_api(runtime_config) or not 0 <= self.llm < len(configured):
+            return
+        params = configured[self.llm]
+        if isinstance(params, SamplingParams):
+            value = params.temperature
+            if type(value) in (int, float) and 0 <= value <= 2:
+                runtime_config[LOCAL_TEMPERATURE_READBACK] = value
 
     async def prepare_runtime_config(self, config, *, model_config):
         return self.runtime_config_for_update(config, {})

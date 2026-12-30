@@ -144,6 +144,8 @@ def test_local_asr_yaml_bounds_and_partial_overrides():
     rules = {v.name:v for v in catalog().profiles["local_asr"].asr_parameters}
     assert (rules["temperature"].min,rules["temperature"].max)==(0,2)
     assert (rules["max_tokens"].min,rules["max_tokens"].max)==(1,2048)
+    assert rules["temperature"].default == 0 and rules["max_tokens"].default == 256
+    assert validated_local_asr({}) == {}
     assert validated_local_asr({"temperature":0.3})=={"temperature":0.3}
     assert validated_local_asr({"max_tokens":512})=={"max_tokens":512}
     for invalid in ({"max_tokens":2.5},{"max_tokens":0},{"temperature":True},{"temperature":float("nan")},{"temperature":2.1},{"delay":"low"}):
@@ -282,3 +284,12 @@ def test_explicit_local_deployment_model_selection(monkeypatch):
     monkeypatch.setenv("OMNI_LOCAL_ASR_MODEL", "")
     with pytest.raises(ValueError, match="unsupported OMNI_LOCAL_ASR_MODEL"):
         _local_model("OMNI_LOCAL_ASR_MODEL", models)
+
+
+def test_local_tts_reference_voices_are_exact_manifest_defaults():
+    from omniduplex_native.api_tts_profile import voice_profile
+    defaults = catalog().local_tts_default_voices
+    for size in ("0.6B", "1.7B"):
+        model = f"Qwen/Qwen3-TTS-12Hz-{size}-CustomVoice"
+        assert defaults[model] == voice_profile("native_qwen3_tts", model)["default_voice"] == "vivian"
+    assert "unknown" not in defaults

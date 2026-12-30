@@ -31,7 +31,7 @@ from .protocol import (
     LLM_ACK_FIELD, LOCAL_MODELS_FIELD, NATIVE_MODELS, SEMANTIC_INTERRUPT, native_event, parse_event, to_public,
 )
 from .playground_modes import ERROR as PLAYGROUND_OUTPUT_ERROR, UPDATE as PLAYGROUND_OUTPUT_UPDATE, PlaygroundModes
-from .session_history import confirm_local_models, snapshot
+from .session_history import confirm_local_models, confirm_local_parameters, snapshot
 from .session_activity import SDK_DEFAULT_USER, SDK_USER_HEADER, SDK_USER_PATTERN
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, SEMANTIC_PREFLIGHT_EVENT, TraceWriter
 from .realtime import consume_ticket
@@ -770,6 +770,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 session = event.get("session")
                 if isinstance(session, dict):
                     confirm_local_models(initial_parameters, session.get(LOCAL_MODELS_FIELD), grant)
+                    confirm_local_parameters(initial_parameters, session, grant)
                 trace.enqueue(("parameters", initial_parameters))
                 initial_parameters = None
             if playground.negotiated:

@@ -121,3 +121,32 @@ test('Playground 模型页按真实 API 绑定展示且不猜测未上报本地 
   await expect(model).not.toContainText('pm_tts')
   await expect(model).not.toContainText('MiniMax / MiniMax')
 })
+
+for(const size of ['0.6B','1.7B'])for(const configured of [false,true])test('本地 ASR 配置参考值及恢复默认 · '+size+' '+configured,async({page})=>{
+  const inventory={cascade:{local:{asr:'Qwen/Qwen3-ASR-'+size},managed:{}}}
+  await appFixture(page,inventory)
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[{...localApp,asr_model_id:null}]}))
+  await page.route('**/api/me/apps/mixed/defaults',r=>r.fulfill({json:{version:3,model:'cascade',defaults:{allow_override:true},
+    inherits_override:true,service_defaults:{allow_override:true},local_asr_options_supported:true,
+    stage_defaults:configured?{asr:{temperature:0.3,max_tokens:512}}:{}}}))
+  await page.goto('/apps/mixed/model')
+  const settings=page.getByRole('button',{name:'设置语音识别参数'})
+  await expect(settings).toBeEnabled()
+  await settings.click()
+  const dialog=page.getByRole('dialog')
+  const temp=dialog.getByRole('spinbutton',{name:'温度',exact:true})
+  const tokens=dialog.getByRole('spinbutton',{name:'最大输出 Token',exact:true})
+  const toggle=dialog.getByRole('switch',{name:'自定义最大输出 Token',exact:true})
+  await expect(temp).toHaveValue(configured?'0.3':'0')
+  await expect(tokens).toHaveValue(configured?'512':'256')
+  await expect(temp).toBeDisabled()
+  await expect(tokens).toBeDisabled()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(tokens).toBeEnabled()
+  await tokens.fill('128')
+  await dialog.getByRole('button',{name:'恢复默认值'}).click()
+  await expect(toggle).not.toBeChecked()
+  await expect(tokens).toBeDisabled()
+  await expect(tokens).toHaveValue(configured?'512':'256')
+})

@@ -3281,6 +3281,10 @@ export interface components {
                     [key: string]: components["schemas"]["ModelProfile"];
                 };
             };
+            /** Local Tts Default Voices */
+            local_tts_default_voices?: {
+                [key: string]: string;
+            };
             /** Profiles */
             profiles: {
                 [key: string]: components["schemas"]["ModelProfile"];

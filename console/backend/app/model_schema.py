@@ -180,6 +180,7 @@ class ModelCatalog(BaseModel):
     profiles: dict[str, ModelProfile]
     providers: dict[str, dict[str, ModelProfile]] = Field(default_factory=dict)
     asr_providers: dict[str, dict[str, ModelProfile]] = Field(default_factory=dict)
+    local_tts_default_voices: dict[str, str] = Field(default_factory=dict)
 
 
 def load_catalog(root: Path) -> ModelCatalog:
@@ -217,7 +218,12 @@ def load_catalog(root: Path) -> ModelCatalog:
 def catalog() -> ModelCatalog:
     result = load_catalog(Path(__file__).with_name("providers"))
     from .protocol import NATIVE_TTS_MODEL
-    from omniduplex_native.api_tts_profile import local_tts_supports_instructions
+    from omniduplex_native.api_tts_profile import local_tts_supports_instructions, provider_catalog
+    # Published reference defaults, not live Head session parameters.
+    result.local_tts_default_voices = {
+        model: voice for model, profile in provider_catalog().get("native_qwen3_tts", {}).get("models", {}).items()
+        if isinstance(voice := profile.get("default_voice"), str) and voice in profile.get("voices", ())
+    }
     local = result.profiles["tts"].model_copy(deep=True)
     if not local_tts_supports_instructions(NATIVE_TTS_MODEL):
         local.parameters.remove("tts_instruct")

@@ -2,6 +2,11 @@ import { useId, useRef, useState } from 'react'
 import { Input, Select, Switch } from './ui'
 
 const voices = ['Vivian','Serena','Uncle_Fu','Dylan','Eric','Ryan','Aiden','Ono_Anna','Sohee']
+// The catalog supplies the trusted YAML default; only normalize its display case.
+export function localTtsReferenceSpeaker(defaultVoices?:Readonly<Record<string,string>>,modelId?:string|null){
+  const voice=modelId&&defaultVoices&&Object.hasOwn(defaultVoices,modelId)?defaultVoices[modelId]:undefined
+  return typeof voice==='string'&&voice?voices.find(value=>value.toLowerCase()===voice.toLowerCase())??voice:undefined
+}
 // Match the voice styles offered by webui.
 const presets = [
   {value:'calm',label:'自然平稳（默认）',prompt:'用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。'},
