@@ -69,7 +69,7 @@ function ReferencedApplication({id,session}:{id:string;session:Session}){
     {detail.isPending?<Spin/>:detail.isError?<section className="panel"><Empty description="应用不存在、已解除引用或无权访问"/><Button onClick={()=>detail.refetch()}>重试</Button></section>:
       <section className="panel"><div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2>{detail.data.name}</h2><small>{detail.data.id}</small></div></div><span className={'state '+(detail.data.enabled?'active':'')}>{detail.data.enabled?'已启用':'已停用'}</span></div>
       <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||localModel(inventory,route,'llm')||localName(undefined,'llm')}</dd><dt>ASR</dt><dd>{detail.data.asr_model||localModel(inventory,route,'asr')||localName(undefined,'asr')}</dd><dt>TTS</dt><dd>{detail.data.tts_model||localModel(inventory,route,'tts')||localName(undefined,'tts')}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
-      <Notice>此应用由其他用户管理。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
+      <Notice>此应用不在当前可管理的应用列表内。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
 }
 
 function KeyList({rows,app,busy,open,tools,enable}:{rows:Key[],app:App,busy:boolean,tools?:string[],
@@ -140,7 +140,7 @@ function KeyList({rows,app,busy,open,tools,enable}:{rows:Key[],app:App,busy:bool
   </>
 }
 
-function AppQuickAccess({app,own,wsUrl,llmBinding,asrBinding,ttsBinding,refresh,refreshing,error}:{app:App;own:boolean;wsUrl:string;
+function AppQuickAccess({app,wsUrl,llmBinding,asrBinding,ttsBinding,refresh,refreshing,error}:{app:App;wsUrl:string;
   llmBinding:string;asrBinding:string;ttsBinding:string;refresh:()=>void;refreshing:boolean;error:boolean}){
   const canConnect=canConnectApp(app)
   return <div className="appSplit appQuickAccess">
@@ -151,7 +151,7 @@ function AppQuickAccess({app,own,wsUrl,llmBinding,asrBinding,ttsBinding,refresh,
       </div>:<Notice>实时网关暂未开放此推理模式。</Notice>}
       <div className="tools">
         {canConnect&&<CopyButton key={wsUrl} value={wsUrl} label="复制地址"/>}
-        {own&&<Button href={address(app.id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
+        <Button href={address(app.id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>
         <Button href={'/guide/'+encodeURIComponent(app.id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
       </div>
       {error&&<Alert type="error" message="无法读取配置" action={<Button size="small" loading={refreshing} onClick={refresh}>重试</Button>}/>}
@@ -197,9 +197,8 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const inventory=useLocalModels(session.user.id,creating||operation==='edit'||Boolean(current&&tab==='')).data
   const editorASR=localModel(inventory,{model,provider_model_id:bound,asr_model_id:null,tts_model_id:target?.model===model?target?.tts_model_id:undefined},'asr')
   const ttsCatalog=useTtsCatalog(session.user.id,tab===''&&Boolean(current?.tts_model_id),current?.tts_model_id?current.id:undefined)
-  const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
-  const own=!!current&&owns(current)
-  const showKeys=own&&tab==='keys'
+  const isCreator=(app:App)=>app.owner_id===session.user.id
+  const showKeys=!!current&&tab==='keys'
   const showLogs=!!current&&tab==='logs'
   const managed=list.data?.find(a=>a.id===managedId)
   const apiSpeech=!!(asr||target?.model===model&&operation==='edit'&&target?.tts_model_id)
@@ -304,17 +303,17 @@ export default function Apps({session,route}:{session:Session;route:string}){
       <p>选择推理服务后，就可以调试对话并创建应用密钥。</p>
       <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button>
     </section></>:<>
-      <div className="title"><div><h1>应用</h1><p>所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
+      <div className="title"><div><h1>应用</h1><p>同一登录域内已启用用户共享应用、密钥及会话记录。创建者仅用于审计。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="title appFiltersBar"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard od-card-entry" key={a.id}>
           <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><h2><a className="od-card-link" href={address(a.id)} onClick={followLink}>{a.name}</a></h2></div>
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
-          <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
+          <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {isCreator(a)?'我':a.creator??'未记录'}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
           <div className="appFacts"><div><small>今日会话</small><b className="od-card-metric-value" title={a.today_sessions==null?"统计不可用":"按控制台时区与连接开始时间统计"}>{a.today_sessions??"—"}</b></div><div><small>今日活跃用户</small><b className="od-card-metric-value" title={a.today_active_users==null?"统计不可用":"按控制台时区统计；Console 账号与 SDK 用户标识分别去重，SDK 未传标识按每个应用一个 defaultUser 统计"}>{a.today_active_users??"—"}</b></div><div><small>P50 首音</small><b className="od-card-metric-value" title={a.today_p50_ttfa_ms==null?"今日暂无有效首音样本":"按控制台时区统计今日完成轮次的 Gateway TTFA P50"}>{a.today_p50_ttfa_ms==null?"—":<>{a.today_p50_ttfa_ms.toLocaleString("zh-CN")} <small>ms</small></>}</b></div></div>
-          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{owns(a)?toggle(a):<Button href={address(a.id)+'/model'}>编辑配置</Button>}{a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
       </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回应用</Button></section>):
     <>
@@ -323,24 +322,24 @@ export default function Apps({session,route}:{session:Session;route:string}){
           <div className="appHeadHeading"><h1 className="appHeadName" aria-label={current.name}><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/></h1>{state(current)}</div>
           <dl className="appHeadMeta"><div><dt>App ID</dt><dd><code>{current.id}</code></dd></div><div><dt>推理模式</dt><dd>{appModes[current.model]}</dd></div><div><dt>版本</dt><dd>v{current.version}</dd></div></dl></div></div>
           <div className="tools appHeadActions"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
-          {!own&&<Tag>创建者 · {current.creator}</Tag>}{canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
+          {!isCreator(current)&&<Tag>创建者 · {current.creator??'未记录'}</Tag>}{canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
-        <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||value!=='keys').map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
+        <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或启用密钥。已有密钥仍可停用。"/>}
       <ConfigurationPanel key={current.id} session={session} app={current} tab={tab}/>
-      {['model','defaults','tools'].includes(tab)?null:tab==='monitor'?<AppMonitor key={id} appId={id} session={session}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id} ownApp={own}/>:showKeys?<section className="panel">
+      {['model','defaults','tools'].includes(tab)?null:tab==='monitor'?<AppMonitor key={id} appId={id} session={session}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
         {!operation&&error&&<Alert type="error" message={error}/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList enable={enable} key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
-      </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<AppQuickAccess key={current.id} app={current} own={own} wsUrl={wsUrl}
+      </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<AppQuickAccess key={current.id} app={current} wsUrl={wsUrl}
         llmBinding={llmModel?llmChoiceName(llmModel,inventory):llmPlaceholder(models,current.provider_model_id)} asrBinding={asrBinding} ttsBinding={ttsBinding} refresh={()=>void list.refetch()} refreshing={list.isFetching} error={list.isRefetchError}/>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
-      {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}
+      {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></div>}
     </Dialog>
     <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='disableKey'||operation==='toggle'&&target?.enabled}
       okText={operation==='disableKey'?'确认停用':title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&!validBinding}}

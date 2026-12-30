@@ -278,9 +278,8 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,
         assert {r["id"] for r in group["responses"]}=={r["id"] for r in linked_rows}
         assert len(group["calls"])==2 and len(group["messages"])==1
         assert member.get(root+"/history-round",params={"response_ref":linked_rows[1]["id"]}).json()==group
-        denied_text=admin.get(root+"/history-round",params=query)
-        assert denied_text.is_success and denied_text.json()["messages"]==[]
-        assert len(denied_text.json()["responses"])==2
+        shared_text=admin.get(root+"/history-round",params=query)
+        assert shared_text.is_success and shared_text.json()==group
         assert pending.get(root+"/history-round",params=query).status_code==403
         assert member.get(root+"/history-round").status_code==422
         assert member.get(root+"/history-round",params={**query,"response_ref":linked_rows[0]["id"]}).status_code==422

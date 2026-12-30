@@ -227,7 +227,7 @@ def dashboard_router(database, current):
         app_rows = db.execute(app_query).all()
         platform_apps = [DashboardRollupApp(id=aid, name=name) for aid, name, _, _ in app_rows]
         apps = [DashboardApp(id=aid, name=name, owner=account_label(owner, uid), owned=uid == actor.id)
-                for aid, name, owner, uid in app_rows if actor.role == "admin" or uid == actor.id]
+                for aid, name, owner, uid in app_rows]
 
         log = RealtimeSession
         date_scope = [log.started_at >= lower, log.started_at < upper, log.started_at <= stamp]
@@ -263,23 +263,20 @@ def dashboard_router(database, current):
         if term := q.strip():
             matches = [log.id.icontains(term, autoescape=True), log.app_id.icontains(term, autoescape=True),
                        Application.name.icontains(term, autoescape=True)]
-            if actor.role == "admin":
-                matches.extend([User.name.icontains(term, autoescape=True),
-                                User.username.icontains(term, autoescape=True),
-                                initiator.name.icontains(term, autoescape=True),
-                                initiator.username.icontains(term, autoescape=True)])
+            matches.extend([User.name.icontains(term, autoescape=True),
+                            User.username.icontains(term, autoescape=True),
+                            initiator.name.icontains(term, autoescape=True),
+                            initiator.username.icontains(term, autoescape=True)])
             query = query.where(or_(*matches))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10))
         return DashboardView(apps=apps, platform_apps=platform_apps, session_history_scope="issuer",
                              **usage.model_dump(), total=total, rows=[
-            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=(account_label(owner, row.user_id)
-                                if actor.role == "admin" or row.user_id == actor.id else ""),
+            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=account_label(owner, row.user_id),
                          owned=row.user_id == actor.id, source=row.source, status=label,
-                         user_username=(browser_name if actor.role == "admin" or (row.browser_user_id or row.user_id) == actor.id
-                                        else None) if row.source == "browser" else sdk_display_user(row),
-                         user_id=row.user_id if actor.role == "admin" or row.user_id == actor.id else None,
+                         user_username=browser_name if row.source == "browser" else sdk_display_user(row),
+                         user_id=row.user_id,
                          active=bool(is_active),
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))

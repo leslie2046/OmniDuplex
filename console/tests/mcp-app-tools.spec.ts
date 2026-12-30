@@ -67,7 +67,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     await expect(catalog.getByRole('switch',{name:'Docs__search'})).toBeChecked()
     await expect(catalog.getByRole('switch',{name:'Data__location'})).toBeDisabled()
     await expect(prev()).toBeDisabled()
-    if(width===1440&&theme==='light')await expect(page.getByRole('link',{name:'API 密钥'})).toHaveCount(0)
+    await expect(page.getByRole('link',{name:'API 密钥'})).toBeVisible()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
     expect(await search.evaluate(input=>{
       const color=(value:string)=>value.match(/\d+(?:\.\d+)?/g)!.slice(0,3).map(Number)

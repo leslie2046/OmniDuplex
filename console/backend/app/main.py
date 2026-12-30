@@ -17,7 +17,7 @@ from sqlalchemy import case, create_engine, delete, event, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
-from .apps import router, revoke_owner_keys
+from .apps import router
 from .config import Settings
 from .logging_filters import configure_connection_logging
 from .dashboard import dashboard_router
@@ -318,8 +318,6 @@ def create_app(settings: Settings | None = None, *, transport=None):
                 User.issuer == cfg.oidc_issuer, User.id != user.id,
                 User.status == "active", User.role == "admin").limit(1)):
             raise HTTPException(409, "last_admin")
-        if action == "disable":
-            revoke_owner_keys(db, user.id)
         if action != "approve":
             revoke(db, user)
         user.version += 1

@@ -106,7 +106,7 @@ class Grant:
 def active_apps(cfg):
     return select(Application).join(User, Application.owner_id == User.id).where(
         Application.enabled, Application.model.in_(NATIVE_MODELS),
-        User.issuer == cfg.oidc_issuer, User.status == "active")
+        User.issuer == cfg.oidc_issuer)
 
 
 def with_key(query):

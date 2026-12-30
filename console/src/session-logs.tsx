@@ -21,7 +21,7 @@ function duration(seconds:number){
 const badge=(row:Log)=><span className={'state '+({open:'active',ended:'',failed:'pending'}[row.status])}>
   {statuses[row.status]}</span>
 
-export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:number;ownApp:boolean}){
+export default function SessionLogs({appId,userId}:{appId:string;userId:number}){
   const [page,setPage]=useState(1)
   const [q,setQuery]=useState('')
   const [status,setStatus]=useState('')
@@ -33,14 +33,14 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
   if(status)params.set('status',status)
   if(channel)params.set('source',channel)
   const list=useQuery({
-    queryKey:['session-logs',userId,appId,ownApp,params.toString()],
+    queryKey:['session-logs',userId,appId,params.toString()],
     queryFn:()=>request<Page>('/api/me/apps/'+appId+'/sessions?'+params),
     refetchInterval:detail?false:15000
   })
   const rows=list.data?.items||[]
   const zoneLabel=consoleZone(currentConsoleZone()).label
   const filtered=!!(q||status||channel)
-  const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
+  const searchLabel='搜索会话 ID 或密钥名称'
   const open=(row:Log,element:HTMLElement)=>{trigger.current=element;setDetail(row)}
   const rowAction=(row:Log)=>drawerRow(element=>open(row,element))
   const action=(row:Log)=><Button type="link" aria-haspopup="dialog" onClick={event=>open(row,event.currentTarget)}>详情</Button>
@@ -48,7 +48,6 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
         onClick={()=>list.refetch()}>刷新</Button></div>
-    {!ownApp&&<small>只读 · 当前应用。不显示其他所有人的密钥名称。</small>}
     <div className="filters">
       <Input allowClear prefix={<Icon name="Search"/>} placeholder={searchLabel}
         aria-label={searchLabel} maxLength={100} value={q}

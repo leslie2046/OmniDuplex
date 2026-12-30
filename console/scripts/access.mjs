@@ -77,7 +77,7 @@ try {
   await admin.goto(origin+'/apps/'+appId)
   const sharedQuick=admin.getByRole('region',{name:'快速接入'})
   await expect(sharedQuick.getByRole('link',{name:'查看接入文档'})).toBeVisible()
-  await expect(sharedQuick.getByRole('link',{name:'管理密钥'})).toHaveCount(0)
+  await expect(sharedQuick.getByRole('link',{name:'管理密钥'})).toBeVisible()
   await expect(admin.getByRole('link',{name:'在线调试'})).toHaveAttribute('href','/playground/'+appId)
   await member.getByRole('link',{name:'在线调试'}).click()
   await expect(member.getByRole('heading',{name:'Playground'})).toBeVisible()
@@ -169,7 +169,7 @@ try {
   const keyList=await (await member.request.get(keyEndpoint)).json()
   expect(keyList).toHaveLength(1)
   expect(JSON.stringify(keyList).includes(createdSecret)).toBe(false)
-  // The retired UI control is absent, but owner-only API compatibility remains.
+  // The retired UI control is absent, but same-issuer API compatibility remains.
   const {csrf:keyCsrf}=await (await member.request.get(origin+'/api/me')).json()
   const reset=await member.request.post(keyEndpoint+'/'+keyList[0].id+'/reset',{
     headers:{Origin:origin,'X-CSRF-Token':keyCsrf}
@@ -231,10 +231,10 @@ try {
   const adminDashboard=await (await admin.request.get(origin+'/api/me/dashboard')).json()
   expect(adminDashboard.apps.some(a=>a.id===appId&&!a.owned)).toBe(true)
   expect(adminDashboard.apps.some(a=>a.id===adminApp.id&&a.owned)).toBe(true)
-  const isolated=await (await member.request.get(origin+'/api/me/dashboard?app_id='+adminApp.id)).json()
-  expect(isolated.apps.some(a=>a.id===adminApp.id)).toBe(false)
-  expect(isolated.sessions).toBe(0)
-  expect(isolated.rows.map(row=>row.app_id)).toEqual([appId])
+  const sharedDashboard=await (await member.request.get(origin+'/api/me/dashboard?app_id='+adminApp.id)).json()
+  expect(sharedDashboard.apps.some(a=>a.id===adminApp.id&&!a.owned)).toBe(true)
+  expect(sharedDashboard.sessions).toBe(0)
+  expect(sharedDashboard.rows.map(row=>row.app_id)).toEqual([appId])
   expect((await member.request.get(origin+'/api/me/dashboard?start=2000-01-01')).status()).toBe(422)
   await member.goto(origin+'/dashboard')
   await expect(member.getByRole('heading',{name:'仪表盘'})).toBeVisible()
@@ -388,14 +388,14 @@ try {
   expect(JSON.stringify(dbMcp)).not.toContain('private-mcp-test')
   expect((await admin.request.delete(origin+'/api/admin/mcp/'+dbMcp.id+'?version='+dbMcp.version,{headers:providerHeaders})).status()).toBe(204)
   await check(admin)
-  // A regular, approved visitor can use an enabled same-issuer app without
-  // receiving its owner privileges or disclosing their private conversation.
+  // Every enabled member of the same issuer can administer the shared app
+  // and read session contents, independently of the app creator.
   await member.goto(origin+'/apps')
   const borrowedCard=member.locator('article.appCard').filter({hasText:adminApp.name})
   await expect(borrowedCard.getByRole('link',{name:'调试',exact:true})).toHaveAttribute('href','/playground/'+adminApp.id)
   await member.goto(origin+'/guide/'+adminApp.id)
   await expect(member.getByRole('link',{name:'在线调试'})).toHaveAttribute('href','/playground/'+adminApp.id)
-  await expect(member.getByRole('link',{name:'管理当前应用密钥'})).toHaveCount(0)
+  await expect(member.getByRole('link',{name:'管理当前应用密钥'})).toHaveAttribute('href','/apps/'+adminApp.id+'/keys')
   await member.getByRole('link',{name:'在线调试'}).click()
   await member.getByRole('combobox',{name:'输入模式'}).press('ArrowDown')
   await member.getByRole('option',{name:'仅文本输入',exact:true}).click()
@@ -412,9 +412,11 @@ try {
   const sessionPath=origin+'/api/me/sessions/'+borrowed.rows[0].id
   await expect.poll(async()=>((await (await member.request.get(sessionPath+'/messages')).json()).items??[])
     .some(m=>m.content==='访客自己的模拟正文')).toBe(true)
-  expect((await admin.request.get(sessionPath+'/messages')).status()).toBe(403)
+  const sharedMessages=await admin.request.get(sessionPath+'/messages')
+  expect(sharedMessages.status()).toBe(200)
+  expect((await sharedMessages.json()).items.some(m=>m.content==='访客自己的模拟正文')).toBe(true)
   expect((await admin.request.get(sessionPath+'/responses')).status()).toBe(200)
-  expect((await member.request.get(origin+'/api/me/apps/'+adminApp.id+'/keys')).status()).toBe(404)
+  expect((await member.request.get(origin+'/api/me/apps/'+adminApp.id+'/keys')).status()).toBe(200)
 
   await admin.goto(origin+'/users')
   await expect(admin.getByText('平台用户')).toBeVisible()

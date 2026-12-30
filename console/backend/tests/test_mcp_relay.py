@@ -20,7 +20,8 @@ from tests.test_access import setup, signin, legacy_app
 
 
 @pytest.mark.parametrize("model", ["cascade"])
-def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
+@pytest.mark.parametrize("browser", [False, True])
+def test_gateway_mcp_and_client_function(setup, monkeypatch, model, browser):
     setup.mcp_executor_enabled = True
     async def discovery(connection, label):
         return {"lookup": (None, None)}, None
@@ -52,10 +53,15 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     server = admin.post(url + "/discover").json()
     tid = server["tools"][0]["id"]
     assert admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).is_success
-    app = legacy_app(setup, admin, {"name": "Voice", "model": model}).json()
+    from tests.test_access import change, profile
+    creator, peer = signin(setup, "creator"), signin(setup, "peer")
+    for client in (creator, peer):
+        assert change(admin, profile(client), "approve").is_success
+    app = legacy_app(setup, creator, {"name": "Voice", "model": model}).json()
     root = "/api/me/apps/" + app["id"]
     assert admin.patch(root + "/mcp", json={"version": app["version"], "tool_ids": [tid]}).is_success
-    issued = admin.post(root + "/keys", json={"name": "SDK"}).json()
+    issued = peer.post(root + "/keys", json={"name": "SDK"}).json()
+    assert change(admin, profile(creator), "disable").is_success
     observed = []
 
     def upstream(ws):
@@ -112,8 +118,13 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            if browser:
+                assert peer.post("/v1/realtime/tickets", json={"app_id":app["id"]}).status_code == 204
+                headers = {"origin":setup.origin, "cookie":"; ".join(f"{k}={v}" for k,v in peer.cookies.items())}
+            else:
+                headers = {"authorization":"Bearer " + issued["secret"]}
             with TestClient(create_app(setup)) as proxy, proxy.websocket_connect(
-                "/v1/realtime?model=" + model + "&diagnostics=performance,mcp", headers={"authorization": "Bearer " + issued["secret"]}
+                "/v1/realtime?model=" + model + "&diagnostics=performance,mcp", headers=headers
             ) as ws:
                 ws.send_json({"type": "session.update", "session": {"model": model,
                     "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}})
@@ -142,7 +153,11 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
                         break
                 assert len(metadata) == 1
                 assert metadata[0]["status"] == "completed"
-                assert "cloud-result" not in json.dumps(metadata)
+                if browser:
+                    assert "cloud-result" in metadata[0]["output"]
+                else:
+                    assert "cloud-result" not in json.dumps(metadata)
+                assert "private-test" not in json.dumps(metadata)
                 # The simulated upstream returns after r2. Wait for the gateway
                 # to send its final observation and close after draining the
                 # async persistence queue; TestClient context teardown can

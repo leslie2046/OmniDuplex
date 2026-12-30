@@ -20,7 +20,7 @@ async function fixture(page:Page,{id=3,role='user',rows=[sample]}:{id?:number;ro
 }
 
 for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']] as const){
-  test('快速接入同排操作、同源地址和所有者权限 · '+width+' '+theme,async({page,context},info)=>{
+  test('快速接入同排操作、同源地址和同域共享权限 · '+width+' '+theme,async({page,context},info)=>{
     await page.setViewportSize({width,height:width===390?844:920})
     await page.addInitScript(theme=>localStorage.setItem('od-theme',theme),theme)
     await context.grantPermissions(['clipboard-write','clipboard-read'])
@@ -47,7 +47,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
       return matches
     })).toBe(true)
     await expect(connection.getByRole('link',{name:'查看接入文档'})).toHaveAttribute('href','/guide/app_demo')
-    await expect(connection.getByRole('link',{name:'管理密钥'})).toHaveCount(own?1:0)
+    await expect(connection.getByRole('link',{name:'管理密钥'})).toBeVisible()
     await expect(page.getByRole('link',{name:'在线调试'})).toHaveAttribute('href','/playground/app_demo')
     const [a,b]=await Promise.all([connection.boundingBox(),metadata.boundingBox()])
     expect(a&&b).toBeTruthy()
@@ -63,7 +63,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     await expect(connection.getByText('已复制')).toBeVisible()
     await expect(connection.getByRole('button',{name:'检查接入配置'})).toHaveCount(0)
     const actions=connection.locator('.tools')
-    await expect(actions.locator('button,a')).toHaveText(own?[/复制地址|已复制/,'管理密钥','查看接入文档']:[/复制地址|已复制/,'查看接入文档'])
+    await expect(actions.locator('button,a')).toHaveText([/复制地址|已复制/,'管理密钥','查看接入文档'])
     if(width===1440){
       const ys=await actions.locator('button,a').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().y))
       expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1)

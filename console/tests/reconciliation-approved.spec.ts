@@ -73,7 +73,7 @@ test('D-12、D-57 从快速接入到站内文档，保留权限和占位符',asy
   await chosen.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText('团队应用',{exact:true}).click()
   await expect(page).toHaveURL('/guide/app_team#tools')
-  await expect(page.getByRole('link',{name:'管理当前应用密钥'})).toHaveCount(0)
+  await expect(page.getByRole('link',{name:'管理当前应用密钥'})).toHaveAttribute('href','/apps/app_team/keys')
   await expect(page.getByRole('link',{name:'在线调试'})).toHaveAttribute('href','/playground/app_team')
   await expect(page.getByText('6 把',{exact:true})).toHaveCount(0)
   await page.goto('/guide/nonexistent')

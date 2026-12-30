@@ -34,7 +34,7 @@ def ticket_router(cfg: Settings, database, current):
         if user.status != "active":
             raise HTTPException(403, "approval_required")
         app = db.scalar(select(Application).join(User, User.id == Application.owner_id).where(
-            Application.id == value.app_id, User.status == "active", User.issuer == user.issuer))
+            Application.id == value.app_id, User.issuer == user.issuer))
         if not app:
             raise HTTPException(404, "app_missing")
         if not app.enabled:
@@ -103,6 +103,6 @@ def consume_ticket(db: Session, cfg: Settings, socket: WebSocket) -> BrowserTick
                          Application.id == ticket.app_id, Application.version == ticket.app_version,
                          Application.enabled, Application.model.in_(NATIVE_MODELS),
                          LoginSession.expires > stamp, actor.status == "active",
-                         actor.issuer == cfg.oidc_issuer, User.status == "active",
+                         actor.issuer == cfg.oidc_issuer,
                          User.issuer == cfg.oidc_issuer)).one_or_none()
     return BrowserTicket(*row) if row else None

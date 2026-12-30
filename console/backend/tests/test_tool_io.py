@@ -71,7 +71,7 @@ def test_owner_encryption_session_bound_and_retention(setup):
         persist(engine,setup,"tool1",[record])
         persist(engine,setup,"tool3",[record])
         url = f"/api/me/sessions/tool1/tool-io/{REF}"
-        assert admin.get(url).status_code == 403
+        assert admin.get(url).status_code == 200
         result = member.get(url)
         assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
         assert "actual result" in result.json()["fields"][1]["value"]
@@ -82,8 +82,9 @@ def test_owner_encryption_session_bound_and_retention(setup):
         with Session(engine) as db:
             row = db.get(RealtimeToolIO,("tool1",REF))
             assert row.ciphertext.startswith("v1:") and "actual result" not in row.ciphertext
-            audit = db.scalar(select(Audit).where(Audit.action=="tool_io.read"))
-            assert audit.actor_id == viewer and "actual result" not in audit.after
+            audits = db.scalars(select(Audit).where(Audit.action=="tool_io.read")).all()
+            assert {audit.actor_id for audit in audits} == {owner, viewer}
+            assert all("actual result" not in audit.after for audit in audits)
         big = [project(f"{i:032x}", json.dumps({"text":"文"*30000}, ensure_ascii=False), '"'+("答"*30000)+'"', "completed") for i in range(1,15)]
         persist(engine,setup,"tool1",big)
         with Session(engine) as db:

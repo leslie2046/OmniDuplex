@@ -115,11 +115,11 @@ function chooseTestApp(){
 function appList(){
 if(!apps.length)return firstApp('应用')
 const visibles=apps.filter(a=>matches(a.name+a.id+llm(a),a.mode,true))
-return title(pages.apps[0],go('create','创建应用','Plus','primary'),'所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。')+
+return title(pages.apps[0],go('create','创建应用','Plus','primary'),'同一登录域内已启用用户共享应用、密钥及会话记录。创建者仅用于审计。')+
 search('搜索应用名称或 App ID',['全部模式',...publicModes.map(i=>modes[i])],`<small>共 ${visibles.length} 个应用</small>`)+
 `<div class="grid tiles">${visibles.map(a=>{
 const i=apps.indexOf(a)
-return `<div class="card"><div class="between">${ident(a.ic,`<a href="#overview/${i}">${e(a.name)}</a>`,a.id,colors[i%5])}${act('manage:'+i,'','Ellipsis','ghost')}</div><div class="between">${tag(modes[a.mode])}<small>创建者 · ${a.creator||'我'}</small>${appStatus(a)}</div><div class="row muted">${I('BrainCircuit',16)}${e(llm(a))}</div><div class="tileFacts">${pair('今日会话',a.count)}${pair('云端工具',activeTools(a).length)}${pair('有效密钥',activeKeys(a).length)}</div><div class="between rule">${go('overview/'+i,'应用详情','ArrowUpRight')}<div class="row">${a.creator?go('model/'+i,'编辑配置','Pencil','small'):act('toggleApp:'+i,a.enabled?'停用':'启用','Power','small')}${!a.creator&&ready(a)?go('debug/'+i,'调试','Mic','small'):''}</div></div></div>`}).join('')}</div>`+(visibles.length?'':blank())
+return `<div class="card"><div class="between">${ident(a.ic,`<a href="#overview/${i}">${e(a.name)}</a>`,a.id,colors[i%5])}${act('manage:'+i,'','Ellipsis','ghost')}</div><div class="between">${tag(modes[a.mode])}<small>创建者 · ${a.creator||'我'}</small>${appStatus(a)}</div><div class="row muted">${I('BrainCircuit',16)}${e(llm(a))}</div><div class="tileFacts">${pair('今日会话',a.count)}${pair('云端工具',activeTools(a).length)}${pair('有效密钥',activeKeys(a).length)}</div><div class="between rule">${go('overview/'+i,'应用详情','ArrowUpRight')}<div class="row">${act('toggleApp:'+i,a.enabled?'停用':'启用','Power','small')}${ready(a)?go('debug/'+i,'调试','Mic','small'):''}</div></div></div>`}).join('')}</div>`+(visibles.length?'':blank())
 }
 const form=(id,fields,label='保存修改')=>`<form class="stack" data-form="${id}">${fields}<div class="actions"><button class="primary">${I('Check',16)}${label}</button></div></form>`
 function modelForm(a){
@@ -136,7 +136,7 @@ function createApp(){
 return title('创建应用',go('apps','返回列表','ArrowLeft','small'))+`<div class="split">${section('基本信息',form('create',input('name','应用名称','','例如，智能客服','required maxlength="24"')+input('desc','用途说明','','选填','maxlength="80"')+modelForm({mode:0,model:0}),'创建应用'))}${section('接入步骤',`<div>${line('01　绑定一种推理模式')}${line('02　配置会话和工具')}${line('03　在应用内创建密钥')}${line('04　通过 WebSocket 接入')}</div>`+info('创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。'))}</div>`
 }
 function appShell(a){
-return `<section class="apphead"><div class="between"><div class="ident">${tile(a.ic)}<div><div class="row">${appChooser()}${appStatus(a)}</div><small>${a.id}　·　${modes[a.mode]}　·　${e(llm(a))}</small></div></div><div class="row">${act('manage:'+active,'管理','Settings2')}${a.creator?tag('创建者 · '+a.creator):go('debug/'+active,'在线调试','Mic','primary')}</div></div><div class="tabs">${appTabs.filter(t=>!a.creator||!['keys','usage'].includes(t)).map(t=>`<a ${page===t?'class="on" aria-current="page"':''} href="#${t}">${pages[t][0]}</a>`).join('')}</div></section>`
+return `<section class="apphead"><div class="between"><div class="ident">${tile(a.ic)}<div><div class="row">${appChooser()}${appStatus(a)}</div><small>${a.id}　·　${modes[a.mode]}　·　${e(llm(a))}</small></div></div><div class="row">${act('manage:'+active,'管理','Settings2')}${a.creator?tag('创建者 · '+a.creator):''}${ready(a)?go('debug/'+active,'在线调试','Mic','primary'):''}</div></div><div class="tabs">${appTabs.map(t=>`<a ${page===t?'class="on" aria-current="page"':''} href="#${t}">${pages[t][0]}</a>`).join('')}</div></section>`
 }
 const codeBlock=s=>`<div class="stack tight"><pre class="sample">${e(s)}</pre>${act('copy','复制示例','Copy','small')}</div>`
 const functionSample=JSON.stringify({type:'session.update',session:{tools:[{type:'function',name:'open_ticket',description:'打开工单页面',parameters:{type:'object',properties:{},required:[]}}]}},null,2)
@@ -144,7 +144,7 @@ const sdkSample=pathName+'\nAuthorization: Bearer <APP_API_KEY>'
 function appContent(){
 const a=app()
 let html=''
-if(page==='overview')html=`<div class="split">${section('快速接入',codeBlock(sdkSample)+`<div class="row">${a.creator?'':go('keys','管理应用密钥','KeyRound','small')}${go('guide','查看接入文档','BookOpen')}</div>`)}${section('应用信息',kv([['App ID',a.id],['调用标识',ids[a.mode]],['云端工具',activeTools(a).length+' 项'],['有效密钥',activeKeys(a).length+' 把'],['用途',e(a.desc||'未填写')]]))}</div>`
+if(page==='overview')html=`<div class="split">${section('快速接入',codeBlock(sdkSample)+`<div class="row">${go('keys','管理应用密钥','KeyRound','small')}${go('guide','查看接入文档','BookOpen')}</div>`)}${section('应用信息',kv([['App ID',a.id],['调用标识',ids[a.mode]],['云端工具',activeTools(a).length+' 项'],['有效密钥',activeKeys(a).length+' 把'],['用途',e(a.desc||'未填写')]]))}</div>`
 if(page==='model')html=`<div class="split">${section('推理服务',form('model',modelForm(a)+info('修改只影响新会话。已建立的连接继续使用原模型。'),'保存模型配置'))}${section('当前生效配置',kv([['推理模式',modes[a.mode]],['服务标识',ids[a.mode]],['模型',e(llm(a))],['活动会话',counts().filter(s=>s.a===a).length+' 路']])+`<p>每个应用绑定一个模式。切换模式前，请确认客户端支持目标服务的会话参数。</p>`)}</div>`
 if(page==='defaults')html=`<div class="split">${section('会话默认值',form('defaults',field('系统提示词',`<textarea name="prompt" placeholder="留空使用运行时默认值">${e(a.prompt)}</textarea>`)+(a.mode!==2?`<div class="grid two">${input('temp','Temperature',a.temp,'默认','type="number" step=".1" min="0" max="2"')}${input('max','最大输出 Token',a.max,'默认','type="number" min="1"')}${fieldSelect('voice','音色',['Vivian','使用服务默认音色'],a.voice)}${fieldSelect('interrupt','打断策略',['允许打断','只听不打断'],a.interrupt||0)}</div>`:'')+check('override','允许客户端覆盖这些默认值',a.override),'保存默认值'))}${section('参数优先级',line('01　客户端会话参数')+line('02　应用默认值')+line('03　推理服务默认值')+info('服务端限制始终生效。连接初始化后，只有模型支持的参数可动态更新。'))}</div>`
 if(page==='tools')html=a.mode===2?section('工具能力',info('当前端到端部署未开放工具。请使用支持工具调用的级联服务。')):`<div class="split">${section('云端 MCP 工具',form('tools','<p>从全局目录勾选工具，同一应用的所有密钥共享授权。</p>'+(servers.filter(s=>s.allowed.length&&(s.enabled||refs(s).includes(a))).map(s=>`<div class="inset"><div class="between line shade"><div class="row">${I(s.icon)}<b>${e(s.name)}</b></div>${s.enabled?tag(s.allowed.length+' 项'):dot('服务已停用','off')}</div>${s.tools.map((n,j)=>s.allowed.includes(n)&&(s.enabled||a.tools.includes(toolName(s,n)))?`<label class="ident line"><input type="checkbox" name="tool" value="${e(toolName(s,n))}" ${a.tools.includes(toolName(s,n))?'checked':''}><div>${e(s.labels[j])}<br><small class="mono">${e(toolName(s,n))}</small></div></label>`:'').join('')}</div>`).join('')||blank('暂无可选工具，请联系管理员开放 MCP 工具。'))+info('新增授权在新会话中生效，撤销后立即禁止再次调用。'),'保存授权'))}${section('客户端 Function','<p>在首次 session.update 注册函数，由当前客户端执行并回传结果。断开后清除。</p>'+codeBlock(functionSample)+info('注册名称不能与云端工具重复。客户端无需接触云端 MCP 凭证。'))}</div>`
@@ -489,8 +489,7 @@ modal(t,info(description)+(reason?input('reason','操作原因','','请说明原
 function stopSessions(test,reason){counts().filter(test).forEach(s=>{s.status='已结束';s.reason=reason})}
 function manage(i){
 const a=apps[i]
-if(a.creator)return drawer('管理应用',ident(a.ic,e(a.name),a.id)+info('创建者 · '+a.creator)+act('editApp:'+i,'编辑基本信息','Pencil'))
-drawer('管理应用',ident(a.ic,e(a.name),a.id)+act('editApp:'+i,'编辑基本信息','Pencil')+act('clone:'+i,'复制应用','Copy')+act('toggleApp:'+i,a.enabled?'停用应用':'启用应用','Power')+act('delete:'+i,'删除应用','Trash2','danger'))
+drawer('管理应用',ident(a.ic,e(a.name),a.id)+(a.creator?info('创建者 · '+a.creator):'')+act('editApp:'+i,'编辑基本信息','Pencil')+act('clone:'+i,'复制应用','Copy')+act('toggleApp:'+i,a.enabled?'停用应用':'启用应用','Power')+act('delete:'+i,'删除应用','Trash2','danger'))
 }
 function issue(i){
 const a=app(),old=a.keys[i]

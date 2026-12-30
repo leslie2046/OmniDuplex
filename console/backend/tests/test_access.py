@@ -295,7 +295,6 @@ def test_app_key_lifecycle(setup):
     assert user.post(root, json=spec).status_code == 409
     assert admin.get(root).json()[0]["id"] == app["id"]
     edit = dict(spec, enabled=False, version=1)
-    assert admin.patch(url, json=edit).status_code == 403
     keys = url + "/keys"
     payload = {"name": "sdk"}
     assert user.post(keys, json=dict(payload, expires_at="2020-01-01T00:00:00Z")).status_code == 422
@@ -304,16 +303,15 @@ def test_app_key_lifecycle(setup):
     assert issued["secret"] not in user.get(keys).text
     assert issued["secret"] not in admin.get("/api/admin/audit-events").text
     assert "digest" not in user.get(keys).text
-    assert admin.get(keys).status_code == 404
+    assert admin.get(keys).json() == user.get(keys).json()
     key = keys + "/" + issued["key"]["id"]
-    assert admin.post(key + "/revoke").status_code == 404
-    assert user.patch(url, json=edit).status_code == 200
+    assert admin.patch(url, json=edit).status_code == 200
     assert user.patch(url, json=edit).status_code == 409
     assert user.post(keys, json=payload).status_code == 409
     assert user.post(key + "/rotate", json=payload).status_code == 409
     assert user.patch(url, json=dict(edit, enabled=True, version=2)).status_code == 200
     with ThreadPoolExecutor(2) as pool:
-        tasks = [pool.submit(user.post, key + "/rotate", json=payload) for _ in range(2)]
+        tasks = [pool.submit(client.post, key + "/rotate", json=payload) for client in (user, admin)]
         results = [t.result() for t in tasks]
     assert sorted(r.status_code for r in results) == [201,409]
     rotated = next(r.json() for r in results if r.status_code == 201)
@@ -326,9 +324,8 @@ def test_app_key_lifecycle(setup):
     assert user.get(root).status_code == 401
     assert change(admin, disabled, "restore").status_code == 200
     user = signin(setup, "member")
-    assert user.get(root).json()[0]["active_keys"] == 0
-    assert admin.delete(url + "?version=3").status_code == 404
-    assert user.delete(url + "?version=3").status_code == 204
+    assert user.get(root).json()[0]["active_keys"] == 1
+    assert admin.delete(url + "?version=3").status_code == 204
     assert user.get(keys).status_code == 404
     assert user.get(root).json() == []
 
@@ -539,8 +536,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
         grant_b.version = saved_b.json()["version"]
         assert set(mcp_executor.routes(engine, setup, grant_b)) == {"global__lookup"}
         path = f"/api/me/apps/{grant.app_id}/keys/{grant.key_id}"
-        assert not two.patch(path, json={"enabled": False}).is_success
-        assert one.patch(path, json={"enabled": False}).json()["status"] == "disabled"
+        assert two.patch(path, json={"enabled": False}).json()["status"] == "disabled"
         assert mcp_executor.routes(engine, setup, grant) == {}
         assert one.patch(path, json={"enabled": True}).json()["status"] == "active"
         assert mcp_executor.routes(engine, setup, grant) == {}
@@ -587,10 +583,9 @@ def test_configuration_and_key_removal(setup):
     for revoked in (False, True):
         issued = owner.post(url + "/keys", json={"name": "demo"}).json()
         path = url + "/keys/" + issued["key"]["id"]
-        assert other.delete(path).status_code == 404
         if revoked:
             assert owner.post(path + "/revoke").status_code == 200
-        assert owner.delete(path).status_code == 204
+        assert other.delete(path).status_code == 204
         assert owner.delete(path).status_code == 404
         assert owner.get(url + "/keys").json() == []
         assert owner.get(root).json()[0]["active_keys"] == 0
@@ -634,9 +629,50 @@ def test_existing_resources_visible_after_approval(setup):
     spec = dict(name="Edited", enabled=True, model=app["model"], version=app["version"])
     assert editor.patch(url, json=spec).is_success
     assert creator.get(root).json()[0]["name"] == "Edited"
-    assert editor.get(url + "/keys").status_code == 404
+    assert editor.get(url + "/keys").json() == []
     assert editor.get(url + "/sessions").json() == {"items": [], "total": 0}
-    assert editor.delete(url + "?version=2").status_code == 404
+    assert editor.delete(url + "?version=2").status_code == 204
     audit = admin.get("/api/admin/audit-events").json()
     entry = next(row for row in audit if row["action"] == "app.update")
     assert entry["actor_id"] == profile(editor)["id"]
+
+
+def test_peer_key_management_audit_and_foreign_app_isolation(setup):
+    from app.models import Application, Audit, User
+    from sqlalchemy import select
+    admin, creator, peer = (signin(setup, sub) for sub in ("owner", "creator", "peer"))
+    for client in (creator, peer):
+        assert change(admin, profile(client), "approve").is_success
+    creator_id, peer_id = profile(creator)["id"], profile(peer)["id"]
+    app = creator.post("/api/me/apps", json={"name":"shared-keys", "model":"cascade"}).json()
+    root = "/api/me/apps/" + app["id"]
+    issued = peer.post(root+"/keys", json={"name":"fixture"}).json()
+    key = root+"/keys/"+issued["key"]["id"]
+    assert peer.patch(key, json={"enabled":False}).is_success
+    assert peer.patch(key, json={"enabled":True}).is_success
+    replaced = peer.post(key+"/reset").json()
+    replacement = root+"/keys/"+replaced["key"]["id"]
+    assert peer.post(replacement+"/revoke").is_success
+    assert peer.delete(replacement).status_code == 204
+    assert issued["secret"] not in peer.get(root+"/keys").text
+    assert replaced["secret"] not in creator.get(root+"/keys").text
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            foreign = User(issuer="https://foreign.test", subject="foreign", name="Foreign", status="active")
+            db.add(foreign); db.flush()
+            db.add(Application(id="foreign-app", owner_id=foreign.id, name="Foreign", description="", model="cascade"))
+        foreign_root = "/api/me/apps/foreign-app"
+        assert peer.get(foreign_root+"/keys").status_code == 404
+        assert peer.post(foreign_root+"/keys", json={"name":"not allowed"}).status_code == 404
+        assert peer.delete(foreign_root+"?version=1").status_code == 404
+        assert peer.get("/api/admin/users").status_code == 403
+        assert peer.delete(root+"?version=1").status_code == 204
+        with Session(engine) as db:
+            entries = db.scalars(select(Audit).where(Audit.action.in_(("key.create","key.disable","key.enable","key.rotate","key.revoke","key.delete","app.delete")))).all()
+            relevant = [e for e in entries if app["id"] in e.after]
+            assert {e.action for e in relevant} == {"key.create","key.disable","key.enable","key.rotate","key.revoke","key.delete","app.delete"}
+            assert all(e.actor_id == peer_id and e.user_id == creator_id for e in relevant)
+            assert all(issued["secret"] not in e.after and replaced["secret"] not in e.after for e in relevant)
+    finally:
+        engine.dispose()
