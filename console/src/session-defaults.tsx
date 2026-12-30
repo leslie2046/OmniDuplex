@@ -7,7 +7,7 @@ import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
 import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './tts-settings'
 import { modelRule, invalidParameter, editParameters, effectiveThinkingEnabled, effectiveSampling, incompatibleSampling, type ThinkingProfile, type ThinkingDefaults, type ParameterValues } from './inference-parameters'
-import { LocalTtsFields } from './local-tts-fields'
+import { LocalTtsFields, localTtsReferenceSpeaker } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
@@ -112,20 +112,20 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
   </div>
 }
 
-function AsrParameters({profile,values,onApply}:{profile:Schema["ModelProfile"];values:NonNullable<Defaults["asr_parameters"]>;onApply:(values:NonNullable<Defaults["asr_parameters"]>)=>void}){
+function AsrParameters({profile,values,onApply,reference=false}:{reference?:boolean;profile:Schema["ModelProfile"];values:NonNullable<Defaults["asr_parameters"]>;onApply:(values:NonNullable<Defaults["asr_parameters"]>)=>void}){
   const schema=profile.asr_parameters??[]
   const [draft,setDraft]=useState(values)
   const invalid=schema.some(p=>invalidParameter(p,draft[p.name]))
-  return <div className="cfgParams appForm"><div className="cfgScroll">{schema.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??("默认 "+(p.default??"供应商默认"))}>
+  return <div className="cfgParams appForm"><div className="cfgScroll">{schema.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??((reference?"配置参考 ":"默认 ")+(p.default??"供应商默认"))}>
     <OverrideControl label={p.label?.zh_Hans??p.name} value={draft[p.name]} rule={modelRule(p)} onChange={value=>setDraft(old=>editParameters(old,p.name,value))}/>
   </Row>)}</div><div className="appFormActions"><Button type="link" onClick={()=>setDraft({})}>恢复默认值</Button><Button type="primary" disabled={invalid} onClick={()=>onApply(draft)}>确定</Button></div></div>
 }
 
-function LocalTtsSettings({draft,service,onApply,supportsInstructions}:{supportsInstructions:boolean;draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
+function LocalTtsSettings({draft,service,onApply,supportsInstructions,referenceSpeaker}:{referenceSpeaker?:string;supportsInstructions:boolean;draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
   const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??undefined)
   const [instruct,setInstruct]=useState(draft.defaults.tts_instruct??undefined)
   return <div className="appForm">
-    <LocalTtsFields supportsInstructions={supportsInstructions} speaker={speaker} instruct={instruct} inheritedSpeaker={service?.tts_speaker} inheritedInstruct={service?.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
+    <LocalTtsFields supportsInstructions={supportsInstructions} speaker={speaker} instruct={instruct} inheritedSpeaker={service?.tts_speaker??referenceSpeaker} inheritedInstruct={service?.tts_instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
     <div className="appFormActions">
       <Button type="link" onClick={()=>{setSpeaker(undefined);setInstruct(undefined)}}>恢复默认值</Button>
       <Button type="primary" disabled={!supportsInstructions&&!!instruct?.trim()} onClick={()=>onApply({
@@ -173,7 +173,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
         <small>{current?modelName(current):localTTS}</small>
         {current?<TTSParameters key={id} model={current} values={draft.tts_parameters??{}}
           onApply={(values:TTSValues)=>apply({tts_parameters:values})}/>:
-          <LocalTtsSettings key="local" supportsInstructions={(spec.profiles[app.model==="cascade"?"cascade_tts":"tts"]??spec.profiles.tts).parameters.includes("tts_instruct")} draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
+          <LocalTtsSettings key="local" referenceSpeaker={localTtsReferenceSpeaker(spec.local_tts_default_voices,raw("tts",{tts_model_id:null}))} supportsInstructions={(spec.profiles[app.model==="cascade"?"cascade_tts":"tts"]??spec.profiles.tts).parameters.includes("tts_instruct")} draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
       </div>
       return <Row key="tts" title={labels.tts} hint="TTS">
         <div className="cfgPick">
@@ -221,7 +221,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     }
     const streaming=asr&&profile.model_properties?.asr_mode==="streaming"
     const asrParameters=asr&&!!profile.asr_parameters?.length
-    const parameters=asrParameters||localAsrEditable?<AsrParameters key={String(id)} profile={profile} values={draft.defaults.asr_parameters??{}} onApply={values=>{change({defaults:{...draft.defaults,asr_parameters:values}});setOpen(undefined)}}/>:<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
+    const parameters=asrParameters||localAsrEditable?<AsrParameters key={String(id)} reference={localAsrEditable} profile={profile} values={draft.defaults.asr_parameters??{}} onApply={values=>{change({defaults:{...draft.defaults,asr_parameters:values}});setOpen(undefined)}}/>:<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
     const readonly=!asrParameters&&!localAsrEditable&&!profile.parameters.length&&!(profile as ThinkingProfile).llm_thinking_parameters?.length
     const canSetParameters=(!llm||!api||!!llmChoice)&&(!asr||!id||!!selected)
     const showParameters=canSetParameters&&open===stage

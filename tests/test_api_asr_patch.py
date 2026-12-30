@@ -93,3 +93,57 @@ class SessionPatchTests(unittest.TestCase):
                        self.source + "# payload[ASR_ACK_FIELD]\n"):
             with self.subTest(source=source), self.assertRaises(RuntimeError):
                 asr.session_ack_source(source)
+
+
+    def test_effective_local_temperature_capture_and_readback(self):
+        import ast
+        from omniduplex_native import patch_public_session
+        root = Path(__file__).resolve().parents[1]
+        tree = ast.parse((root / "plugins/omniduplex_native/cascade.py").read_text())
+        plugin = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CascadeDuplexPlugin")
+        method = next(n for n in plugin.body if isinstance(n, ast.FunctionDef) and n.name == "capture_session_sampling")
+        field = "_omniduplex_local_temperature_readback"
+        class Sampling:
+            def __init__(self, temperature):
+                self.temperature = temperature
+        namespace = {"LOCAL_TEMPERATURE_READBACK":field, "SamplingParams":Sampling,
+                     "use_api":lambda runtime: runtime.get("managed", False)}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), "<capture>", "exec"), namespace)
+        capture = namespace["capture_session_sampling"]
+        cfg = {"temperature":None}
+        # Stage pointers and validated runtime sampling are the actual source.
+        capture(SimpleNamespace(llm=2), cfg, (Sampling(.1), Sampling(.2), Sampling(.37)))
+        self.assertEqual(cfg, {"temperature":None, field:.37})
+        original, replacement = patch_public_session.EDITS[asr.SESSION_FILE][-1]
+        source = "def readback(self):\n        payload = {}\n" + replacement
+        exec(compile(source, "<readback>", "exec"), namespace)
+        self.assertEqual(namespace["readback"](SimpleNamespace(runtime_config=cfg)), {"temperature":.37})
+        # API route cannot inherit local sampling; malformed values are omitted.
+        for runtime, value in (({"managed":True, field:.37}, .5), ({field:.37}, float("nan")),
+                               ({field:.37}, True), ({field:.37}, -1)):
+            capture(SimpleNamespace(llm=2), runtime, (Sampling(.1), Sampling(.2), Sampling(value)))
+            self.assertNotIn(field, runtime)
+            self.assertEqual(namespace["readback"](SimpleNamespace(runtime_config=runtime)), {})
+        control = patch_public_session.EDITS["engine/duplex/session/control.py"][0]
+        self.assertIn("capture_sampling(candidate_runtime_config, configured_sampling)", control[1])
+
+        runner_edits = patch_public_session.EDITS["engine/duplex/session/runner.py"]
+        startup = next(new for old,new in runner_edits if 'session.created' in old)
+        class Session:
+            runtime_config = {"temperature":None}
+            def replace_runtime_config(self, value):
+                self.runtime_config = value
+            def as_public_dict(self):
+                return namespace["readback"](self)
+        session = Session()
+        events = []
+        runtime = SimpleNamespace(llm=2)
+        runtime.configure_sampling_params = lambda **kwargs: kwargs["defaults"]
+        runtime.capture_session_sampling = lambda config, params: capture(runtime, config, params)
+        runner = SimpleNamespace(plugin=runtime, emit=events.append,
+                                 stage_port=SimpleNamespace(sampling_defaults=lambda: (Sampling(.1), Sampling(.2), Sampling(.63))))
+        body = "def start(self, session):\n" + startup + "\n"
+        exec(compile(body, "<startup>", "exec"), namespace)
+        namespace["start"](runner, session)
+        self.assertEqual(events, [{"type":"session.created", "session":{"temperature":.63}}])
+        self.assertIsNone(session.runtime_config["temperature"])

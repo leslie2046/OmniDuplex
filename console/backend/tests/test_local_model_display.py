@@ -10,7 +10,7 @@ from app.model_display import local_models, model_label
 from app.protocol import LOCAL_MODELS_FIELD
 from app.model_inventory import LocalInventoryReader, common_models
 from app.protocol import to_public
-from app.session_history import ConnectionParameters, confirm_local_models, snapshot
+from app.session_history import ConnectionParameters, confirm_local_models, confirm_local_parameters, snapshot
 
 
 def test_proven_history_stores_provider_and_model_without_changing_route_or_legacy_data():
@@ -32,6 +32,29 @@ def test_proven_history_stores_provider_and_model_without_changing_route_or_lega
     assert local_models({"asr":"od_sk_credential","judge":"https://private","llm":"a/../../../secret"}) == {}
     assert model_label("硅基流动","Qwen/Qwen3-ASR-1.7B") == "硅基流动 / Qwen/Qwen3-ASR-1.7B"
 
+
+def test_local_acknowledgement_records_effective_parameters_without_guessing_or_overwriting_api():
+    grant = SimpleNamespace(model="cascade", binding=None, asr_binding=None, tts_binding=None, tts_profile=None)
+    missing = snapshot({}, grant)
+    assert missing["speaker"] is None and missing["temperature"] is None
+    confirm_local_parameters(missing, {"tts_parameters":{"tts_speaker":"actual-voice"}, "temperature":0.0}, grant)
+    assert missing["speaker"] == "actual-voice" and missing["temperature"] == 0.0
+    for invalid in (None, True, -1, 3, float("nan"), float("inf"), "0.7"):
+        confirm_local_parameters(missing, {"tts_parameters":{}, "temperature":invalid}, grant)
+        assert missing["speaker"] == "actual-voice" and missing["temperature"] == 0.0
+    explicit = snapshot({"temperature":0.4,"extra_body":{"tts_speaker":"requested"}}, grant)
+    confirm_local_parameters(explicit, {"tts_parameters":{"tts_speaker":"accepted"}, "temperature":0.3}, grant)
+    assert explicit["speaker"] == "accepted" and explicit["temperature"] == 0.3
+    hosted = SimpleNamespace(id="provider", model_id="remote", provider_name="Fixture")
+    grant.binding = grant.tts_binding = hosted
+    api = snapshot({"temperature":0.8}, grant)
+    api["speaker"] = "provider-voice"
+    confirm_local_parameters(api, {"tts_parameters":{"tts_speaker":"local"}, "temperature":0.2}, grant)
+    assert api["speaker"] == "provider-voice" and api["temperature"] == 0.8
+    grant.model, grant.binding, grant.tts_binding = "minicpm-o", None, None
+    e2e = snapshot({}, grant)
+    confirm_local_parameters(e2e, {"tts_parameters":{"tts_speaker":"local"}, "temperature":0.2}, grant)
+    assert e2e["speaker"] is None and e2e["temperature"] is None
 
 def test_pools_report_only_consensus_and_exact_route(monkeypatch):
     assert common_models(("a","b"), {"a":{"asr":"Qwen/A","llm":"Qwen/L1"},"b":{"asr":"Qwen/A","llm":"Qwen/L2"}}) == {"asr":"Qwen/A"}
@@ -101,6 +124,7 @@ def test_gateway_persists_first_ack_local_names_but_keeps_public_wire_unchanged(
             index=self.acks.qsize()
             await self.acks.put(json.dumps({"type":"session.updated","session":{
                 "model":request["session"]["model"], LOCAL_MODELS_FIELD:{"llm":f"Qwen/Connect-{index}"},
+                "temperature":0.7, "tts_parameters":{"tts_speaker":"actual-voice"},
             }}))
         def __aiter__(self):
             return self
@@ -130,7 +154,8 @@ def test_gateway_persists_first_ack_local_names_but_keeps_public_wire_unchanged(
         assert await asyncio.wait_for(relay(Socket(), Upstream(), None, cfg, grant), timeout=1) == ("client_closed",1000)
     asyncio.run(verify())
     assert stored[0][1]["model_names"]=={"llm":"Qwen / Connect-0"}
-    assert seen==[{"type":"session.updated","session":{"model":"cascade"}}]
+    assert stored[0][1]["temperature"]==0.7 and stored[0][1]["speaker"]=="actual-voice"
+    assert seen==[{"type":"session.updated","session":{"model":"cascade","temperature":0.7,"tts_parameters":{"tts_speaker":"actual-voice"}}}]
 
 
 def test_application_inventory_only_exposes_public_names_to_active_users(monkeypatch):
