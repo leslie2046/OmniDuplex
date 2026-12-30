@@ -10,7 +10,7 @@ const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
-async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250],usageValues=[1,1],comparison?: (params:URLSearchParams)=>unknown){
+async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues:(number|null)[]=[7880,2250],usageValues=[1,1],comparison?: (params:URLSearchParams)=>unknown){
   let next:URLSearchParams|null=null
   let calls=0
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'演示',username:'demo',role,status:'active'},csrf:'test'}}))
@@ -244,7 +244,31 @@ for(const width of [1440,390])for(const theme of ['light','dark'] as const){
     await expect(turns.locator('svg path')).toHaveAttribute('d','M3 7L9 13L13 9L21 17M15 17H21V11')
     await expect(card('会话数').locator('.dashboardSessionSplit .dashboardComparison')).toHaveCount(0)
     await expect(card('Token 用量').locator('.dashboardComparison')).toHaveCount(1)
-    await expect(card('Token 用量').locator('dl>div').filter({has:page.getByText('总量',{exact:true})}).locator('.dashboardComparison')).toHaveText('+7.0%')
+    const tokenCard=card('Token 用量')
+    const tokenBadge=tokenCard.locator('.dashboardMetricTitle > .dashboardComparison')
+    await expect(tokenBadge).toHaveText('+7.0%')
+    await expect(tokenCard.locator('dl .dashboardComparison')).toHaveCount(0)
+    const tokenTotal=tokenCard.locator('dl>div').filter({has:page.getByText('总量',{exact:true})}).locator('dd')
+    const tokenBadgeId=await tokenBadge.getAttribute('id')
+    expect(tokenBadgeId).toBeTruthy()
+    await expect(tokenTotal).toHaveAttribute('aria-describedby',tokenBadgeId!)
+    expect(await tokenBadge.evaluate(element=>{
+      const title=element.parentElement!.getBoundingClientRect()
+      return Math.abs(title.right-element.getBoundingClientRect().right)<=1
+    })).toBe(true)
+    await expect(page.locator('.dashboardNumber .dashboardComparison')).toHaveCount(6)
+    // All seven values, including downward and flat trends, use the shared success token.
+    expect(await trend.evaluateAll(elements=>{
+      const probe=document.createElement('span')
+      probe.style.color='var(--od-success)'
+      document.body.append(probe)
+      const green=getComputedStyle(probe).color
+      probe.remove()
+      return elements.every(el=>getComputedStyle(el).color===green&&
+        getComputedStyle(el.querySelector('span')!).color===green&&
+        (!el.querySelector('svg')||getComputedStyle(el.querySelector('svg')!).color===green&&
+          getComputedStyle(el.querySelector('path')!).stroke===green))
+    })).toBe(true)
     await expect(card('用量分布').locator('.dashboardComparison')).toHaveCount(0)
     await expect(card('通话时长').locator('.dashboardComparison')).toHaveText('0.0%')
     await expect(card('通话时长').locator('.dashboardComparison svg')).toHaveCount(0)
@@ -263,6 +287,7 @@ for(const width of [1440,390])for(const theme of ['light','dark'] as const){
     await page.locator('.ant-select-dropdown:visible').getByText('SDK 应用',{exact:true}).click()
     await expect.poll(()=>request()?.get('app_id')).toBe(b.id)
     await expect(trend).toHaveCount(0)
+    await expect(tokenTotal).not.toHaveAttribute('aria-describedby',/.+/)
     await expect(card('会话数').locator('.dashboardNumber')).toHaveText('8')
     await expect(card('Token 用量')).toContainText('10.1 K')
   })
@@ -273,4 +298,14 @@ test('旧接口或无可比期间不显示环比',async({page})=>{
   await page.goto('/dashboard')
   await expect(page.getByRole('region',{name:'会话数',exact:true})).toBeVisible()
   await expect(page.locator('.dashboardComparison, .dashboardComparisonPeriod')).toHaveCount(0)
+})
+
+for(const tokenValues of [[0,0],[null,null]])test('Token 总量为零或未知时标题环比与关联描述均隐藏 · '+String(tokenValues[0]),async({page})=>{
+  await fixture(page,'admin',false,tokenValues,[1,1],()=>validComparison)
+  await page.goto('/dashboard')
+  const token=page.getByRole('region',{name:'Token 用量',exact:true})
+  const total=token.locator('dl>div').filter({has:page.getByText('总量',{exact:true})}).locator('dd')
+  await expect(total).toHaveText(tokenValues[0]===0?'0':'—')
+  await expect(token.locator('.dashboardComparison')).toHaveCount(0)
+  await expect(total).not.toHaveAttribute('aria-describedby',/.+/)
 })

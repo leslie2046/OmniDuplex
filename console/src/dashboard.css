@@ -3,11 +3,10 @@
 .dashboardMetricTitle,.dashboardRefresh { display:flex;align-items:center;gap:var(--od-space-2) }
 .dashboardNumber { display:block;font:600 var(--od-display)/1.15 var(--od-font);font-variant-numeric:lining-nums tabular-nums;overflow-wrap:anywhere }
 .dashboardNumber small { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
-.dashboardComparison { display:inline-flex;align-items:center;gap:var(--od-space-1);margin-inline-start:var(--od-space-2);font:500 var(--od-caption)/1.3 var(--od-font);font-variant-numeric:tabular-nums;color:var(--od-muted);max-width:100%;vertical-align:middle }
+.dashboardComparison { display:inline-flex;align-items:center;gap:var(--od-space-1);margin-inline-start:var(--od-space-2);font:500 var(--od-caption)/1.3 var(--od-font);font-variant-numeric:tabular-nums;color:var(--od-success);max-width:100%;vertical-align:middle }
 .dashboardComparison svg { flex-shrink:0 }
 .dashboardComparison span { overflow-wrap:anywhere }
-.dashboardComparison[data-tone="positive"] { color:var(--od-success) }
-.dashboardComparison[data-tone="negative"] { color:var(--od-danger) }
+.dashboardTokens .dashboardMetricTitle>.dashboardComparison { margin-inline-start:auto }
 .dashboardComparisonPeriod { overflow-wrap:anywhere }
 .dashboardSessionSplit,.dashboardTokens dl,.dashboardMiniStats { display:grid;gap:var(--od-space-3);margin:0 }
 .dashboardSessionSplit { grid-template-columns:repeat(auto-fit,minmax(calc(var(--od-row) + var(--od-space-2)),1fr));gap:var(--od-space-2) }

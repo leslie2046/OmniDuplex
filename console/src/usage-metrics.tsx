@@ -60,6 +60,7 @@ export function UsageMetrics({data,zone,monitor=false,comparison}:{data:Usage;zo
   const unknown=active==null||completed==null?0:Math.max(0,(data?.sessions??0)-active-completed)
   const tokenInput=data?.input_tokens??null, tokenOutput=data?.output_tokens??null
   const tokenTotal=tokenInput===null&&tokenOutput===null?null:(tokenInput??0)+(tokenOutput??0)
+  const tokenDelta=(tokenTotal??0)>0&&change?.total_tokens!=null&&Number.isFinite(change.total_tokens)?change.total_tokens:null
   const tokenItems=[['总量',tokenTotal],['输入',tokenInput],['输出',tokenOutput],['音频',null]] as const
   const info=(key:Help)=><Button type="text" size="small" icon={<Icon name="Info" size={16}/>} aria-label={`${descriptions[key][0]}口径`} onClick={()=>setHelp(key)}/>
   const sessions=<section className="panel dashboardKpi" aria-label="会话数">
@@ -68,12 +69,11 @@ export function UsageMetrics({data,zone,monitor=false,comparison}:{data:Usage;zo
               <div><dt>已完成</dt><dd className="dashboardCompleted">{count(completed)}</dd></div>{unknown>0&&<div><dt>状态未知</dt><dd>{count(unknown)}</dd></div>}</dl>
           </section>
   const turns=<section className="panel dashboardKpi" aria-label="对话轮数"><div className="dashboardMetricTitle"><small>对话轮数</small>{info('turns')}</div><strong className="dashboardNumber">{count(data.turns)} <small>轮</small>{change&&data.turns>0&&<ComparisonChange value={change.turns}/>}</strong></section>
-  const tokens=<section className="panel dashboardKpi dashboardTokens" aria-label="Token 用量"><div className="dashboardMetricTitle"><small>Token 用量</small>{info('token')}</div>
+  const tokens=<section className="panel dashboardKpi dashboardTokens" aria-label="Token 用量"><div className="dashboardMetricTitle"><small>Token 用量</small>{info('token')}{tokenDelta!=null&&<ComparisonChange value={tokenDelta} id={tokenComparisonId}/>}</div>
             <dl>{tokenItems.map(([label,value])=>{
               const display=tokenCount(value)
-              return <div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-describedby={label==='总量'&&(value??0)>0&&change?.total_tokens!=null?tokenComparisonId:undefined} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>
+              return <div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-describedby={label==='总量'&&tokenDelta!=null?tokenComparisonId:undefined} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>
                 {display.number}{display.unit&&<> <small>{display.unit}</small></>}
-              {label==='总量'&&(value??0)>0&&change&&<ComparisonChange value={change.total_tokens} id={tokenComparisonId}/>}
               </dd></div>
             })}</dl>
           </section>
