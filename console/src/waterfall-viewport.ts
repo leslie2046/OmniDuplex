@@ -50,7 +50,8 @@ export function clippedInterval(start:number|null|undefined,end:number|null|unde
 export function axisTicks(window:TimeWindow,width:number,hasData:boolean){
   if(!hasData)return []
   const {from,to}=window,span=to-from
-  const divisions=width<175?2:width<350?3:5
+  if(width<210)return [from,to]
+  const divisions=width<350?3:5
   const rough=span/divisions,unit=10**Math.floor(Math.log10(rough))
   const step=([1,2,2.5,5,10].find(size=>size*unit>=rough)??10)*unit
   if(!Number.isFinite(step)||step<=0)return [from,to]

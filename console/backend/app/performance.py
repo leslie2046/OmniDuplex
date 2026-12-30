@@ -265,19 +265,32 @@ class Collector:
             "session_id": self.session_id, "input_ref": self.ref("input", item) if item else None,
             "observed_at": now(), "status": status, "total_ms": duration}))
 
-    def observe_preflight(self, event):
-        """Private Head observations of a Judge-accepted, explicitly owned input."""
+    def record_ignored(self, key, duration, native):
+        if self.history:
+            self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
+                                 "session_id": self.session_id, "native_request": native}))
+        if native and self.latency:
+            self.latency({"type": "console.performance.ignored", "input_item_id": key,
+                          "session_id": self.session_id, "native_request": native})
+
+    def observe_preflight(self, event, stamp):
+        """Private Head observations tied to an explicitly owned input."""
         value = obj(event.get("event"))
         item = identifier(value.get("input_item_id"))
         source = self.inputs.get(item)
         snapshots = value.get("requests")
+        outcome = value.get("text_outcome")
+        typed = "text_outcome" in value
         if (value.get("type") != "omniduplex.semantic_preflight.observed"
                 or not item or item in self.preflight_seen
-                or source is None or source.origin != "asr" or source.at is None
+                or source is None or source.at is None or source.origin != ("text" if typed else "asr")
+                or typed and outcome not in ("reply", "ignore", "fallback")
                 or not isinstance(snapshots, list) or not 0 < len(snapshots) <= 2):
             return
         requests = {}
         stages_seen = set()
+        accepted = set()
+        valid_stages = {"1"} if typed else {"0", "1"}
         for snapshot in snapshots:
             snapshot = obj(snapshot)
             ref = snapshot.get("request_ref")
@@ -288,20 +301,39 @@ class Collector:
             values = obj(values)
             duration = metric(values.get("omni_observed_finish_ms"), 60000)
             key = self.ref("native_request", ref)
-            if (stage not in {"0", "1"} or stage in stages_seen or key in requests
-                    or metric(values.get("omni_observed_submit_ms")) != 0 or duration is None):
+            submit_only = outcome == "fallback" and "omni_observed_finish_ms" not in values
+            if (stage not in valid_stages or stage in stages_seen or key in requests
+                    or metric(values.get("omni_observed_submit_ms")) != 0
+                    or (duration is None and not submit_only)):
                 return
             stages_seen.add(stage)
+            accepted.add((ref, stage))
             # Only genuine auxiliary submit/finish observations; never accept
             # LLM usage, arbitrary fields, or invented first-output boundaries.
-            observed = {"omni_observed_submit_ms": 0.0, "omni_observed_finish_ms": duration}
+            observed = {"omni_observed_submit_ms": 0.0}
+            if duration is not None:
+                observed["omni_observed_finish_ms"] = duration
             if (stage == "0" and values.get("omni_api_asr_completed") is True
                     and metric(values.get("omni_api_asr_total_ms"), 60000) == duration):
                 observed.update(omni_api_asr_completed=True, omni_api_asr_total_ms=duration,
                                 omni_observed_first_ms=duration, omni_observed_last_ms=duration)
-            requests[key] = {stage: observed}
+            request = {"request_ref": key, "stages": {stage: observed}}
+            # Anchor the Head's relative age to receipt of this event, never
+            # to wall time. Voice probes may precede the final transcript.
+            age = metric(snapshot.get("submit_age_ms"), 60000)
+            if age is not None and age >= (duration or 0) and 0 <= stamp - source.at <= MAX_MS / 1000:
+                offset = (stamp - source.at) * 1000 - age
+                if not typed or offset >= 0:
+                    request["preflight_offset_ms"] = offset
+            requests[key] = request
         bounded_put(self.preflight_seen, item, True, 4096)
-        bounded_put(self.preflight_pending, item, requests, 128)
+        if outcome == "ignore":
+            # Text probes must contain exactly one Judge request.
+            judge, = requests.values()
+            self.record_ignored(item, judge["stages"]["1"]["omni_observed_finish_ms"], judge)
+        else:
+            bounded_put(self.preflight_pending, item, requests, 128)
+        return accepted
 
     def observe(self, event, stamp=None):
         t = event.get("type")
@@ -309,8 +341,7 @@ class Collector:
             self.observe_asr(event)
             return
         if t == SEMANTIC_PREFLIGHT_EVENT:
-            self.observe_preflight(event)
-            return
+            return self.observe_preflight(event, self.clock() if stamp is None else stamp)
         stamp = self.clock() if stamp is None else stamp
         response = obj(event.get("response"))
         rid = identifier(event.get("response_id")) or identifier(response.get("id"))
@@ -333,12 +364,7 @@ class Collector:
                     merge_stages(observed, {k: v for k, v in measurements.items() if k in {"0", "1"}})
                 native = ({"request_ref": self.ref("native_request", ref), "stages": observed}
                           if ref and observed.get("1") else None)
-                if self.history:
-                    self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
-                                         "session_id": self.session_id, "native_request": native}))
-                if native and self.latency:
-                    self.latency({"type": "console.performance.ignored", "input_item_id": key,
-                                  "session_id": self.session_id, "native_request": native})
+                self.record_ignored(key, duration, native)
                 # A precreated response may be a silent Judge lifecycle shell.
                 # Require the same response and an actual, uniquely owned input.
                 row = self.active.get(rid)
@@ -526,8 +552,9 @@ class Collector:
                 pair, token_source = candidates[0], "native_stage"
         # Preflight requests are independent clocks, not part of the LLM
         # response's Token-usage calculation. Keep the existing total cap.
-        requests = dict(row.preflight_requests) if origin == "asr" and not row.input_ambiguous else {}
-        requests.update(row.native_requests)
+        requests = dict(row.preflight_requests) if source and not row.input_ambiguous else {}
+        requests.update({key: {"request_ref": key, "stages": values}
+                         for key, values in row.native_requests.items()})
         truncated = row.native_requests_truncated or len(requests) > 8
         ref = self.ref("response", rid)
         if self.browser:
@@ -561,7 +588,7 @@ class Collector:
                                "first_audio_ms": span(row.created_tick, row.first_audio),
                                "last_audio_ms": span(row.created_tick, row.last_audio)}} if row.speech else {}),
                 "turn_pending": status == "completed" and row.tool_pending,
-                "native_requests": [{"request_ref": ref, "stages": values} for ref, values in list(requests.items())[:8]],
+                "native_requests": list(requests.values())[:8],
                 "native_requests_truncated": truncated},
         }))
 
@@ -730,7 +757,7 @@ class TraceWriter:
 
     def observe(self, event, stamp=None):
         try:
-            self.collector.observe(event, stamp)
+            return self.collector.observe(event, stamp)
         except Exception:
             self.dropped += 1
 

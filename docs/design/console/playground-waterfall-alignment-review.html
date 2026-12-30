@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground · 首包对齐与文字判定审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script><link rel="stylesheet" href="stage-io-review.css"><script src="stage-io-review.js"></script>
+<style>
+*{box-sizing:border-box}
+body,dialog#review{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font);font-variant-numeric:tabular-nums}
+dialog#review{padding:0;width:100%;height:100dvh;max-height:100dvh;max-width:none;border:0;border-radius:0;animation:none}
+#review[open],main{display:grid;grid-template-columns:minmax(0,1fr) min(68vw,var(--od-performance-width));height:100dvh;overflow:hidden}
+#review::backdrop{background:var(--od-bg)}
+h1,h2,h3,p,dl,dd{margin:0}
+button,summary,select{cursor:pointer;font:inherit;color:inherit}
+button,summary,.line,.spread,.key,.icon{display:flex;align-items:center;gap:var(--od-space-2)}
+.spread{justify-content:space-between}
+small,.sub,.key,.axis,dt{font-size:var(--od-caption);color:var(--od-muted)}
+svg{flex:none;vertical-align:middle}
+aside{overflow:auto;padding:var(--od-space-8) clamp(var(--od-space-4),4vw,calc(3 * var(--od-space-6)));display:flex;flex-direction:column;gap:var(--od-space-4)}
+.brand{font-weight:700;font-size:var(--od-heading)}
+.brand svg{background:var(--od-brand);color:var(--od-brand-ink);border-radius:var(--od-round);width:var(--od-compact);height:var(--od-compact);padding:var(--od-space-2)}
+.icon{padding:0;width:var(--od-hit);height:var(--od-hit);border:none;background:none;color:var(--od-muted);flex:none}
+h1{font-size:var(--od-title);margin-bottom:var(--od-space-1)}
+nav{display:grid;gap:var(--od-space-1)}
+nav button{white-space:normal;justify-content:flex-start;text-align:left;min-height:var(--od-hit);padding:var(--od-space-2) var(--od-space-3);background:none;border:1px solid transparent;gap:var(--od-space-3)}
+nav button small{font-family:var(--od-mono)}
+nav button[aria-current]{background:var(--od-selected);color:var(--od-link);font-weight:700}
+nav button[aria-current] small{color:inherit}
+nav button svg{margin-left:auto}
+.notes{border-top:1px solid var(--od-line);padding-top:var(--od-space-4)}
+.notes p{margin-top:var(--od-space-2);color:var(--od-muted);line-height:1.7}
+aside select{display:none}
+.sheet{min-width:0;overflow:auto;border-left:1px solid var(--od-line);background:var(--od-surface)}
+.head{position:sticky;z-index:2;top:0;background:var(--od-surface);border-bottom:1px solid var(--od-line);padding:var(--od-space-2) var(--od-space-6);display:flex;align-items:center;justify-content:space-between}
+.head h2:focus{outline:none}
+.head h2,h3{font-size:var(--od-heading)}
+.head .ghost{background:none;border:none;padding:0;width:var(--od-hit);min-height:var(--od-hit);color:var(--od-muted)}
+.body{padding:var(--od-gap) var(--od-space-6) var(--od-space-6);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--od-space-4)}
+.state{color:var(--od-success);font-size:var(--od-caption);display:flex;align-items:center;gap:var(--od-space-1);white-space:nowrap}
+.panel{border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-4);min-width:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);margin:var(--od-space-3) 0 var(--od-space-4)}
+.stats div{border-left:1px solid var(--od-line);padding-left:var(--od-space-4)}
+.stats div:first-child{border:none;padding-left:0}
+.stats dd{font-weight:600;font-size:calc(var(--od-heading) + var(--od-space-1));line-height:1.4}
+.stats small{font-weight:400}
+.key{flex-wrap:wrap;gap:var(--od-space-3)}
+.key span{display:inline-flex;gap:var(--od-space-1);align-items:center}
+.key i,.swatch{display:inline-block;width:var(--od-space-3);height:var(--od-space-2);background:var(--od-success);border-radius:var(--od-focus)}
+.key .pale{opacity:.35}
+.key .mark{background:var(--od-text);width:var(--od-focus);height:var(--od-space-3)}
+.chart{--cols:minmax(0,1.22fr) minmax(0,3fr) minmax(0,.62fr) minmax(0,.62fr)}
+.axis,.stage summary{display:grid;grid-template-columns:var(--cols);gap:var(--od-space-3);align-items:center;min-height:var(--od-compact);text-align:right}
+.axis,.group{border-top:1px solid var(--od-line)}
+.axis span:first-child,.label{text-align:left}
+.group{font-size:var(--od-caption);color:var(--od-muted);font-weight:600;display:flex;align-items:center;gap:var(--od-space-2);padding-top:var(--od-space-2);margin-top:var(--od-space-1)}
+.ticks{display:flex;justify-content:space-between;position:relative;height:var(--od-gap)}
+.ticks span{white-space:nowrap;position:absolute;transform:translateX(-50%)}
+.ticks span:first-child{transform:none}
+.ticks span:last-child{transform:translateX(-100%)}
+.stage summary{list-style:none;border-radius:var(--od-space-1)}
+.stage summary::-webkit-details-marker{display:none}
+.stage summary:hover,.stage[open] summary{background:var(--od-bg)}
+.label{display:flex;align-items:center;gap:var(--od-space-1);overflow-wrap:anywhere}
+.label svg{width:var(--od-space-4);color:var(--od-muted)}
+.stage[open] .label svg,.more[open] summary svg{transform:rotate(90deg)}
+.track{position:relative;height:var(--od-gap);color:var(--od-success)}
+.track.asr,.track.latency{color:var(--od-blue)}
+.track.det{color:var(--od-muted)}
+.track .grid{position:absolute;height:100%;border-left:1px solid var(--od-line)}
+.bar{display:block;position:absolute;top:50%;transform:translateY(-50%);height:calc(var(--od-space-2) + var(--od-focus));border-radius:var(--od-space-1);background:currentColor;min-width:1px}
+.wait{opacity:.34}
+.first{display:block;position:absolute;top:var(--od-focus);bottom:var(--od-focus);width:var(--od-focus);background:var(--od-text)}
+.stage p,.more p,.notice{padding:var(--od-space-3);border-radius:var(--od-control-radius);background:var(--od-bg);font-size:var(--od-caption);line-height:1.75;overflow-wrap:anywhere}
+.caption{margin-top:var(--od-space-3);border-top:1px solid var(--od-line);padding-top:var(--od-space-3)}
+.more summary{list-style:none;min-height:var(--od-hit);font-weight:600}
+.more p{margin-top:var(--od-space-1)}
+code{font:var(--od-caption)/1.6 var(--od-mono);overflow-wrap:anywhere}
+@media(max-width:1050px){
+ #review[open],main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ aside{flex-direction:row;align-items:center;gap:var(--od-space-2);padding:var(--od-space-1) var(--od-space-3);border-bottom:1px solid var(--od-line)}
+ aside .brand,aside .introTitle,aside .notes,aside nav,aside>small{display:none}
+ aside .spread{order:2}
+ aside select,#review aside select{display:block;border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);flex:1;min-width:0;width:0;min-height:var(--od-hit);padding:0 var(--od-space-2)}
+ .sheet{border:0}
+}
+@media(max-width:720px){
+ .body{padding:var(--od-space-4);gap:var(--od-space-3)}
+ .head{padding:var(--od-space-1) var(--od-space-4)}
+ .panel{padding:var(--od-space-3)}
+ .panel>.spread{flex-wrap:wrap;gap:var(--od-space-1)}
+ .stats{grid-template-columns:1fr 1fr;row-gap:var(--od-space-2)}
+ .stats div:nth-child(odd){border:none;padding:0}
+ .stats dd{font-size:var(--od-heading)}
+ .chart{--cols:minmax(0,1.23fr) minmax(0,2fr) minmax(0,.96fr);font-size:var(--od-caption)}
+ .axis,.stage summary{gap:var(--od-space-2)}
+ .axis>:nth-child(3),.stage summary>:nth-child(3){display:none}
+ .group{flex-wrap:wrap;gap:var(--od-space-1)}
+ .label{gap:0}
+ .label svg{width:var(--od-space-3)}
+ .key{gap:var(--od-space-2)}
+ .stage summary span:last-child{white-space:nowrap}
+}
+.mode{display:flex;gap:var(--od-space-2);margin:var(--od-space-3) 0;flex-wrap:wrap}
+.mode button,.reading button{padding:var(--od-space-1) var(--od-space-2);min-height:var(--od-compact)}
+.mode button[aria-pressed=true]{color:var(--od-link);background:var(--od-selected)}
+.chart{margin-top:var(--od-space-3)}
+.chart .axis{position:sticky;top:calc(var(--od-hit) + var(--od-space-4));background:var(--od-surface);z-index:1}
+.stage summary{min-height:calc(var(--od-compact) + var(--od-space-1))}
+.stage .track{overflow:hidden}
+.stage .track.wav{color:var(--od-warning)}
+.stage .track.tts{color:var(--od-wave)}
+.label{line-height:1.25}
+.reading{padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);margin-bottom:var(--od-space-2)}
+.reading dl{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--od-space-2);margin-top:var(--od-space-2)}
+.reading dd{font-family:var(--od-mono)}
+.reading .spread{flex-wrap:wrap}
+.stage summary>span:nth-last-child(-n+2){font:var(--od-caption) var(--od-mono)}
+.axis{border-top:none}
+.ticks{container-type:inline-size}
+.ticks span{display:none}
+.ticks span:first-child,.ticks span:last-child{display:block}
+@container (min-width:210px){.ticks span:nth-child(3){display:block}}
+@container (min-width:420px){.ticks span{display:block}}
+@media(max-width:720px),(pointer:coarse){
+ .mode button,.reading button,.stage summary{min-height:var(--od-hit)}
+ .reading dl{grid-template-columns:repeat(2,1fr)}
+ .stage summary>span:nth-last-child(-n+2){font-family:var(--od-font)}
+}
+@media(max-width:720px){.chart .axis{top:calc(var(--od-hit) + var(--od-space-2))}}
+@media(max-width:380px){.axis,.stage summary{gap:var(--od-space-1)}.panel{padding:var(--od-space-2)}.body{padding:var(--od-space-2)}}
+main{display:grid;place-items:center;grid-template-columns:1fr;grid-template-rows:1fr}
+</style>
+<main><button id="open" type="button">查看性能指标</button></main>
+<dialog id="review" aria-labelledby="dialogTitle"></dialog>
+<script>
+const d=document.querySelector('dialog'), query=new URLSearchParams(location.search)
+const asr=1169
+const voice=[
+ ['语音输入',[
+  ['轮次检测等待',0,1117,null,'det'],['ASR',asr-44.26,44.26,44.26,'asr'],
+  ['响应判定（Judge）',asr+1,36.3,36.3,'model']]],
+ ['模型 Stage · 生成回答',[
+  ['LLM',1209,275.89,43.41,'model'],['Talker',1254,617.29,23.8,'tts'],['Code2Wav',1341,546.39,15.52,'wav']]]
+]
+const textRJ=['文字输入',[['响应判定（RJ）',5,31.4,null,'model']]]
+const textGen=['模型 Stage · 生成回答',[
+ ['LLM',42,167.74,43.31,'model'],['Talker',86,377.01,23.83,'tts'],['Code2Wav',166.32,312.58,10.16,'wav']]]
+const cases=[
+ {label:'语音 · 只看首包',first:true,info:'0 ms 是客户端估算的停说时刻。ASR 在约 1.169 s 完成，两条网关首包从这里开始。TTFT 仍为 84 ms，TTFA 仍为 188 ms。'},
+ {label:'语音 · 完整过程',info:'整轮共用同一时间轴。切换时间范围或放大某一行，右侧耗时保持原值。'},
+ {label:'文字 · RJ 允许回复',typed:true,groups:[textRJ,textGen],info:'以文字提交为零点。Response Judge 单独展示在 LLM 前。仅观测到提交和完成时，首输出留空。'},
+ {label:'文字 · RJ 无需回复',typed:true,groups:[textRJ],ignored:true,info:'仅展示本次输入的判定。上一轮的音频和首包数据不会归入本轮。'},
+ {label:'文字 · 无判定记录',typed:true,groups:[textGen],info:'未执行判定或没有可归属的计时记录时，不补画 RJ，也不从 LLM 前的空白反推耗时。'},
+ {label:'语音 · 缺少 ASR 锚点',missing:true,groups:[['语音输入',[voice[0][1][0]]],['模型 Stage · 生成回答',voice[1][1].map(([n,,...rest])=>[n,null,...rest])]],info:'仍有客户端停说与接收记录。保留 E2E 和网关读数，无法定位的阶段只显示时长。'}
+]
+const fmt=n=>n==null?'—':n>1000?Number((n/1000).toFixed(3))+' s':Number(n.toFixed(2))+' ms'
+let index=cases[Number(query.get('case'))]?Number(query.get('case')):0
+let mode,selected,rows,groups,firstEnd,fullEnd
+const names=['TTFT','TTFA','E2E-TTFT','E2E-TTFA']
+function prepare(c){
+ const anchor=c.missing?null:c.typed?0:asr
+ const values=c.ignored?[]:c.typed?[87,180,121,227]:[84,188,1254,1361]
+ const metrics=values.map((v,i)=>[names[i],i<2?anchor:0,v,null,'latency'])
+ groups=[...(c.groups||voice)]
+ if(metrics.length)groups.push([c.typed?'首包延迟 · 从文字提交起算':c.missing?'首包延迟 · 缺少 ASR 完成时间':'首包延迟 · 从 ASR 完成起算',metrics.slice(0,2)],
+  [c.typed?'E2E · 从文字提交起算':'E2E · 从停说起算',metrics.slice(2)])
+ rows=groups.flatMap(g=>g[1])
+ const last=list=>Math.max(0,...list.map(([,a,len])=>a==null?0:a+len))
+ firstEnd=last(metrics)
+ fullEnd=last(rows)
+ return metrics
+}
+function duration(r){
+ const estimated=r[4]==='det'||(!cases[index].typed&&r[0].startsWith('E2E'))
+ return (estimated?'≈':'')+fmt(r[2])
+}
+function rail(c){
+ return `<aside aria-label="审核工具">
+ <div class="spread"><div class="line brand">${icons.AudioLines} OmniDuplex</div><button type="button" class="icon theme" aria-label="切换明暗主题"></button></div>
+ <div class="introTitle"><h1>性能瀑布图</h1><small>Playground　/　设计审核稿　·　模拟数据</small></div>
+ <nav aria-label="审核场景">${cases.map((s,i)=>`<button type="button" data-case="${i}" ${i===index?'aria-current="true"':''}><small>0${i+1}</small>${s.label}${i===index?icons.ChevronRight:''}</button>`).join('')}</nav>
+ <select aria-label="审核场景">${cases.map((s,i)=>`<option value="${i}" ${i===index?'selected':''}>审核 ${i+1} · ${s.label}</option>`).join('')}</select>
+ <div class="notes"><b>审核要点</b><p>${c.info}</p></div></aside>`
+}
+function show(i){
+ index=i
+ const c=cases[i],metrics=prepare(c)
+ mode=c.first?'first':'all'
+ selected=-1
+ const stats=metrics.length?`<dl class="stats">${metrics.map(r=>`<div><dt>${r[0]}</dt><dd>${duration(r)}</dd></div>`).join('')}</dl>`:''
+ const zero=c.typed?'文字提交':'客户端估算的停说时刻'
+ const content=`<div class="spread"><small>${c.typed?'文字输入':'语音输入'} · ${c.ignored?'无输出':'语音及文字输出'}</small><span class="state">${c.ignored?'已忽略':'已完成'}</span></div>
+ <section class="panel"><div class="spread"><h3>性能瀑布图</h3>
+ <div class="key"><span><i class="pale"></i>等待首输出</span><span><i class="mark"></i>首输出</span><span><i></i>后续处理</span></div></div>
+ ${stats}<div class="mode" role="group" aria-label="瀑布图时间视图"><button type="button" data-mode="all">完整过程</button><button type="button" data-mode="first" ${firstEnd?'':'disabled'}>只看首包</button></div>
+ <small class="window" aria-live="polite"></small><div class="chart"></div>
+ ${c.missing?'<p class="sub caption">缺少 ASR 完成时间，无法对齐的阶段仅显示耗时。</p>':''}</section>
+ <details class="more"><summary>${icons.ChevronRight}关联与计时说明</summary>
+ <p>零点为${zero}。跨请求位置为估算值。${c.ignored?'本次判定无需回复。':(c.typed?'网关从收到文字提交起计时。':'网关从收到最终转写起计时。图中以客户端收到 ASR 完成事件的时刻定位。')+'E2E 记录客户端从零点到收到首字、首音的时间。'}</p></details>`
+ odDialog(d,{drawer:true,title:'第 1 轮 · 性能指标',content})
+ const surface=document.createElement('section')
+ surface.className='sheet'
+ d.firstElementChild.className='head'
+ d.lastElementChild.className='body'
+ surface.append(...d.children)
+ d.innerHTML=rail(c)
+ d.append(surface)
+ theme(document.documentElement.dataset.theme)
+ draw()
+ d.querySelector('.head h2').tabIndex=-1
+ d.querySelector('.head h2').focus({preventScroll:true})
+}
+let zoom
+function draw(){
+ const c=cases[index]
+ const [from,to]=mode==='zoom'?zoom:[0,mode==='all'?fullEnd:firstEnd]
+ const pct=n=>100*(n-from)/(to-from)
+ const ticks=[0,.25,.5,.75,1]
+ const tickHTML=ticks.map(t=>`<span style="left:${100*t}%">${fmt(Math.round(from+t*(to-from)))}</span>`).join('')
+ const grid=ticks.map(t=>`<i class="grid" style="left:${100*t}%"></i>`).join('')
+ function bar(a,b,cls=''){
+  const x=Math.max(0,pct(a)), y=Math.min(100,pct(b))
+  return y>x?`<i class="bar ${cls}" style="left:${x}%;width:${y-x}%"></i>`:''
+ }
+ function row(r){
+  const [name,start,len,first,kind]=r
+  const end=start==null?null:start+len, point=first==null?null:start+first
+  const mark=first!=null&&start!=null&&point>=from&&point<=to?`<i class="first" style="left:min(calc(100% - var(--od-focus)),${pct(point)}%)"></i>`:''
+  const bars=start==null?'':first==null?bar(start,end):bar(start,point,'wait')+bar(point,end)+mark
+  const key=rows.indexOf(r)
+  const io=['model','asr','tts','wav'].includes(kind)?stageIOReview(name,c.ignored?'嗯。':'你好。','你好，有什么可以帮你的吗？',{ignored:c.ignored}):''
+  const at=v=>v==null?'—':(v!==0&&(!c.typed||kind!=='latency')?'≈':'')+fmt(v)
+  return `<details class="stage" name="stage" data-key="${key}" ${key===selected?'open':''}>
+  <summary><span class="label">${icons.ChevronRight}${name}</span><div aria-hidden="true" class="track ${kind}">${grid+bars}</div><span>${fmt(first)}</span><span>${duration(r)}</span></summary>
+  <section class="reading"><div class="spread"><b>${name.includes("RJ")?"Response Judge":name}</b><button type="button" data-zoom="${key}" ${start==null?'disabled':''}>放大此段</button></div>
+  <dl><div><dt>开始</dt><dd>${at(start)}</dd></div><div><dt>首输出时刻</dt><dd>${start==null?'—':at(point)}</dd></div><div><dt>完成</dt><dd>${at(end)}</dd></div><div><dt>全部耗时</dt><dd>${duration(r)}</dd></div></dl>
+  ${io}</section></details>`
+ }
+ d.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)))
+ d.querySelector('.window').textContent='0 ms = '+(c.typed?'文字提交':'客户端估算的停说时刻')+(mode==='zoom'?'　·　局部放大':'')
+ d.querySelector('.chart').innerHTML=`<div class="axis"><span>指标</span><div class="ticks">${tickHTML}</div><span>首输出</span><span>耗时</span></div>`+
+ groups.map(([label,list])=>`<div class="group">${label}</div>`+list.map(row).join('')).join('')
+}
+function theme(mode){
+ document.documentElement.dataset.theme=mode
+ d.querySelector('.theme').innerHTML=mode==='dark'?icons.Sun:icons.Moon
+}
+d.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.do==='close')d.close()
+ if(b.matches('.theme'))theme(document.documentElement.dataset.theme==='dark'?'light':'dark')
+ if(b.dataset.case!=null)show(+b.dataset.case)
+ const expanded=d.querySelector('.stage[open]')
+ selected=expanded?+expanded.dataset.key:-1
+ if(b.dataset.mode){mode=b.dataset.mode;draw()}
+ if(b.dataset.zoom!=null){
+  selected=+b.dataset.zoom
+  const [,start,len]=rows[selected]
+  zoom=[Math.max(0,start-len*.15),Math.min(fullEnd,start+len*1.15)]
+  mode='zoom'
+  draw()
+  d.querySelector('.stage[open] summary').focus({preventScroll:true})
+  d.querySelector('.stage[open]').scrollIntoView({block:'nearest'})
+ }
+})
+d.addEventListener('keydown',e=>{
+ if(!e.target.matches('.stage summary')||!['ArrowUp','ArrowDown'].includes(e.key))return
+ e.preventDefault()
+ const options=[...d.querySelectorAll('.stage summary')]
+ const next=options[options.indexOf(e.target)+(e.key==='ArrowUp'?-1:1)]
+ if(next){next.parentElement.open=true;next.focus()}
+})
+d.addEventListener('change',e=>{if(e.target.matches('aside select'))show(+e.target.value)})
+const opener=document.getElementById('open')
+d.onclose=()=>opener.focus()
+opener.onclick=()=>show(index)
+document.documentElement.dataset.theme=query.get('theme')==='dark'?'dark':'light'
+show(index)
+</script>
+</html>

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from time import monotonic
 
 from .semantic_interrupt_native_port import NativeSemanticProbeStages
+from .stage_io import ENABLED
 from .semantic_interrupt import Owner, Verdict, judge_verdict
 
 # Head runs in the vLLM API process, whose console handler is configured on
@@ -126,10 +127,9 @@ class TextOverlap:
             self.ports = (port,)
             yes, no = r.plugin.semantic_judge_labels()
             async with asyncio.timeout(turn.deadline - monotonic()):
-                output = await port._submit(
-                    turn, r.plugin.judge, r.plugin.semantic_judge_prompt(text, history),
-                    observe=False, request_role=_ROLE,
-                )
+                capture = {"capture": True} if r.session.runtime_config.get(ENABLED) is True else {}
+                prompt = r.plugin.semantic_judge_prompt(text, history, **capture)
+                output = await port._submit(turn, r.plugin.judge, prompt, request_role=_ROLE)
             verdict = judge_verdict(r.plugin.semantic_judge_text(output), yes_label=yes, no_label=no)
         except Exception as exc:
             log.warning("text overlap judge fallback exception_class=%s", type(exc).__name__)
@@ -139,7 +139,7 @@ class TextOverlap:
         if self.pending is not turn:
             return
         self.task = None
-        self.ports = ()
+        ports, self.ports = self.ports, ()
         if self.r.run.closing or self.r.session.pending_user_source_ids() != turn.sources:
             return
         current = self.bridge.response_id()
@@ -156,6 +156,11 @@ class TextOverlap:
             cause = "deadline_expired"
         elif verdict is not Verdict.YES and verdict is not Verdict.NO:
             cause = "unknown_verdict"
+        if ports and cause not in ("owner_changed", "response_changed"):
+            # A fallback can have only a submit observation. Never classify
+            # it as an RJ NO or report the deadline as a finish time.
+            outcome = "fallback" if cause else "ignore" if verdict is Verdict.NO else "reply"
+            self.bridge.emit_preflight(turn.input_id, ports[0], text_outcome=outcome)
         if cause is not None:
             remaining = turn.deadline - now
             bucket = ("expired" if remaining <= 0 else

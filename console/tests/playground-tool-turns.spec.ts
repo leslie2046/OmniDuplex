@@ -51,9 +51,35 @@ async function connect(page:Page,typed=false){
   return {send:send!,submit,cleared}
 }
 
+// Five active PCM frames establish the same speech-end estimate as a real
+// microphone. Keep the simulated stop well before the final ASR event.
+async function voiceWithStop(page:Page,input:string){
+  await page.addInitScript(()=>{
+    window.AudioWorkletNode=class extends AudioWorkletNode {
+      constructor(...args:ConstructorParameters<typeof AudioWorkletNode>){
+        super(...args)
+        const port=new MessageChannel().port1
+        Object.defineProperty(this,'port',{value:port})
+        window.addEventListener('fixture-speech',()=>{
+          const now=performance.now.bind(performance)
+          const stop=Math.max(1,now()-1169)
+          performance.now=()=>stop
+          try{
+            for(let i=0;i<5;i++)port.dispatchEvent(new MessageEvent('message',{data:new Int16Array(320).fill(8192)}))
+          }finally{performance.now=now}
+        })
+      }
+    }
+  })
+  const driver=await connect(page)
+  await page.evaluate(()=>{window.dispatchEvent(new Event('fixture-speech'))})
+  driver.send({type:'input_audio_buffer.speech_stopped',item_id:input})
+  return driver
+}
+
 test('语音并行工具及连续两批，乱序 Trace 与纯空白中间输出归到唯一一轮',async({page,context})=>{
   await context.grantPermissions(['clipboard-read','clipboard-write'])
-  const {send}=await connect(page)
+  const {send}=await voiceWithStop(page,'voice')
   send(asr('voice','天气、空气和路线'))
   send(created('a'))
   send(text('a','\n\n','voice'))
@@ -77,7 +103,7 @@ test('语音并行工具及连续两批，乱序 Trace 与纯空白中间输出�
   send(trace('a','voice',0,{'0':stage(0,125),'1':stage(125,180),'2':stage(180,350)}))
   await expect(dialog.locator('[data-stage=LLM]')).toHaveCount(3)
   await expect(dialog.locator('[data-tool=completed]')).toHaveCount(3)
-  await expect(dialog.locator('.turnClock h4')).toHaveText([/请求 1/,/第 1 批.*并行/,/请求 2/,/第 2 批/,/请求 3/,/首包/,/E2E/])
+  await expect(dialog.locator('.turnClock h4')).toHaveText([/语音输入/,/请求 1/,/第 1 批.*并行/,/请求 2/,/第 2 批/,/请求 3/,/首包/,/E2E/])
   await expect(dialog.locator('[data-stage=TTFA] code').last()).toHaveText('2.699 s')
   await expect(dialog.locator('[data-stage=TTFT] code').last()).toHaveText('2.317 s')
   await expect(dialog.locator('[data-stage=LLM]').last().locator('.turnTimingWait')).toHaveAttribute('x',/^[1-9]/)
@@ -249,4 +275,96 @@ test('实时 ASR 暂态文本修订与取消只影响同一用户气泡',async({
   partial('discarded-voice','',2,true)
   partial('discarded-voice','迟到取消文本',3)
   await expect(page.locator('.pgBubble')).toHaveText(['查询南京天气'])
+})
+
+test('停说为零点，首包从 ASR 完成开始且时长不随窗口改变',async({page})=>{
+  const {send}=await voiceWithStop(page,'voice')
+  send(asr('voice','问候'));send(created('say'));send(text('say','你好','voice'))
+  send(packet('say',84,188));send(done('say'))
+  send(trace('say','voice',0,{'0':stage(0,44.26),'1':stage(45,81.3),'2':stage(85,363)}))
+  await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
+  const dialog=page.getByRole('dialog')
+  const row=(label:string)=>dialog.locator('[data-stage="'+label+'"]')
+  const x=async(label:string)=>Number(await row(label).locator('rect').first().getAttribute('x'))
+  const width=async(label:string)=>Number(await row(label).locator('rect').first().getAttribute('width'))
+  await expect(row('ASR').locator('rect')).toHaveCount(2)
+  for(const view of ['完整过程','只看首包']){
+    await dialog.getByRole('button',{name:view,exact:true}).click()
+    const finish=row('ASR').locator('rect').first()
+    const end=Number(await finish.getAttribute('x'))+Number(await finish.getAttribute('width'))
+    expect(end).toBeGreaterThan(50)
+    expect(await x('TTFA')).toBeCloseTo(end,5)
+    expect(await x('TTFT')).toBeCloseTo(end,5)
+    expect(await x('E2E-TTFT')).toBe(0)
+    expect(await width('TTFT')/await width('TTFA')).toBeCloseTo(84/188,5)
+    await expect(row('TTFT').locator('code').last()).toHaveText('84 ms')
+    await expect(row('TTFA').locator('code').last()).toHaveText('188 ms')
+  }
+  await row('TTFT').click()
+  await dialog.getByRole('button',{name:'放大此段'}).click()
+  await expect(dialog.locator('.turnTimingReading dd').last()).toHaveText('84 ms')
+  expect(await x('TTFT')).toBeCloseTo(await x('TTFA'),5)
+})
+
+test('无停说估算时保留网关和 Stage 时长，不能误画在 0',async({page})=>{
+  const {send}=await connect(page)
+  send(asr('missing','无停说时间'));send(created('answer'));send(text('answer','你好','missing'))
+  send(packet('answer',84,188));send(done('answer'))
+  send(trace('answer','missing',0,{'2':stage(85,363)}))
+  await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog.locator('[data-stage=LLM] code').last()).toHaveText('278 ms')
+  await expect(dialog.locator('[data-stage=TTFT] code').last()).toHaveText('84 ms')
+  await expect(dialog.locator('.turnTiming rect')).toHaveCount(0)
+  await expect(dialog.locator('.turnStats')).toContainText('188 ms')
+})
+
+test('语义文字判定只归属本次输入，允许回复和忽略都能展开真实计时',async({page})=>{
+  const {send,submit}=await connect(page,true)
+  const ignored=await submit('嗯')
+  const judge={request_ref:'b'.repeat(64),preflight_offset_ms:5,
+    stages:{'1':{omni_observed_submit_ms:0,omni_observed_finish_ms:31.4}}}
+  send({type:'console.performance.ignored',input_item_id:ignored,session_id:session,native_request:judge})
+  send({type:'overlap.decision',reason:'text_listen',metadata:{input_item_id:ignored}})
+  await page.getByText('已忽略 · 查看判定耗时').click()
+  const dialog=page.getByRole('dialog')
+  const rj=dialog.locator('[data-stage-id="1"]')
+  await expect(rj.locator('code')).toHaveText(['—','31.4 ms'])
+  await expect(dialog.locator('[data-stage=TTFT]')).toHaveCount(0)
+  await expect(dialog.locator('[data-stage=LLM]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const id=await submit('你好')
+  send(created('reply'));send(text('reply','您好',id));send(packet('reply',87,null));send(done('reply'))
+  const event=trace('reply',id,42,{'2':stage(0,167)})
+  event.trace.trace_detail.native_requests.unshift({...judge,request_ref:'c'.repeat(64)})
+  send(event)
+  await page.getByRole('button',{name:'第 2 轮性能指标'}).click()
+  await expect(dialog.locator('.turnClock h4')).toHaveText(['文字输入','模型 Stage · 生成回答',/首包/,/E2E/])
+  await expect(rj).toContainText('响应判定（RJ）')
+  await expect(rj.locator('code')).toHaveText(['—','31.4 ms'])
+  await expect(dialog.locator('[data-stage=TTFT] rect')).toHaveAttribute('x','0')
+  expect(Number(await rj.locator('rect').getAttribute('x'))).toBeCloseTo(5/209*100,5)
+  expect(Number(await dialog.locator('[data-stage=LLM] .turnTimingWait').getAttribute('x'))).toBeCloseTo(42/209*100,5)
+  await rj.click()
+  await expect(dialog.locator('.turnTimingReading dd')).toHaveText(['≈5 ms','—','≈36.4 ms','31.4 ms'])
+})
+
+test('语义预判的独立 ASR、RJ 和生成请求使用同一输入的三个观测位置',async({page})=>{
+  const {send}=await voiceWithStop(page,'overlap')
+  send(asr('overlap','下一问'));send(created('next'));send(text('next','回答','overlap'))
+  send(packet('next',84,188));send(done('next'))
+  const event=trace('next','overlap',10,{'2':stage(0,167)})
+  const probes=[{request_ref:'a'.repeat(64),preflight_offset_ms:-105,stages:{'0':stage(0,63.5)}},
+    {request_ref:'b'.repeat(64),preflight_offset_ms:-36.5,stages:{'1':stage(0,36.5)}}]
+  event.trace.trace_detail.native_requests.unshift(...probes)
+  send(event)
+  await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
+  const chart=page.getByRole('dialog').locator('.turnTiming')
+  const pos=async(selector:string)=>Number(await chart.locator(selector).getAttribute('x'))
+  await expect(chart.locator('[data-stage-id]')).toHaveCount(3)
+  const start=await pos('[data-stage=TTFT] rect')
+  const scale=Number(await chart.locator('[data-stage=TTFT] rect').getAttribute('width'))/84
+  for(const [id,offset] of [[0,-105],[1,-36.5],[2,10]]){
+    expect(await pos('[data-stage-id="'+id+'"] .turnTimingWait')).toBeCloseTo(start+offset*scale,5)
+  }
 })

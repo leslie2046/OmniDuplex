@@ -69,6 +69,22 @@ class RunnerSemanticInterrupt:
     def semantic_enabled(self):
         return self.r.session.runtime_config.get(RUNTIME) is True
 
+    def emit_preflight(self, input_id, stages, *, text_outcome=None):
+        # Only the mailbox can confirm ownership. Send before starting a
+        # response, including when an ignored text has no response at all.
+        if stages is None or not stages.observations:
+            return
+        try:
+            event = {"type": PREFLIGHT_EVENT, "epoch": self.r.session.epoch,
+                     "input_item_id": input_id, "requests": stages.timed_requests()}
+            if text_outcome is not None:
+                event["text_outcome"] = text_outcome
+            if stages.stage_io_observations:
+                event["metadata"] = {"vllm_omni": {WIRE: stages.stage_io_observations}}
+            self.r.emit(event)
+        except Exception:
+            log.warning("semantic interrupt performance observation unavailable")
+
     def post_text(self, turn, verdict, *, probe_finished_at):
         # Private monotonic clock used only for bounded fallback diagnostics.
         self._post("semantic_text_verdict", {"turn": turn, "verdict": verdict,
@@ -379,18 +395,7 @@ class RunnerSemanticInterrupt:
         forget_item(r.model_state.audio_buffer, item.input_id)
         r.emit({"type": "input.transcribed", "transcript": transcript, "epoch": session.epoch,
                 "realtime_item_id": item.input_id})
-        # Emit only a Judge-accepted input, never a NO, timeout or stale probe.
-        # The Gateway consumes this private event before forwarding any client
-        # events and associates the bounded request observations by input ID.
-        if item.stages is not None and item.stages.observations:
-            try:
-                r.emit({"type": PREFLIGHT_EVENT, "epoch": session.epoch,
-                        "input_item_id": item.input_id,
-                        "requests": item.stages.observations,
-                        **({"metadata": {"vllm_omni": {WIRE: item.stages.stage_io_observations}}}
-                           if item.stages.stage_io_observations else {})})
-            except Exception:
-                log.warning("semantic interrupt performance observation unavailable")
+        self.emit_preflight(item.input_id, item.stages)
         # Stage 2, not a second ASR/Judge trip. Cascade builds this prompt
         # from the authenticated conversation, including the accepted audio item.
         await r._start_append({"type": "semantic_interrupt", "realtime_item_id": item.input_id},

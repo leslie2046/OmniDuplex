@@ -92,8 +92,8 @@ def test_accepted_semantic_preflight_observations_only_follow_the_owned_input_on
             asr.update(omni_api_asr_completed=True,omni_api_asr_total_ms=63.5)
         event={"type":SEMANTIC_PREFLIGHT_EVENT, "event":{
             "type":"omniduplex.semantic_preflight.observed","input_item_id":"accepted","requests":[
-            {"request_ref":A,"stages":{"0":asr}},
-            {"request_ref":B,"stages":{"1":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":36.5}}}]}}
+            {"request_ref":A,"submit_age_ms":115,"stages":{"0":asr}},
+            {"request_ref":B,"submit_age_ms":46.5,"stages":{"1":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":36.5}}}]}}
         c.observe(event,3.01)
         c.observe(event,3.01)  # retransmission is not another probe
         create("new-response","accepted",3.02)
@@ -106,6 +106,8 @@ def test_accepted_semantic_preflight_observations_only_follow_the_owned_input_on
         requests=row["trace_detail"]["native_requests"]
         assert [r["request_ref"] for r in requests]==[c.ref("native_request",x) for x in (A,B,llm_ref)]
         assert [next(iter(r["stages"])) for r in requests[:2]]==["0","1"]
+        assert requests[0]["preflight_offset_ms"] == pytest.approx(-105)
+        assert requests[1]["preflight_offset_ms"] == pytest.approx(-36.5)
         assert requests[0]["stages"]["0"]["omni_observed_finish_ms"]==63.5
         assert requests[1]["stages"]["1"]["omni_observed_finish_ms"]==36.5
         assert bool(requests[0]["stages"]["0"].get("omni_api_asr_completed"))==remote
@@ -301,3 +303,59 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,
         assert not cap["complete"] and cap["responses"]==cap["calls"]==cap["messages"]==[]
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("outcome", ["reply", "ignore", "fallback"])
+def test_text_preflight_isolated_from_previous_reply_and_tool_continuation(outcome):
+    rows, live = [], []
+    c = Collector("session", rows.append, history=True, browser=True, latency=live.append)
+    c.observe({"type":"response.created", "response":{"id":"old"}, "input_item_id":"prior"}, 1)
+    c.upload({"type":"conversation.item.create", "item":{"type":"message", "role":"user", "id":"typed",
+              "content":[{"type":"input_text", "text":"private"}]}}, 2)
+    event = {"type":SEMANTIC_PREFLIGHT_EVENT, "event":{"type":"omniduplex.semantic_preflight.observed",
+        "input_item_id":"typed", "text_outcome":outcome, "requests":[{"request_ref":A, "submit_age_ms":35,
+        "stages":{"1":{"omni_observed_submit_ms":0, "omni_observed_finish_ms":31.4,
+                       "omni_llm_output_tokens":456, "secret":"private"}}}]}}
+    for changes in ({"input_item_id":"prior"}, {"text_outcome":None}, {"text_outcome":"invalid"},
+                    {"requests":[{"request_ref":A, "stages":{"0":{"omni_observed_submit_ms":0,
+                        "omni_observed_finish_ms":123}}}]}):
+        c.observe({**event, "event":{**event["event"], **changes}}, 2.04)
+    assert not c.preflight_seen and not live
+    assert c.observe(event, 2.04) == {(A, "1")}
+    assert c.observe(event, 2.05) is None
+    c.observe({"type":"response.done", "response":{"id":"old","status":"cancelled"}}, 2.06)
+    assert rows[-1][1]["trace_detail"]["native_requests"] == []
+    expected = {"request_ref":c.ref("native_request", A), "preflight_offset_ms":pytest.approx(5),
+                "stages":{"1":{"omni_observed_submit_ms":0, "omni_observed_finish_ms":31.4}}}
+    if outcome == "ignore":
+        assert live == [{"type":"console.performance.ignored", "input_item_id":"typed", "session_id":"session",
+                         "native_request":expected}]
+        assert [r["native_request"] for kind,r in rows if kind=="judge"] == [expected]
+        assert not c.preflight_pending
+        return
+    assert not live
+    for rid in ("new", "continuation"):
+        c.observe({"type":"response.created","response":{"id":rid},"input_item_id":"typed"},2.07)
+        c.observe({"type":"response.output_text.delta","response_id":rid,"delta":"reply"},2.087)
+        c.observe({"type":"response.done","response":{"id":rid,"status":"completed"}},2.15)
+        row=rows[-1][1]
+        assert row["ttft_ms"]==87 and row["output_tokens"] is None
+        assert row["trace_detail"]["native_requests"] == ([expected] if rid=="new" else [])
+
+
+def test_text_fallback_submit_only_cannot_become_an_ignored_or_completed_judge():
+    rows = []
+    c = Collector("session", rows.append)
+    c.upload({"type":"conversation.item.create", "item":{"type":"message", "role":"user", "id":"typed",
+              "content":[{"type":"input_text", "text":"private"}]}}, 1)
+    data = {"type":"omniduplex.semantic_preflight.observed","input_item_id":"typed",
+            "requests":[{"request_ref":A, "submit_age_ms":1000, "stages":{"1":{"omni_observed_submit_ms":0}}}]}
+    for outcome in ("reply", "ignore", "fallback"):
+        c.observe({"type":SEMANTIC_PREFLIGHT_EVENT,"event":dict(data, text_outcome=outcome)},2.01)
+        if outcome != "fallback":
+            assert not c.preflight_seen
+    c.observe({"type":"response.created","response":{"id":"r"},"input_item_id":"typed"},2.1)
+    c.observe({"type":"response.done","response":{"id":"r","status":"completed"}},2.3)
+    request, = rows[-1][1]["trace_detail"]["native_requests"]
+    assert request["preflight_offset_ms"] == pytest.approx(10)
+    assert request["stages"] == {"1":{"omni_observed_submit_ms":0}}
