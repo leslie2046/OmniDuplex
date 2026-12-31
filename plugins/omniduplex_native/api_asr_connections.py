@@ -26,7 +26,7 @@ PRECONNECT_IDLE_SECONDS = 5
 
 def session_scope(route, config):
     # Only in memory; never emit the digest, key, or user/session identifiers.
-    from omniduplex_native.volcengine_asr import validate_parameters
+    from .api_asr_protocol import validate_parameters
     fields = [route, config.provider, config.base_url, config.model, config.api_key,
               validate_parameters(config.parameters, config.model)]
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).digest()
@@ -42,6 +42,7 @@ class ProviderSocket:
     ws: object
     born: float = field(default_factory=monotonic)
     last_item: str | None = None
+    close_session: bool = True
     preconnected: bool = False
     retired: set = field(default_factory=set)
     doomed: bool = False
@@ -58,7 +59,7 @@ class ProviderSocket:
         if self.close_task is None:
             async def dispose():
                 try:
-                    if graceful and self.ws.state is State.OPEN:
+                    if graceful and self.close_session and self.ws.state is State.OPEN:
                         from omniduplex_native.volcengine_asr import send, CLOSE, read_event
                         try:
                             async with asyncio.timeout(.5):

@@ -11,7 +11,7 @@ import math
 import yaml
 
 # Implementations, not customer-editable provider settings.
-STREAM_ADAPTERS = {"volcengine_realtime": "volcengine"}
+STREAM_ADAPTERS = {"volcengine_realtime": "volcengine", "qianwen_streaming": "qwen"}
 HTTP_PROVIDERS = frozenset({"siliconflow", "vllm", "xinference"})
 
 
@@ -46,9 +46,23 @@ def load_stream_models(root):
         for rule in raw["parameter_rules"]:
             name = rule["name"]
             if (name in rules or rule.get("scope") != "upstream"
-                    or rule.get("required", False) or rule.get("type") not in {"boolean", "string"}):
+                    or rule.get("required", False) or rule.get("type") not in {"boolean", "string", "int"}):
                 raise ValueError("Invalid streaming ASR parameter declaration")
+            if rule["type"] == "int" and (
+                    adapter != "qianwen_streaming" or rule.get("options") is not None
+                    or any(type(rule.get(k)) is not int for k in ("min", "default", "max", "step"))
+                    or not rule["min"] <= rule["default"] <= rule["max"] or rule["step"] != 1):
+                raise ValueError("Invalid streaming ASR integer bounds")
+            if rule["type"] == "boolean" and type(rule.get("default")) is not bool:
+                raise ValueError("Invalid streaming ASR boolean default")
             rules[name] = rule
+        if adapter == "qianwen_streaming":
+            expected = {"keep_dialect": "boolean", "max_sentence_silence": "int",
+                        "disfluency_removal_enabled": "boolean"}
+            if ({key: rule["type"] for key, rule in rules.items()} != expected
+                    or rules["max_sentence_silence"]["min"] < 200
+                    or rules["max_sentence_silence"]["max"] > 6000):
+                raise ValueError("Invalid Qianwen ASR protocol parameters")
         preconnect = props.get("ready_only_preconnect", False)
         if type(preconnect) is not bool:
             raise ValueError("Invalid streaming ASR preconnect declaration")
@@ -114,6 +128,7 @@ def validated_parameters(model_id, values):
     for key,value in values.items():
         rule = rules[key]
         if (rule["type"] == "boolean" and type(value) is not bool
+                or rule["type"] == "int" and (type(value) is not int or not rule["min"] <= value <= rule["max"])
                 or rule["type"] == "string" and (type(value) is not str or value not in rule["options"])):
             raise ValueError("Invalid streaming ASR parameter")
         result[key] = value

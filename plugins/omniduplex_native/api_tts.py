@@ -151,6 +151,10 @@ def provider_config(name, catalog, local_url, model, *, env):
             endpoint = endpoint.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
     else:
         endpoint = env.get("OMNI_TTS_API_ENDPOINT") or endpoint
+    if model_entry.get("platform") == "qianwen_beijing":
+        from .qianwen_api import BEIJING_ENDPOINTS
+        if endpoint not in BEIJING_ENDPOINTS.values():
+            raise ValueError("Qianwen AI Platform Beijing endpoint required")
     parts = urlsplit(endpoint)
     schemes = {"http", "https"} if profile.transport == "http" else {"ws", "wss"}
     if not profile.local:

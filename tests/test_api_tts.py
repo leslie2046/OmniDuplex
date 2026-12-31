@@ -199,6 +199,59 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frame["header"]["status"], 2)
         self.assertEqual(base64.b64decode(frame["payload"]["text"]["text"]).decode(), "第一句。第二句。")
 
+    async def test_qianwen_v4_incremental_sentence_first_pcm_and_tail(self):
+        chunks, connections, tasks = [], [], []
+        first = asyncio.Event()
+
+        async def provider(ws):
+            connections.append(ws)
+            self.assertEqual(ws.request.headers["Authorization"], "Bearer fixture")
+            async for raw in ws:
+                event = json.loads(raw)
+                header, payload = event["header"], event["payload"]
+                self.assertEqual(header["streaming"], "duplex")
+                if header["action"] == "run-task":
+                    task = header["task_id"]
+                    tasks.append(task)
+                    self.assertEqual(payload["model"], "qwen-audio-4-tts")
+                    self.assertEqual(payload["parameters"], {
+                        "voice":"longanhuan_v4", "language_hints":["zh-sh"], "instruction":"自然播报",
+                        "volume":0, "rate":1.15, "pitch":1.0, "sample_rate":24000, "format":"pcm",
+                        "text_type":"PlainText", "enable_ssml":False})
+                    await ws.send(json.dumps({"header":{"task_id":task, "event":"task-started"}}))
+                else:
+                    self.assertEqual(header["task_id"], task)
+                    if header["action"] == "continue-task":
+                        chunks.append(payload["input"]["text"])
+                        first.set()
+                        if chunks[-1].endswith("。"):
+                            await ws.send(b"\x01\x00")
+                    else:
+                        self.assertEqual(header["action"], "finish-task")
+                        await ws.send(b"\x02\x00")
+                        await ws.send(json.dumps({"header":{"task_id":task, "event":"task-finished"}}))
+
+        async with serve(provider, "127.0.0.1", 0) as server:
+            tts = await self.start_worker(
+                OMNI_TTS_API_PROVIDER="qwen_audio", OMNI_TTS_API_MODEL="qwen-audio-4-tts",
+                OMNI_TTS_API_ENDPOINT="wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference",
+                OMNI_TTS_API_KEY="fixture", OMNI_TTS_API_VOICE="longanhuan_v4",
+                OMNI_TTS_API_PARAMETERS='{"language":"zh-sh","instructions":"自然播报","volume":0,"rate":1.15}',
+                endpoint=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+            await self.add_request(tts, "r", "s", SpeechUpdate("r", "第一"))
+            await asyncio.wait_for(first.wait(), 2)
+            await tts.append_text_async(SpeechUpdate("r", "句。"))
+            self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
+            await tts.append_text_async(SpeechUpdate("r", "短尾", True))
+            self.assertEqual((await self.event(tts)).output.pcm, b"\x02\x00")
+            self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
+            self.assertEqual(chunks, ["第一", "句。", "短尾"])
+            await self.add_request(tts, "r2", "s", SpeechUpdate("r2", "继续", True))
+            self.assertEqual((await self.event(tts)).output.pcm, b"\x02\x00")
+            self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
+            self.assertEqual(len(connections), 1)
+            self.assertEqual(len(set(tasks)), 2)
+
     async def test_dashscope_reuses_only_within_same_realtime_session(self):
         tasks = []
 

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>千问 Audio 4 · 控制台交互原型</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="ui/providers.css">
+<style>
+[hidden]{display:none!important}
+.navlink{justify-content:flex-start}
+#scene{max-width:100%}
+.logo{width:var(--od-space-6);height:var(--od-space-6)}
+.line,.param,.model{display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-3);padding-block:var(--od-space-4);border-top:1px solid var(--od-line)}
+.line:last-child,.model:last-child{padding-bottom:0}
+h2+.line,h2+.model{margin-top:var(--od-space-4)}
+.line small,.param small,.model small{display:block;margin-top:var(--od-space-1)}
+.pick,.control,.choice{display:flex;align-items:center;gap:var(--od-space-2);min-width:0}
+.pick{width:72%;border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);padding:var(--od-space-1) var(--od-space-2)}
+.pick>.choice{justify-content:flex-start;flex:1;white-space:normal;text-align:left;min-height:var(--od-hit);padding:var(--od-space-2)}
+.pick .choice span{min-width:0;overflow-wrap:anywhere}
+.tag{font-size:var(--od-caption);padding:var(--od-space-1) var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);white-space:nowrap}
+.pick .ghost,.control label{min-height:var(--od-hit);min-width:var(--od-hit)}
+.control{width:55%}
+.control label{display:grid;place-items:center;cursor:pointer}
+.control input[type=checkbox]{appearance:none;background:var(--od-muted);width:var(--od-control);height:var(--od-space-6);border-radius:var(--od-panel-radius);padding:var(--od-focus);cursor:pointer}
+.control input[type=checkbox]:checked{background:var(--od-action)}
+.control input[type=checkbox]:before{display:block;content:"";width:var(--od-gap);height:var(--od-gap);border-radius:var(--od-round);background:var(--od-surface)}
+.control input[type=checkbox]:checked:before{margin-left:var(--od-space-4)}
+.control input[type=range]{flex:1;min-width:0}
+.control input[type=number]{width:calc(2 * var(--od-hit))}
+.control :disabled{color:var(--od-muted);background-color:var(--od-bg);opacity:1}
+.control textarea{flex:1;min-height:calc(2 * var(--od-control))}
+.param{padding-block:var(--od-space-3)}
+.param:has([aria-invalid=true]){flex-wrap:wrap}
+.param [role=alert]{width:100%}
+[aria-invalid=true]{outline:var(--od-focus) solid var(--od-danger)}
+dialog{width:min(calc(var(--od-trace-width) + var(--od-space-8)),96vw)}
+dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+dialog>form.stack{grid-template-rows:minmax(0,1fr) auto;min-height:0}
+.scroll{overflow:auto;overscroll-behavior:contain;padding:var(--od-space-1)}
+.scroll>p{margin-bottom:var(--od-space-3)}
+.scroll button.choice{justify-content:flex-start;text-align:left;white-space:normal;width:100%;min-height:var(--od-row)}
+.choice.selected,.pvKinds .selected{color:var(--od-link);background:var(--od-selected)}
+.actions .reset{margin-right:auto}
+.model>div{min-width:0}
+.model code{white-space:normal;overflow-wrap:anywhere}
+.good{color:var(--od-success)}
+.sample{border-radius:var(--od-panel-radius);padding:var(--od-space-4);background:var(--od-selected);width:fit-content;margin-left:auto}
+#review{justify-content:center;display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap}
+#review select{font-size:var(--od-caption)}
+@media(max-width:700px){
+ .line,.param,.model{flex-wrap:wrap;gap:var(--od-space-2)}
+ .pick,.control{width:100%}
+ .pick{flex-wrap:wrap;gap:var(--od-space-1)}
+ .pick>.choice{flex-basis:100%;padding:var(--od-space-1)}
+ .pick>.ghost{margin-left:auto}
+ dialog{margin:auto 0 0;width:100vw;border-radius:var(--od-panel-radius) var(--od-panel-radius) 0 0}
+ .param select,.param input:not([type=checkbox]),button.ghost{min-height:var(--od-hit)}
+ .tabs{gap:var(--od-space-4)}
+ .tabs a:nth-child(n+5){display:none}
+}
+</style>
+</head>
+<body>
+<aside id="nav"></aside>
+<header>
+ <div class="row crumb" id="crumb"></div>
+ <div class="row"><button id="theme" class="ghost" aria-label="切换主题"></button><span id="role"></span></div>
+</header>
+<main>
+ <div class="stack" id="view"></div>
+ <div id="review"><small>原型预览 · 模拟数据</small>
+ <select id="scene" aria-label="切换原型场景">
+  <option value="app">应用 · 模型配置</option><option value="session">应用 · 轮次检测</option>
+  <option value="admin">管理员 · 千问目录</option><option value="unconfigured">管理员 · 待配置连接</option>
+  <option value="play">Playground · 实时转写</option><option value="empty">应用 · 无可用模型</option>
+  <option value="loading">应用 · 加载中</option><option value="error">应用 · 读取失败</option><option value="denied">用户 · 无管理权限</option>
+ </select></div>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script>
+const $=id=>document.getElementById(id), modal=$('modal'),scene=$('scene')
+const logo='<img class="logo" src="ui/provider-logos/qianwen.svg" alt="">'
+const tag=s=>'<span class="tag">'+s+'</span>'
+const names={asr:'语音识别',tts:'语音合成',llm:'语言模型',judge:'响应判定'}
+const choices={
+ asr:['千问 / qwen-audio-4-asr-streaming','本地ASR / Qwen3-ASR-0.6B'],
+ tts:['千问 / qwen-audio-4-tts','千问 / qwen-audio-3.1-tts-flash'],
+ llm:['千问 / qwen-plus'],judge:['本地Judge / 型号未上报']
+}
+const voices=['龙安欢 · longanhuan_v4','龙安灵心 · longanlingxin_v4','许南川 · xunanchuan_v4','程安和 · chenganhe_v4']
+const bool=['关闭','开启']
+const fields={
+ asr:[['保留方言',bool],['识别断句静音（ms）',800,200,6000,1],['文本润色',bool]],
+ tts:[['音色',voices],['语速',1,0.5,2,0.01],['音调',1,0.5,2,0.01],['音量',50,0,100,1],['合成语种提示',['zh','en','zh-sh','ja','ko']],['语音合成提示词','']]
+}
+let saved={asr:0,tts:0,params:{asr:{},tts:{}},semantic:true},draft=structuredClone(saved),pending=false
+let apply,focusTarget
+function openDialog(title,content,submit='',commit){
+ focusTarget=document.activeElement
+ odDialog(modal,{title,content:'<div class="scroll">'+content+'</div>',submit})
+ apply=commit
+}
+modal.addEventListener('click',e=>{if(e.target.closest('[data-do=close]'))modal.close()})
+modal.onsubmit=e=>{e.preventDefault();modal.close();apply?.()}
+modal.onclose=()=>{if(focusTarget?.isConnected)focusTarget.focus();else if(focusTarget?.id)$(focusTarget.id)?.focus()}
+$('theme').onclick=()=>{
+ const dark=document.documentElement.dataset.theme==='dark'
+ document.documentElement.dataset.theme=dark?'light':'dark'
+ $('theme').innerHTML=dark?icons.Moon:icons.Sun
+}
+$('theme').innerHTML=icons.Moon
+function dirty(){pending=true;render()}
+function pick(stage){
+ const index=draft[stage]||0,editable=['asr','tts'].includes(stage),title=choices[stage][index]
+ const text=(title.startsWith('千问')?logo:'')+'<span>'+title+'</span>'
+ return '<div class="line"><div><strong>'+names[stage]+'</strong><small>'+(stage==='judge'?'Judge · 只读':stage.toUpperCase())+'</small></div><div class="pick">'+
+ (editable?'<button class="ghost choice" id="choose-'+stage+'" aria-label="选择'+names[stage]+'模型" onclick="choose(\''+stage+'\')">'+text+'<i class="push">'+icons.ChevronDown+'</i></button>':'<div class="choice">'+text+'</div>')+
+ tag(stage==='asr'&&!index?'STREAM-ASR':stage.toUpperCase())+
+ (editable&&!index?'<button class="ghost" id="edit-'+stage+'" aria-label="设置'+names[stage]+'参数" onclick="edit(\''+stage+'\')">'+icons.SlidersHorizontal+'</button>':'')+'</div></div>'
+}
+function choose(stage){
+ openDialog('选择'+names[stage]+'模型',choices[stage].map((s,i)=>'<button type="button" class="ghost choice '+(draft[stage]===i?'selected':'')+'" data-index="'+i+'">'+(s.startsWith('千问')?logo:'')+s+(stage==='asr'&&!i?tag('STREAM-ASR'):'')+'</button>').join(''))
+ modal.querySelectorAll('[data-index]').forEach((b,i)=>b.onclick=()=>{
+   modal.close()
+   if(draft[stage]!==i){draft[stage]=i;draft.params[stage]={};dirty()}
+ })
+}
+function edit(stage){
+ const current={...draft.params[stage]}
+ openDialog(stage==='tts'?'配置语音合成':'语音识别参数','<p>'+choices[stage][0]+' '+tag(stage==='asr'?'STREAM-ASR':'TTS')+'</p><div id="fields"></div>','确定',()=>{draft.params[stage]=current;dirty()})
+ const reset=document.createElement('button')
+ reset.type='button';reset.className='reset';reset.textContent='恢复默认'
+ modal.querySelector('.actions').prepend(reset)
+ reset.onclick=()=>{for(const key of Object.keys(current))delete current[key];draw()}
+ function draw(){
+   $('fields').replaceChildren()
+   fields[stage].forEach(([label,data,min,max,step],i)=>{
+     const row=document.createElement('div'),isNum=typeof data==='number',isEnum=Array.isArray(data)
+     const base=isEnum?data[0]:data
+     const hint=i===4&&stage==='tts'?'未设置':base||'未设置'
+     const control=isEnum?'<select>'+data.map(v=>'<option>'+v+'</option>').join('')+'</select>':isNum?
+       ['range','number'].map(type=>'<input type="'+type+'" min="'+min+'" max="'+max+'" step="'+step+'" required>').join(''):
+       '<textarea placeholder="例如，语气轻松自然"></textarea>'
+     row.className='param'
+     row.innerHTML='<div><strong>'+label+'</strong><small>模型默认 · '+hint+(isNum?' · '+min+' – '+max:'')+'</small></div>'+
+       '<div class="control"><label><input type="checkbox" role="switch" aria-label="自定义'+label+'"></label>'+control+'</div><small role="alert" hidden></small>'
+     $('fields').append(row)
+     const [toggle,...inputs]=row.querySelectorAll('input,select,textarea'),value=inputs.at(-1),error=row.querySelector('[role=alert]')
+     toggle.checked=i in current
+     function update(){
+       for(const el of inputs){
+         el.setAttribute('aria-label',label+(el.type==='range'?'滑块':''))
+         el.disabled=!toggle.checked
+         el.value=current[i]??(i===4&&stage==='tts'&&!toggle.checked?'':base)
+       }
+       validate()
+     }
+     function validate(){
+       const invalid=toggle.checked&&(!value.validity.valid||!value.value.trim()||value.tagName==='TEXTAREA'&&Array.from(value.value).reduce((n,c)=>n+(/\p{Script=Han}/u.test(c)?2:1),0)>100)
+       value.setAttribute('aria-invalid',String(invalid))
+       error.hidden=!invalid
+       error.textContent=invalid?(isNum?'请输入 '+min+' 至 '+max+' 之间的有效数值。':'请输入提示词，最多 100 个字符，汉字按 2 个计算。'):''
+       modal.querySelector('.primary').disabled=!!modal.querySelector('[aria-invalid=true]')
+     }
+     inputs.forEach(el=>el.oninput=()=>{
+       current[i]=el.value
+       if(isNum&&el.validity.valid)inputs.forEach(other=>{if(el!==other)other.value=el.value})
+       validate()
+     })
+     toggle.onchange=()=>{if(toggle.checked)current[i]=base;else delete current[i];update()}
+     update()
+   })
+ }
+ draw()
+}
+</script>
+<script>
+function show(s){scene.value=s;render()}
+function confirmSave(){
+ openDialog('保存应用配置','将一并保存模型、会话和工具的修改。当前连接会断开，请在空闲时操作。','确认保存',()=>{
+ saved=structuredClone(draft);pending=false;render()
+ $('view').insertAdjacentHTML('beforeend','<small class="good" role="status">已保存配置</small>')
+ })
+}
+function app(){
+ const session=scene.value==='session'
+ return '<section class="apphead"><div class="between"><h1>语音助手</h1>'+tag('全级联')+'</div>'+
+ '<div class="tabs"><a>快速接入</a><button class="'+(!session?'on':'')+'" onclick="show(\'app\')">模型配置</button><button class="'+(session?'on':'')+'" onclick="show(\'session\')">会话配置</button><a>工具</a><a>API 密钥</a><a>监测</a><a>日志</a></div></section>'+
+ (session?'<section><h2>会话配置</h2><div class="line"><div><strong>轮次检测</strong><small>'+(draft.semantic?'VAD 检测人声和停顿，Smart Turn 判断用户是否说完。':'按连续静音判停。')+'</small></div><select aria-label="轮次检测" onchange="draft.semantic=this.selectedIndex===0;dirty()"><option>语义VAD</option><option '+(draft.semantic?'':'selected')+'>VAD</option></select></div></section>':
+ '<section><h2>流水线模型</h2>'+['asr','judge','llm','tts'].map(pick).join('')+'</section>')+
+ (pending?'<section class="between"><small>有未保存的修改 · 跨页保留草稿</small><div class="row"><button onclick="draft=structuredClone(saved);pending=false;render()">撤销修改</button><button class="primary" onclick="confirmSave()">保存配置</button></div></section>':'')
+}
+function catalog(ready){
+ return '<h1>模型供应商</h1><div class="pvLayout"><section class="pvRail"><h2>供应商</h2><div class="navlink on">'+logo+'千问</div></section>'+
+ '<div class="stack"><section><div class="between"><h2 class="row">'+logo+'千问</h2><span class="'+(ready?'good':'gold')+'">'+(ready?'已配置':'待配置连接')+'</span></div><small>华北 2（北京）</small></section>'+
+ '<section><h2>模型目录</h2>'+['asr','tts'].map(stage=>'<div class="model"><div class="row"><code>'+choices[stage][0].split(' / ')[1]+'</code>'+tag(stage==='asr'?'STREAM-ASR':'TTS')+'</div><div class="row"><small>'+(ready?'已启用':'待配置连接')+'</small>'+(stage==='tts'?'<button class="text" onclick="library()">'+(ready?'管理':'查看')+'音色</button>':'')+'</div></div>').join('')+'</section></div></div>'
+}
+function library(){
+ $('view').innerHTML='<div class="row"><button class="ghost" aria-label="返回模型供应商" onclick="render()">'+icons.ArrowLeft+'</button><h1>管理音色</h1></div><section><h2 class="row">'+logo+choices.tts[0]+'</h2>'+voices.map(v=>'<div class="model"><div><strong>'+v.split(' · ')[0]+'</strong><small>'+v.split(' · ')[1]+'</small></div>'+tag('预置')+'</div>').join('')+'</section>'
+}
+function play(){
+ return '<h1>Playground</h1><div class="split"><section class="stack"><div class="between"><h2>实时转写</h2><span class="good" id="talk">正在聆听</span></div><div class="sample" id="speech" aria-live="polite">我想订明天</div><div id="reply"></div></section><section><h2>模型配置</h2>'+['asr','tts'].map(s=>'<div class="model"><div><strong>'+names[s]+'</strong><small>'+choices[s][draft[s]]+'</small></div>'+(s==='asr'&&!draft.asr?tag('STREAM-ASR'):'')+'</div>').join('')+'</section></div><div class="row"><small>原型演示</small><button onclick="finishSpeech()">继续说话</button><button onclick="render()">重播</button></div>'
+}
+function finishSpeech(){
+ $('speech').textContent='我想订明天去上海的车票'
+ $('talk').textContent='正在聆听'
+ const bubble=$('speech')
+ setTimeout(()=>{if($('speech')!==bubble)return;bubble.textContent+='。';$('talk').textContent='正在播报';$('reply').textContent='请问从哪里出发？'},1500)
+}
+function render(){
+ const s=scene.value,admin=['admin','unconfigured'].includes(s),provider=admin||s==='denied',page=provider?'模型供应商':s==='play'?'Playground':'我的应用'
+ const link=(icon,name,key)=>'<button class="navlink '+(page===name?'on':'')+'" onclick="show(\''+key+'\')">'+icons[icon]+name+'</button>'
+ $('nav').innerHTML='<div class="brand"><i>'+icons.AudioLines+'</i>OmniDuplex</div><small>个人</small><span class="navlink">'+icons.ChartNoAxesCombined+'仪表盘</span>'+link('Mic','Playground','play')+link('Blocks','我的应用','app')+
+ (admin?'<span class="navlink">'+icons.Network+'MCP</span><small>推理管理</small><span class="navlink">'+icons.Workflow+'推理服务</span>'+link('Boxes','模型供应商','admin')+'<span class="navlink">'+icons.TriangleAlert+'告警中心</span>':'')
+ $('crumb').innerHTML='<span>'+(provider?'推理管理':'个人')+'</span>'+icons.ChevronRight+'<strong>'+page+'</strong>'
+ $('role').textContent=admin?'管理员':'应用用户'
+ $('view').innerHTML=admin?catalog(s==='admin'):s==='play'?play():['app','session'].includes(s)?app():{
+  loading:'<section role="status">正在读取模型目录…</section>',
+  error:'<section class="between"><strong class="danger" role="alert">模型目录读取失败</strong><button onclick="show(\'app\')">重试</button></section>',
+  denied:'<section class="danger" role="alert">无权查看模型供应商</section>',
+  empty:'<section><h2>流水线模型</h2><p>暂无可用模型，请联系管理员配置。</p></section>'
+ }[s]
+}
+scene.onchange=render
+render()
+</script>
+</body>
+</html>

@@ -228,12 +228,12 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} disabled={!canSetParameters}
       icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
     return <Row key={stage} title={labels[stage]} hint={stage==='judge'?'Judge · 只读':stage.toUpperCase()+(readonly?' · 只读':'')}>
-      <div className="cfgPick">
+      <div className={streaming?'cfgPick cfgStreaming':'cfgPick'}>
         {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless"
           placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
           value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
           <ModelName empty={local(stage)} identity={raw(stage)}/>}
-        {!streaming&&<Tag>{stage.toUpperCase()}</Tag>}
+        {streaming?mobile&&<Tag>STREAM-ASR</Tag>:<Tag>{stage.toUpperCase()}</Tag>}
         {trigger}
         {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:
           <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={showParameters} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{canSetParameters&&parameters}</Dialog>}

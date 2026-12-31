@@ -25,6 +25,7 @@
 **/.env*
 !console/backend/app/providers/*.yaml
 !console/backend/app/providers/*/*.yaml
+!console/backend/app/providers/*/tts/*.yaml
 !console/backend/app/providers/LICENSE-DIFY
 !plugins/omniduplex_native/api_resolver_cache_policy.py
 !plugins/omniduplex_native/tts_performance.py
@@ -36,5 +37,6 @@
 !plugins/omniduplex_native/provider_observation.py
 !plugins/omniduplex_native/otel_logs.py
 
+!plugins/omniduplex_native/qianwen_api.py
 !plugins/omniduplex_native/asr_model_profiles.py
 !plugins/omniduplex_native/llm_thinking_profiles.py

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
-from .provider_presets import PRESETS, TTS_ONLY_PRESETS, configured, preset_id, valid_root
+from .provider_presets import PRESETS, TTS_ONLY_PRESETS, compatible_origin, configured, preset_id, valid_root
 from .provider_discovery import discover_models, supports_discovery
 from .asr_parameters import asr_presets, is_stream_model, streaming_model
 from .probe_guard import provider_probe_running
@@ -297,7 +297,8 @@ def provider_router(cfg, database, admin):
                             has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, credential_mode=credential_mode,
                             app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
                             models=[model_view(db, p, m, counts) for m in rows
-                                    if m.kind != "tts" or listed_tts_model(p.preset_id, m.model_id)])
+                                    if (m.kind != "tts" or listed_tts_model(p.preset_id, m.model_id))
+                                    and compatible_origin(p.preset_id, p.base_url, m.kind, m.model_id)])
 
     def owned(db, actor, provider_id):
         p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
@@ -422,6 +423,8 @@ def provider_router(cfg, database, admin):
             raise HTTPException(422, "thinking_requires_managed_llm")
 
     def validate_tts_kind(p, value, existing=None):
+        if not compatible_origin(p.preset_id, p.base_url, value.kind, value.model_id):
+            raise HTTPException(422, "provider_model_category_mismatch")
         if value.kind == "tts":
             unchanged = existing is not None and existing.kind == value.kind and existing.model_id == value.model_id
             if (not adapter_for(p.preset_id, value.model_id) or
@@ -442,8 +445,17 @@ def provider_router(cfg, database, admin):
                                                description=profile.get("description"))
                             for mid, profile in models.items()}
                    for preset in PRESETS if (models := preset_tts_models(preset))}
+        streams = asr_presets()
+        for p in rows:
+            preset = p.preset_id
+            if preset in presets:
+                presets[preset] = {mid: item for mid, item in presets[preset].items()
+                                   if compatible_origin(preset, p.base_url, "tts", mid)}
+            if preset in streams:
+                streams[preset] = [mid for mid in streams[preset]
+                                   if compatible_origin(preset, p.base_url, "asr", mid)]
         return Catalog(providers=[view(db, p) for p in rows], connections=[], tts_presets=presets,
-                       asr_presets=asr_presets())
+                       asr_presets=streams)
 
     @api.get("/tts-presets/{preset}/voices")
     def preset_voices(preset: str, model_id: str = Query(max_length=120),
@@ -574,7 +586,13 @@ def provider_router(cfg, database, admin):
                 if value.api_key is not None or (value.alias and existing.alias != value.alias) or existing.enabled != value.enabled:
                     raise HTTPException(409, "provider_duplicate")
                 return model_view(db, p, existing)
-        if value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
+        # Streaming ASR presets are registered explicitly, like the other
+        # fixed speech protocols. The compatible chat catalog can omit them.
+        if (value.kind == "asr" and streaming_model(p.preset_id, value.model_id)
+                and supports_discovery(p.preset_id, p.base_url)):
+            if not p.enabled or p.connection_ref is not None or not (configured(p) or value.api_key):
+                raise HTTPException(409, "provider_unconfigured")
+        elif value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
             override = value.api_key.get_secret_value() if value.api_key else None
             p, kinds = await verified_catalog(db, actor, p, override=override)
             if kinds.get(value.model_id) != value.kind:
@@ -679,7 +697,8 @@ def provider_router(cfg, database, admin):
             ModelProvider.issuer == issuer, ModelProvider.preset_id == preset).with_for_update())
         if p is None or p.version != version or not p.enabled or not (configured(p) or model_key):
             raise HTTPException(409, "provider_stale")
-        return p, kinds
+        return p, {mid: kind for mid, kind in kinds.items()
+                   if compatible_origin(p.preset_id, p.base_url, kind, mid)}
 
     @api.post("/{provider_id}/discover")
     async def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:

@@ -1,0 +1,83 @@
+model: qwen-audio-4-tts
+model_type: tts
+adapter: qwen_audio
+platform: qianwen_beijing
+console_enabled: true
+streaming_input: true
+streaming_output: true
+input_mode: server_sentence
+transport: websocket
+session_reuse: true
+preconnect_mode: transport
+source: https://platform.qianwenai.com/docs/developer-guides/speech/voice-list/qwen-audio-tts
+voice_source: system
+voice_sources: [system, manual]
+system_catalog: true
+voice_sync: false
+default_voice: longanhuan_v4
+voice_names:
+  longanlingxin_v4: 龙安灵心
+  longanlingxi_v4: 龙安灵希
+  longanfengyue_v4: 龙安风悦
+  tangxiaoning_v4: 唐小柠
+  longanhuan_v4: 龙安欢
+  xunanchuan_v4: 许南川
+  fangqingyue_v4: 方清越
+  hanjinzhou_v4: 韩劲舟
+  heyaochen_v4: 贺曜辰
+  zhouzhiheng_v4: 周知衡
+  chenganhe_v4: 程安和
+  linyujia_v4: 林语嘉
+  qiaoqingyou_v4: 乔晴悠
+  suyuan_v4: 苏予安
+  fangtinglan_v4: 方庭岚
+  chenzhaoyang_v4: 陈昭阳
+  liangmoheng_v4: 梁墨衡
+  suhuaining_v4: 苏怀宁
+  chengshuyan_v4: 程书晏
+  Ethan_v4: Ethan
+  Claire_v4: Claire
+  Beth_v4: Beth
+  Cally_v4: Cally
+  Abby_v4: Abby
+  xuyanchu_v4: 许言初
+  wenhuaizhi_v4: 闻怀之
+  huozhuoshi_v4: 霍拙石
+  longxiaoxia_v4: 龙小夏
+  yuxiaoyun_v4: 于小云
+  anmingyuan_v4: 安明远
+  longling_v4: 龙铃
+  longniuniu_v4: 龙牛牛
+  longxiu_v4: 龙修
+# Inherit the adapter's rate, pitch and volume bounds.
+parameters:
+  language:
+    label: 合成语种提示
+    type: enum
+    default: null
+    field: language_hints
+    options: [
+      en, zh, zh-ha, zh-qd, zh-nj, zh-tj, zh-nan, zh-yue, zh-wz, zh-hn, zh-sc, zh-sz,
+      zh-jn, zh-shan, zh-ne, zh-yn, zh-ah, zh-cq, zh-hz, zh-sh, zh-hb, zh-jx, zh-sx, zh-he,
+      zh-gs, zh-nx, zh-cmn-tw, zh-cmn-abc, zh-cmn-hk, zh-cmn-gx, zh-yue-hk, en-us, en-gb, es-mx, hi, ca,
+      nl, he, uk, ka, az, si, te, ceb, be, my, sq, km,
+      iu, ml, af, pt-br, id, fil, kk, pt, sr, ru, tr, mn,
+      ta, la, mg, gn, it, hy, ig, mt, crh, min, kg, de,
+      ltg, bug, ht, ilo, pag, ja, ak, ban, es, ny, nso, bem,
+      fuv, ss, kab, bjn, ki, st, sw, dyu, ace, azj, eu, als,
+      uzn, rw, lus, prs, pes, gl, so, arz, sd, fr, ba, am,
+      ckb, azb, pbt, ar, ky, mai, hne, awa, mag, or, ug, ti,
+      gu, kn, bn, pa, ks, as, khk, bho, ne, mni, mr, sn,
+      kok, sat, vi, kam, ko, jv, ha, ln, mi, yo, ast, wo,
+      cy, ms, ur, lg, oc, th, tg, dz, lv, sl, is, lt,
+      bg, sk, fi, cs, et, hu, sv, bs, "no", hr, pl, lb,
+      el, da, zu, su, ga, mk, lo, fa, ro, crs
+    ]
+  instructions:
+    label: 语音合成提示词
+    type: string
+    field: instruction
+    default: ""
+    max_length: 100
+    han_weight: 2
+    example: 用轻松自然的语气朗读。

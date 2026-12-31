@@ -172,8 +172,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
             observation.finish(outcome)
 
     async def stream_recognition(websocket):
-        from omniduplex_native.volcengine_asr import (
-            stream, streaming_model, MAX_FRAME_BYTES, MAX_STREAM_SECONDS, SUBCOMMIT,
+        from omniduplex_native.api_asr_protocol import (
+            stream, MAX_FRAME_BYTES, MAX_STREAM_SECONDS, SUBCOMMIT,
         )
         if not capacity.try_acquire():
             await websocket.close(code=1013)
@@ -393,7 +393,6 @@ class RemoteASRStream:
     """Head-side one-input stream with bounded, nonblocking audio enqueue."""
 
     def __init__(self, route, on_partial, *, session_id=None, socket_path=SOCKET_PATH, connector=None):
-        from omniduplex_native.volcengine_asr import streaming_model
         route = asr_descriptor(route)
         if not streaming_model(route["model_id"]):
             raise ValueError("Unsupported stream ASR route")
@@ -417,7 +416,7 @@ class RemoteASRStream:
             task.exception()
 
     def append(self, raw):
-        from omniduplex_native.volcengine_asr import FRAME_BYTES
+        from omniduplex_native.api_asr_protocol import FRAME_BYTES
         if self.ending or self.failed or self.task.done() or not raw or len(raw) % 4:
             self.cancel()
             raise ManagedASRRequestFailure("Streaming ASR input unavailable")
@@ -435,7 +434,7 @@ class RemoteASRStream:
 
     def segment(self):
         """Queue a provider-only boundary after already enqueued audio."""
-        from omniduplex_native.volcengine_asr import SUBCOMMIT
+        from omniduplex_native.api_asr_protocol import SUBCOMMIT
         if self.ending or self.failed or self.task.done():
             return
         try:
@@ -478,7 +477,7 @@ class RemoteASRStream:
     async def _run(self):
         from websockets.asyncio.client import unix_connect
         from websockets.exceptions import WebSocketException
-        from omniduplex_native.volcengine_asr import MAX_STREAM_SECONDS, SUBCOMMIT
+        from omniduplex_native.api_asr_protocol import MAX_STREAM_SECONDS, SUBCOMMIT
         try:
             async with asyncio.timeout(MAX_STREAM_SECONDS + 8):
                 async with (self.connector or unix_connect)(

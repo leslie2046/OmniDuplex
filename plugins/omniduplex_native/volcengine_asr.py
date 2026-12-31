@@ -5,13 +5,10 @@ The external socket belongs to one accepted Head input, not the Realtime call.
 No credentials, audio, or transcript are logged.
 """
 import asyncio
-from array import array
 import base64
 from dataclasses import dataclass, field
 import json
 import logging
-import math
-import sys
 import socket as network_socket
 import ssl
 from uuid import uuid4
@@ -23,7 +20,10 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketExce
 from omniduplex_native.api_asr import (
     ApiASRError, ApiASRProtocolError, ApiASRTimeout, MAX_TEXT_BYTES, transcript,
 )
-
+from .api_asr_protocol import (
+    FRAME_BYTES, MAX_FRAME_BYTES, MAX_EVENT_BYTES, MAX_ITEMS, INIT_TIMEOUT,
+    FINAL_TIMEOUT, MAX_STREAM_SECONDS, SUBCOMMIT, pcm16,
+)
 from omniduplex_native.asr_model_profiles import asr_presets, streaming_model, validated_parameters
 
 # Compatibility alias for the existing single-model adapter/test API; actual
@@ -31,16 +31,8 @@ from omniduplex_native.asr_model_profiles import asr_presets, streaming_model, v
 MODEL = next(iter(asr_presets().get("volcengine", ())), None)
 ROOT = "https://openspeech.bytedance.com"
 ENDPOINT = "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime"
-FRAME_BYTES = 320 * 4  # 20 ms mono, float32 input
-MAX_FRAME_BYTES = 1600 * 4  # 100 ms
-MAX_EVENT_BYTES = 256 * 1024
-MAX_ITEMS = 128
-INIT_TIMEOUT = 5
-FINAL_TIMEOUT = 10
-MAX_STREAM_SECONDS = 120  # bounded local task, not a provider limit
 APPEND = "input_audio_buffer.append"
 COMMIT = "input_audio_buffer.commit"
-SUBCOMMIT = object()
 MIN_SUBCOMMIT_BYTES = 20 * 16000 * 4
 MIN_MANUAL_BYTES = 300 * 16 * 4
 # In manual mode the documented automatic segment window starts at 50s.
@@ -140,19 +132,12 @@ def validate_parameters(parameters, model=MODEL):
     return result
 
 
+def valid_root(root):
+    return root == ROOT
+
+
 def encode_pcm(raw):
-    if not raw or len(raw) % 4 or len(raw) > MAX_FRAME_BYTES:
-        raise ApiASRProtocolError("Invalid streaming ASR audio frame")
-    a = array("f")
-    a.frombytes(raw)
-    if sys.byteorder != "little":
-        a.byteswap()
-    if not all(math.isfinite(x) for x in a):
-        raise ApiASRProtocolError("Invalid streaming ASR samples")
-    out = array("h", (round(max(-1.0, min(1.0, x)) * 32767) for x in a))
-    if sys.byteorder != "little":
-        out.byteswap()
-    return base64.b64encode(out.tobytes()).decode("ascii")
+    return base64.b64encode(pcm16(raw)).decode("ascii")
 
 
 async def send(socket, kind, *, event_id=None, **fields):

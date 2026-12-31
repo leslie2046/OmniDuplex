@@ -9,6 +9,7 @@ on:
       - 'console/backend/app/providers/**'
       - 'deploy/native/*.yaml'
       - 'plugins/omniduplex_native/volcengine_asr.py'
+      - 'plugins/omniduplex_native/qianwen_*.py'
       - 'plugins/omniduplex_native/*managed_streaming_asr.py'
       - 'plugins/omniduplex_native/asr_*event.py'
       - 'plugins/omniduplex_native/asr_stream_binding.py'

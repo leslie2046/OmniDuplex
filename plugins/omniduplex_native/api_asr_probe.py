@@ -17,7 +17,8 @@ from omniduplex_native.api_asr import ApiASRError
 from omniduplex_native.api_asr_routes import asr_descriptor
 from omniduplex_native.api_routes import signing_key, verify
 from omniduplex_native.api_asr_worker import recognize, RemoteASRStream
-from omniduplex_native.volcengine_asr import streaming_model, FRAME_BYTES
+from omniduplex_native.asr_model_profiles import streaming_model
+from omniduplex_native.api_asr_protocol import FRAME_BYTES
 
 PATH = "/internal/omniduplex/api-asr/probe"
 PROOF_HEADER = "x-omniduplex-asr-proof"

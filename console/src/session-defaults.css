@@ -29,6 +29,10 @@
 
   .cfgPick,.cfgControl,.cfgParams .cfgRow>div:first-child,.cfgPipeline .cfgRow>div:first-child {flex:0 0 100%}
   .cfgPick .ant-tag {display:none}
+  .cfgStreaming {flex-wrap:wrap}
+  .cfgStreaming>.ant-select {flex-basis:100%}
+  .cfgStreaming>.ant-tag {display:inline-flex}
+  .cfgStreaming>.ant-btn {margin-inline-start:auto;min-height:var(--od-hit)}
   .cfgSave .tools {margin-inline-start:auto}
 }
 
