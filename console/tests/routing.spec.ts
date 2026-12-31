@@ -79,8 +79,9 @@ for(const width of [1440,390])test(`侧栏 GitHub 图标与 API 文档 · ${widt
 })
 
 test('非页面 Hash 不会被转换为 API 或认证路径',async({page})=>{
+  await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{apps:[],rows:[],total:0,session_history_scope:'issuer'}}))
   await page.goto('/#auth/login')
-  await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'仪表盘'})).toBeVisible()
   await expect(page).toHaveURL(/\/#auth\/login$/)
 })
 
