@@ -25,6 +25,7 @@
 **/.env*
 !console/backend/app/providers/*.yaml
 !console/backend/app/providers/*/*.yaml
+!console/backend/app/providers/*/tts/*.yaml
 !console/backend/app/providers/LICENSE-DIFY
 !plugins/omniduplex_native/api_resolver_cache_policy.py
 !plugins/omniduplex_native/tts_performance.py

@@ -23,6 +23,7 @@ def test_console_api_import_with_only_packaged_plugins(tmp_path):
     # each explicitly copied Native source is also explicitly included.
     context = (ROOT / "Dockerfile.console.dockerignore").read_text().splitlines()
     assert context[0] == "**"
+    assert "!console/backend/app/providers/*/tts/*.yaml" in context
     for source in sources:
         assert f"!{source}" in context, f"Missing Docker build-context inclusion: {source}"
     site = tmp_path / "opt" / "omniduplex" / "plugins"
@@ -35,6 +36,9 @@ def test_console_api_import_with_only_packaged_plugins(tmp_path):
     service = tmp_path / "srv" / "console"
     shutil.copytree(ROOT / "console" / "backend" / "app", service / "app",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # The subprocess has a temporary filesystem layout, not the image's
+    # absolute /srv/console. Expose the same staged YAML at the Native lookup path.
+    (package / "model_declarations").symlink_to(service / "app" / "providers", target_is_directory=True)
     env = dict(os.environ, PYTHONPATH=str(site), OMNI_OTEL_ENABLED="0",
                PYTHONDONTWRITEBYTECODE="1")
     env.pop("PYTHONHOME", None)
@@ -45,15 +49,14 @@ from app.model_schema import catalog
 from omniduplex_native import api_tts, api_tts_profile, provider_observation, otel_logs
 assert callable(create_app)
 assert api_tts.ADAPTERS and api_tts_profile.provider_catalog()
+assert "qwen-audio-4-tts" in api_tts_profile.preset_tts_models("qwen")
 # This is the actual lazy loader invoked by GET /api/me/apps/model-schema.
 models = catalog()
+assert "qwen-audio-4-asr-streaming" in models.asr_providers["qwen"]
 from omniduplex_native import llm_thinking_profiles
 assert models.providers["deepseek"]["deepseek-flash"].llm_thinking_parameters
-# model_root resolves /srv/console in the real image (Docker RUN checks it).
-# Use the corresponding isolated service directory for the manifest test.
-profiles = llm_thinking_profiles.load_thinking_profiles(Path("app/providers"))
 assert llm_thinking_profiles.validate_overrides(
-    profiles["deepseek", "deepseek-flash"], {"enable_thinking": False}
+    llm_thinking_profiles.profile_for("deepseek", "deepseek-flash"), {"enable_thinking": False}
 ) == {"enable_thinking": False}
 assert not otel_logs.enabled()
 import os
