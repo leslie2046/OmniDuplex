@@ -20,6 +20,8 @@ try {
   expect((await member.request.get(origin+'/api/me/dashboard')).status()).toBe(403)
   await check(member)
   const admin=await visit('owner',1440)
+  await expect(admin.getByRole('heading',{name:'仪表盘',exact:true})).toBeVisible()
+  await admin.getByRole('navigation',{name:'控制台'}).getByRole('link',{name:'用户管理'}).click()
   await expect(admin.getByText('平台用户')).toBeVisible()
   await check(admin)
   await admin.getByRole('button',{name:/批\s*准/}).click()
@@ -37,7 +39,7 @@ try {
   await expect(admin.getByRole('button',{name:/^时区.*加德满都/})).toBeVisible()
 
   await member.getByText('刷新审批状态').click()
-  await expect(member.getByRole('heading',{name:'我的账户'})).toBeVisible()
+  await expect(member.getByRole('heading',{name:'仪表盘',exact:true})).toBeVisible()
   await check(member)
   await member.setViewportSize({width:320,height:800})
   await member.getByRole('button',{name:'切换侧栏'}).click()
@@ -145,7 +147,7 @@ try {
   await member.getByRole('button',{name:/重\s*置/}).click()
   await expect(member.getByText('共 1 条')).toBeVisible()
   await appNav.getByRole('link',{name:'API 密钥',exact:true}).click()
-  await member.getByText('创建密钥').click()
+  await member.getByRole('button',{name:'创建密钥',exact:true}).click()
   await modal.getByLabel('名称',{exact:true}).fill('移动端')
   const year=new Date().getUTCFullYear()+1
   await modal.getByLabel(/到期时间.*尼泊尔/).fill(year+'-01-15T12:00')

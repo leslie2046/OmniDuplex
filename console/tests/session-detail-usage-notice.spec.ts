@@ -10,6 +10,7 @@ async function fixtures(page:Page,role:'user'|'admin'){
   const ranges:string[]=[]
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:2,name:'成员',role,status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/app_fixture/session-users',r=>r.fulfill({json:[]}))
   await page.route('**/api/me/apps/app_fixture/sessions?*',r=>r.fulfill({json:{total:1,items:[row]}}))
   await page.route('**/api/me/apps/app_fixture/monitor?*',r=>{
     ranges.push(new URL(r.request().url()).searchParams.get('days')??'')

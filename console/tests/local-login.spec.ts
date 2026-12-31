@@ -12,7 +12,7 @@ test('登录首页同时提供本地密码与 SSO，错误后保留用户名',as
   let authenticated=false
   await anonymous(page,true)
   await page.route('**/api/me',route=>authenticated?route.fulfill({json:{csrf:'test',auto_approve:false,user:{id:1,name:'admin',username:'admin',role:'admin',status:'active',auth_source:'local',email:null,version:1,last_login:null}}}):route.fulfill({status:401}))
-  await page.route('**/api/admin/users?*',route=>route.fulfill({json:{items:[],total:0,pending:0}}))
+  await page.route('**/api/me/dashboard?*',route=>route.fulfill({json:{apps:[],rows:[],total:0,session_history_scope:'issuer'}}))
   await page.route('**/auth/local/login',route=>{
     const body=route.request().postDataJSON()
     expect(route.request().method()).toBe('POST')
@@ -41,7 +41,9 @@ test('登录首页同时提供本地密码与 SSO，错误后保留用户名',as
   await expect(password).toHaveAttribute('type','password')
   await password.fill('fixture-strong-password')
   await password.press('Enter')
-  await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'仪表盘'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'会话记录'})).toBeVisible()
+  await expect(page.locator('.od-nav [aria-current=page]')).toHaveText('仪表盘')
 })
 
 for(const [width,height] of [[1440,920],[390,844],[320,800]]){
