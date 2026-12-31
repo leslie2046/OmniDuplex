@@ -5,7 +5,7 @@
 | 供应商 / 模型 | 传输与模式 | 应用模型参数 |
 | --- | --- | --- |
 | 硅基流动、vLLM、Xinference 已有 ASR | HTTP multipart，Head 判停后发送完整音频 | 按实际 YAML、现有支持范围，不虚构字段 |
-| 千问 AI 平台 / `qwen-audio-4-asr-streaming` | 双向 WebSocket，持续上传 PCM 并接收可修订转写，`STREAM-ASR` | 保留方言、识别断句静音、文本润色 |
+| 千问 AI 平台、阿里云百炼 / `qwen-audio-4-asr-streaming` | 双向 WebSocket，持续上传 PCM 并接收可修订转写，`STREAM-ASR` | 保留方言、识别断句静音、文本润色 |
 | 火山引擎 / `seed-asr-realtime-2.0` | WebSocket JSON，真正双向流式；模型标签 `STREAM-ASR` | 识别档位、文本规范化、标点、语义顺滑、首字加速、中文输出变体 |
 
 独立实验 [Realtime ASR](../REALTIME_ASR.md) 属于冻结的本地流式实验，不由 API 模型启用；本地级联保持整段 ASR，应用不会默认切换。
@@ -30,19 +30,19 @@ ASR 另须落实以下专项约束与性能考虑：
 
 ## 共享模型声明与路由
 
-Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers` YAML 声明构建能力；Native 镜像打包该目录，必须与 Console 使用兼容版本的声明。新增已验证的流式模型需声明确切 `model`、`asr_mode: streaming`、已实现的 `adapter` 和参数规则。没有已验证的适配器实现则不能声明可用。注册表支持火山 JSON Realtime 和千问 AI 平台流式识别。适配器仍独立校验其官方地址、认证、协议参数字段与响应，不由 YAML 导入任意代码或客户端指定地址。签名 descriptor 保持原字段；其 streaming 模型 ID 必须全局唯一、准确拼写并绑定合法供应商。对已声明流式 ID 的错误参数、伪造供应商或大小写变体，不能走 HTTP batch，也绝不重传录音。既有非流式供应商的合法自定义模型继续使用 HTTP 适配器。
+Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers` YAML 声明构建能力；Native 镜像打包该目录，必须与 Console 使用兼容版本的声明。新增已验证的流式模型需声明确切 `model`、`asr_mode: streaming`、已实现的 `adapter` 和参数规则。没有已验证的适配器实现则不能声明可用。注册表支持火山 JSON Realtime 及千问 AI 平台、百炼的流式识别。适配器仍独立校验其官方地址、认证、协议参数字段与响应，不由 YAML 导入任意代码或客户端指定地址。签名 descriptor 保持原字段；其 streaming 模型 ID 必须全局唯一、准确拼写并绑定合法供应商。对已声明流式 ID 的错误参数、伪造供应商或大小写变体，不能走 HTTP batch，也绝不重传录音。既有非流式供应商的合法自定义模型继续使用 HTTP 适配器。
 
 本地 ASR 可调参数由 `models.yaml` 的 `profiles.local_asr.models` 与 `asr_parameters` 声明；Head 仍校验实际加载模型身份与签名一致。共享/本地 Cascade 默认 Qwen/Qwen3-ASR-0.6B；同时保留原 1.7B 的明确参数声明，以便识别模型身份；Gateway 签名仍固定为当前部署内部模型标识，不根据目录顺序猜测实际模型，旧本地部署须使用成套对应版本。两者都按现有整段 ASR 轮次运行，不开启本地流式实验。实际签名参数仍核对 Head 加载模型，切换时需配套升级 Console API 与 Native Head/Stage 0 ASR；GPU 加载、准确率、实测性能由部署验收确认。
 
-## 千问 AI 平台 Audio 4 流式识别
+## 千问 Audio 4 流式识别
 
-按 [千问北京连接配置](CONSOLE.md#qianwen-audio-4) 启用模型。[WebSocket 接口](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr-streaming/websocket-api) 使用 `streaming: duplex`。收到 `task-started` 后，Worker 同时上传 16 kHz 单声道 PCM16 二进制帧和接收识别事件。沿用 Head 的 20 ms 音频帧，末帧按实际长度发送。固定开启 `intermediate_result_enabled`。
+按 [千问北京连接配置](CONSOLE.md#qianwen-audio-4) 启用模型。[千问 AI 平台](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr-streaming/websocket-api)和[阿里云百炼](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-websocket-api)的 WebSocket 接口均使用 `streaming: duplex`。收到 `task-started` 后，Worker 同时上传 16 kHz 单声道 PCM16 二进制帧和接收识别事件。沿用 Head 的 20 ms 音频帧，末帧按实际长度发送。固定开启 `intermediate_result_enabled`。[百炼](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-client-events)仅为部分语种提供中间结果。
 
 [应用参数](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr-streaming/client-events)包括保留方言 `keep_dialect`、文本润色 `disfluency_removal_enabled`（均默认关闭）和识别断句静音 `max_sentence_silence`（整数 200–6000 ms，默认 800 ms）。接口未声明原生 Smart Turn。整轮判停沿用会话的 VAD 或 Smart Turn 设置。
 
 [服务端结果](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr-streaming/server-events)按本轮 `task_id` 校验，忽略心跳，同一 `sentence_id` 的新文本覆盖旧快照。`sentence_end` 只确认当前句。Head 判停后发送 `finish-task`，收到 `task-finished` 并确认各句完整后才把非空结果交给 Judge/LLM。缺句、未定稿或任务不匹配会报错并关闭连接。
 
-[官方连接复用说明](https://platform.qianwenai.com/docs/developer-guides/speech/best-practices)允许同一连接顺序执行任务，任务间空闲约 60 秒会断开。预连接只握手。成功后仅同一授权会话可复用，每轮分配新任务 ID。项目限制预连接空闲 5 秒、任务间空闲 30 秒、连接总龄 300 秒。取消、超时和授权变化会淘汰旧连接，不重发音频。
+[千问 AI 平台](https://platform.qianwenai.com/docs/developer-guides/speech/best-practices)和[百炼](https://help.aliyun.com/zh/model-studio/speech-recognition-best-practices)允许同一连接顺序执行任务，任务间空闲约 60 秒会断开。预连接只握手。成功后仅同一授权会话可复用，每轮分配新任务 ID。项目限制预连接空闲 5 秒、任务间空闲 30 秒、连接总龄 300 秒。取消、超时和授权变化会淘汰旧连接，不重发音频。
 
 ## 火山实时识别接口
 

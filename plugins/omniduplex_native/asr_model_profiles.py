@@ -57,16 +57,21 @@ def load_stream_models(root):
                 raise ValueError("Invalid streaming ASR boolean default")
             rules[name] = rule
         if adapter == "qianwen_streaming":
+            from .qianwen_api import validate_platforms
+            validate_platforms(raw.get("platforms"))
             expected = {"keep_dialect": "boolean", "max_sentence_silence": "int",
                         "disfluency_removal_enabled": "boolean"}
             if ({key: rule["type"] for key, rule in rules.items()} != expected
                     or rules["max_sentence_silence"]["min"] < 200
                     or rules["max_sentence_silence"]["max"] > 6000):
                 raise ValueError("Invalid Qianwen ASR protocol parameters")
+        elif "platforms" in raw:
+            raise ValueError("Unexpected ASR platforms")
         preconnect = props.get("ready_only_preconnect", False)
         if type(preconnect) is not bool:
             raise ValueError("Invalid streaming ASR preconnect declaration")
-        result[model] = {"preset":preset, "adapter":adapter, "rules":rules, "ready_only_preconnect":preconnect}
+        result[model] = {"preset":preset, "adapter":adapter, "rules":rules, "ready_only_preconnect":preconnect,
+                         "platforms":tuple(raw.get("platforms", ()))}
     return result
 
 
@@ -95,6 +100,10 @@ def reserved_streaming_id(model_id):
 
 def streaming_adapter(model_id):
     return stream_models().get(model_id, {}).get("adapter")
+
+
+def streaming_platforms(model_id):
+    return stream_models().get(model_id, {}).get("platforms", ())
 
 
 def asr_presets():

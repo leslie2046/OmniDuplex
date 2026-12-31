@@ -1,13 +1,16 @@
-"""Console → Gateway → signed routes → private resolution for Qianwen AI Platform."""
+"""Console → Gateway → signed routes → private resolution for Qianwen and Bailian."""
 import json
 from contextlib import ExitStack
 from threading import Thread
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete
 from websockets.sync.server import serve
 
 from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD, TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS
 from app.main import create_app
+from app.models import ProviderModel
 from app.protocol import LLM_ACK_FIELD
 from omniduplex_native.api_asr import ASRConfig
 from omniduplex_native.api_asr_routes import ASR_INFO, asr_route_for_update
@@ -19,10 +22,14 @@ from tests.test_managed_api_routes import SIGNING, TTS_TOKEN
 
 ASR = "qwen-audio-4-asr-streaming"
 TTS = "qwen-audio-4-tts"
-ROOT = "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
 
 
-def test_qianwen_only_and_two_stage_session(setup):
+@pytest.mark.parametrize("host", [
+    "cn-beijing.maas.qianwenaiapi.com", "maas.qianwenaiapi.com",
+    "ws-test.cn-beijing.maas.aliyuncs.com", "llm-test.cn-beijing.maas.aliyuncs.com", "dashscope.aliyuncs.com",
+])
+def test_qwen_audio_two_stage_session(setup, host):
+    root = f"https://{host}/compatible-mode/v1"
     received = []
 
     def head(ws):
@@ -42,15 +49,16 @@ def test_qianwen_only_and_two_stage_session(setup):
         stack.callback(server.shutdown)
         cfg = asr_settings(setup, f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime")
         owner = signin(cfg, "owner")
-        spec = {"name":"千问", "base_url":"https://dashscope.aliyuncs.com/compatible-mode/v1", "api_key":"fixture-old"}
+        spec = {"name":"千问", "base_url":"https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "api_key":"fixture-old"}
         provider = owner.post(PROVIDERS, json=spec).json()
         path = PROVIDERS+"/"+provider["id"]
         assert TTS not in {m["model_id"] for m in provider["models"]}
         assert owner.post(path+"/models", json={"kind":"asr", "model_id":ASR}).status_code == 422
         assert owner.post(path+"/models", json={"kind":"tts", "model_id":TTS}).status_code == 422
-        updated = owner.patch(path, json={**spec, "base_url":ROOT, "api_key":"fixture-new",
-                                         "enabled": True, "version":provider["version"]})
-        assert updated.is_success, updated.text
+        new_origin = {"name":"千问", "base_url":root, "enabled":True, "version":provider["version"]}
+        assert owner.patch(path, json=new_origin).status_code == 422
+        connection = owner.patch(path, json={**new_origin, "api_key":"fixture-new"})
+        assert connection.is_success, connection.text
         catalog = owner.get(PROVIDERS).json()
         assert catalog["asr_presets"]["qwen"] == [ASR]
         assert catalog["tts_presets"]["qwen"][TTS]["official_voices"] == 33
@@ -93,12 +101,12 @@ def test_qianwen_only_and_two_stage_session(setup):
         recognition = proxy.post(ASR_PATH, json=route, headers=ASR_AUTH)
         assert recognition.is_success, recognition.text
         config = ASRConfig(**recognition.json()["config"])
-        assert config.base_url == ROOT and config.parameters == route["parameters"]
+        assert config.base_url == root and config.parameters == route["parameters"]
         resolved = proxy.post("/internal/omniduplex/api-tts/resolve", json=voice_route,
                               headers={"Authorization":"Bearer "+TTS_TOKEN})
         assert resolved.is_success, resolved.text
         env = resolved.json()["config"]["env"]
-        assert env["OMNI_TTS_API_ENDPOINT"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference"
+        assert env["OMNI_TTS_API_ENDPOINT"] == f"wss://{host}/api-ws/v1/inference"
         assert settings_from_config(env)[0].model == TTS
         assert env["OMNI_TTS_API_KEY"] == config.api_key == "fixture-new"
         local = owner.patch(url+"/configuration", json={"version":saved.json()["version"],
@@ -106,3 +114,36 @@ def test_qianwen_only_and_two_stage_session(setup):
         assert local.is_success, local.text
         assert not local.json()["tts_parameters"]
         assert not owner.get(url+"/defaults").json()["defaults"].get("asr_parameters")
+        reverted = owner.patch(path, json={**spec, "version":connection.json()["version"], "enabled":True})
+        assert reverted.is_success, reverted.text
+        other = owner.get(PROVIDERS).json()
+        assert not other["asr_presets"]["qwen"] and TTS not in other["tts_presets"]["qwen"]
+        assert not {ASR,TTS}.intersection(m["model_id"] for m in reverted.json()["models"])
+        assert not proxy.post(ASR_PATH, json=route, headers=ASR_AUTH).is_success
+        assert not proxy.post("/internal/omniduplex/api-tts/resolve", json=voice_route,
+                              headers={"Authorization":"Bearer "+TTS_TOKEN}).is_success
+
+
+def test_existing_dashscope_connection_gets_presets_on_upgrade(setup):
+    cfg = asr_settings(setup, "ws://api-head:8090/v1/realtime")
+    owner = signin(cfg, "owner")
+    root = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    provider = owner.post(PROVIDERS, json={"name":"千问", "base_url":root, "api_key":"fixture"}).json()
+    existing = {row["model_id"]:row["id"] for row in provider["models"] if row["model_id"] != TTS}
+    # Reproduce a pre-upgrade database with the user's existing DashScope
+    # provider, earlier voices, and no Audio 4 binding. Do not resave its URL.
+    db = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with db.begin() as conn:
+            removed = conn.execute(delete(ProviderModel).where(
+                ProviderModel.provider_id == provider["id"], ProviderModel.model_id == TTS))
+            assert removed.rowcount == 1
+    finally:
+        db.dispose()
+    with TestClient(create_app(cfg)):
+        catalog = owner.get(PROVIDERS).json()
+        saved = next(row for row in catalog["providers"] if row["id"] == provider["id"])
+        assert saved["base_url"] == root and saved["version"] == provider["version"] and saved["has_api_key"]
+        assert {row["model_id"]:row["id"] for row in saved["models"] if row["model_id"] != TTS} == existing
+        assert sum(row["model_id"] == TTS for row in saved["models"]) == 1
+        assert catalog["asr_presets"]["qwen"] == [ASR]

@@ -89,7 +89,8 @@ class ASRConfig:
         if streaming_model(self.model, self.provider):
             from .api_asr_protocol import adapter
             protocol = adapter(self.model)
-            if not protocol.valid_root(root) or not self.api_key.strip() or self.api_key.lstrip().startswith("{"):
+            if (not protocol.valid_root(root, self.model) or not self.api_key.strip()
+                    or self.api_key.lstrip().startswith("{")):
                 raise ValueError("Invalid streaming ASR configuration")
             protocol.validate_parameters(self.parameters, self.model)
         elif self.parameters:

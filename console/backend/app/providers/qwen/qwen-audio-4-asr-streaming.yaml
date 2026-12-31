@@ -1,6 +1,7 @@
 model: qwen-audio-4-asr-streaming
 label: {zh_Hans: 千问 Audio 4 流式语音识别, en_US: Qwen Audio 4 ASR Streaming}
 model_type: speech2text
+platforms: [qianwen_beijing, bailian_beijing, dashscope_beijing_legacy]
 features: [transcription, streaming, multilingual]
 model_properties:
   mode: transcription

@@ -31,7 +31,7 @@
 | 豆包 Seed TTS 3.0 | [JSON WS](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket?lang=zh) init 后确认 ready | text、flush |
 | 豆包 Seed ICL 2.0 | [V3 WS](https://docs.volcengine.com/docs/doubao-voice/websocket-bidirectional-streaming-v3?lang=en) StartConnection → ConnectionStarted | StartSession、真实文本及任务终止 |
 | Qwen3-TTS Realtime | [WS 建连](https://help.aliyun.com/en/model-studio/qwen-tts-realtime-client-events)及 session.created | session.update、真实文本及 session.finish |
-| 千问 AI 平台 Audio 4 | [北京 WebSocket 握手](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/websocket-api) | 首段真实文本到达后才启动任务 |
+| 千问 AI 平台、百炼 Audio 4 | [北京 WebSocket 握手](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/websocket-api) | 首段真实文本到达后才启动任务 |
 | Qwen Audio 3.1、CosyVoice | [Qwen WS](https://help.aliyun.com/en/model-studio/qwen-audio-tts-websocket-api)、[CosyVoice WS](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-client-events)握手 | run-task、continue-task 真文本、finish-task |
 | MiniMax | [WS](https://platform.minimax.io/docs/api-reference/speech-t2a-websocket) connected_success | task_start、真实文本、task_finish |
 | 讯飞 x5 / x6 | [标准版](https://www.xfyun.cn/doc/spark/reproduction.html)及[多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html)签名 WebSocket 握手 | 首个带实际请求数据的合成帧；x6 仍完整文本 |
@@ -86,7 +86,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 迁移 `0040` 由主分支统一全级联，`0041` 增加应用 TTS 绑定及 `provider_voices`。曾运行旧草稿迁移的库可能显示 `0040`，但仍保留原来的两种级联标识。升级前核对 `apps_model_check`、`apps.tts_model_id`、`apps.tts_parameters` 及 `provider_voices`。若发现旧草稿结构，先评估数据保留需求，再从升级前备份恢复或制定修复方案。直接改 Alembic 版本标记无法执行全级联的数据迁移。
 
-「模型供应商」展示预置 TTS 模型。保存连接后自动登记预置项，升级后 Console 启动会补齐缺少的预置项。MiniMax 目录提供 `speech-2.8-hd` 和 `speech-2.8-turbo`。千问目录提供 [千问 AI 平台北京连接](CONSOLE.md#qianwen-audio-4) 专用的 `qwen-audio-4-tts`，以及 `qwen-audio-3.1-tts-flash`、`qwen3-tts-flash-realtime`、`cosyvoice-v3.5-flash` 和 `cosyvoice-v3.5-plus`。已绑定旧模型的应用可继续使用原有配置，新绑定从当前目录选择。自托管 vLLM 支持手动添加兼容的 TTS 模型。
+「模型供应商」展示预置 TTS 模型。保存连接后自动登记预置项，升级后 Console 启动会补齐缺少的预置项。MiniMax 目录提供 `speech-2.8-hd` 和 `speech-2.8-turbo`。千问目录提供 [千问 AI 平台和百炼北京连接](CONSOLE.md#qianwen-audio-4) 可用的 `qwen-audio-4-tts`，以及 `qwen-audio-3.1-tts-flash`、`qwen3-tts-flash-realtime`、`cosyvoice-v3.5-flash` 和 `cosyvoice-v3.5-plus`。已绑定旧模型的应用可继续使用原有配置，新绑定从当前目录选择。自托管 vLLM 支持手动添加兼容的 TTS 模型。
 
 所有模型音色管理页默认仅读取已保存目录、手工音色和既有预置；只有管理员点击「刷新音色」才调用支持同步模型的供应商目录接口。打开页面、切换模型、重新加载网页、搜索和分页不会触发供应商同步。MiniMax 调用 [Get Voice](https://platform.minimax.io/docs/guides/speech-voice-management) 同步系统和复刻音色。百炼的 [`list_voice`](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) 同步 Qwen Audio 3.1 TTS Flash 和 CosyVoice 3.5 中与当前模型匹配、状态可用的克隆及设计音色，千问系统音色沿用官方预置。CosyVoice 3.5 使用账号音色，Qwen3 TTS Flash Realtime 使用系统预置。
 
@@ -104,7 +104,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 | Provider | 当前新绑定可选模型/资源 ID | 合成协议与文本输入方式 | LLM 完成前可送文本合成 | 流式音频输出 | 同一 Realtime 会话跨回复复用 WS | Realtime 建连时预连 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `qwen_audio` | `qwen-audio-4-tts` | 千问 AI 平台双向 WebSocket，增量追加文本，服务端断句 | 是 | 是 | 是 | 默认开启，可禁用，仅握手 |
+| `qwen_audio` | `qwen-audio-4-tts` | 千问 AI 平台和百炼双向 WebSocket，增量追加文本，服务端断句 | 是 | 是 | 是 | 默认开启，可禁用，仅握手 |
 | `qwen_audio` | `qwen-audio-3.1-tts-flash` | 双向 WebSocket，持续追加文本，服务端断句 | 是 | 是 | 是 | 默认开启，可禁用：仅连接级 |
 | `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，`server_commit`；`session.finish` 刷新尾部 | 是 | 是 | 否 | 默认开启，可禁用：仅连接级 |
 | `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | 双向 WebSocket，持续追加文本，完整句触发合成 | 是 | 是 | 是 | 默认开启，可禁用：仅连接级 |
@@ -119,9 +119,9 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 <a id="tts-text-rendering"></a>
 
-### 千问 AI 平台 Audio 4
+### 千问 Audio 4
 
-[双向流式合成](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/websocket-api)在同一任务的 `task-started` 后多次发送 `continue-task`，同时接收 24 kHz 单声道 PCM16。服务端成句后可在 LLM 输出结束前返回音频，未成句片段可能暂存。最后发送 `finish-task` 合成尾部，持续接收至 `task-finished`。使用纯文本，关闭 SSML。[发送间隔](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/python-sdk)不得超过 23 秒，长停顿可能导致任务超时，不发送占位文本保活。
+[千问 AI 平台](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/websocket-api)和[百炼](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-websocket-api)支持双向流式合成。在同一任务的 `task-started` 后多次发送 `continue-task`，同时接收 24 kHz 单声道 PCM16。服务端成句后可在 LLM 输出结束前返回音频，未成句片段可能暂存。最后发送 `finish-task` 合成尾部，持续接收至 `task-finished`。使用纯文本，关闭 SSML。[发送间隔](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/python-sdk)不得超过 23 秒，长停顿可能导致任务超时，不发送占位文本保活。
 
 [模型声明](../console/backend/app/providers/qwen/tts/qwen-audio-4-tts.yaml)收录 33 个 [v4 系统音色](https://platform.qianwenai.com/docs/developer-guides/speech/voice-list/qwen-audio-tts)，默认龙安欢 `longanhuan_v4`。管理员可手工登记音色，不自动同步账号音色。应用可设置音色、语速和音调（0.5–2，默认 1）、音量（0–100，默认 50）。[语种提示](https://platform.qianwenai.com/docs/api-reference/speech-synthesis/qwen-audio-tts/client-events)可选一个代码，如 `zh-sh`，未指定则交由服务判断。[提示词](https://platform.qianwenai.com/docs/developer-guides/speech/realtime-streaming)限制 100 个字符，汉字按 2 个计算。
 
@@ -155,7 +155,7 @@ printf '%s\n' '## 出行提醒' '|城市|天气|' '|---|---|' '|北京|雨|' '<p
 
 | 模型或路径 | 官方空闲/任务限制（不等于单连接总寿命） | 项目策略 |
 | --- | --- | --- |
-| 千问 AI 平台 Audio 4 | [任务结束后空闲 60 秒断开](https://platform.qianwenai.com/docs/developer-guides/speech/tts-high-concurrency-best-practices)，总龄未确认 | 预连接空闲 5 秒，任务间空闲 50 秒，连接总龄 300 秒。仅成功完成后以新 task_id 串行复用，取消则关闭。 |
+| 千问 AI 平台、百炼 Audio 4 | [任务结束后空闲 60 秒断开](https://platform.qianwenai.com/docs/developer-guides/speech/tts-high-concurrency-best-practices)，总龄未确认 | 预连接空闲 5 秒，任务间空闲 50 秒，连接总龄 300 秒。仅成功完成后以新 task_id 串行复用，取消则关闭。参见[百炼连接复用说明](https://help.aliyun.com/zh/model-studio/tts-high-concurrency-best-practices)。 |
 | Qwen Audio 3.1 / CosyVoice 3.5 | 每个任务完成后 60 秒无新任务断开；流式任务发送文本间隔不超过 23 秒。总连接时长未公开确认。 [百炼最佳实践](https://www.alibabacloud.com/help/zh/model-studio/tts-high-concurrency-best-practices) · [Qwen Audio 客户端事件](https://www.alibabacloud.com/help/zh/model-studio/qwen-audio-tts-client-events) · [CosyVoice 客户端事件](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-client-events) | 闲置 50 秒主动回收；连续新任务各用独立 task_id。 |
 | Seed ICL 2.0 | 同 WS 串行 StartSession / SessionFinished；不允许并行多个合成会话；空闲/总龄具体官方值未确认。[V3 双向流式](https://www.volcengine.com/docs/6561/1329505) | 闲置 30 秒回收，任务独立 session_id。 |
 | Seed TTS 3.0 | 同一初始化会话可连续提交批次，FLUSHED 确认该批次全部音频已返回；打断之后能否继续同一连接尚无确定契约。空闲/总龄具体官方值未确认。[JSON WS](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) | 固定音色/初始化参数下每轮 FLUSHED 后复用，闲置 30 秒回收；错误、打断或参数变化关闭，不复用不明确的终止。 |

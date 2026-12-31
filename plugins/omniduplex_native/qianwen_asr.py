@@ -1,11 +1,10 @@
-"""Qianwen AI Platform duplex recognition. One task per Head input."""
+"""Qianwen AI Platform and Bailian duplex recognition. One task per Head input."""
 import asyncio
 import json
 import logging
 from time import monotonic
 from uuid import uuid4
 
-from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
 from .api_asr import ApiASRError, ApiASRProtocolError, ApiASRTimeout, transcript
@@ -14,15 +13,15 @@ from .api_asr_protocol import (
     FINAL_TIMEOUT, INIT_TIMEOUT, MAX_EVENT_BYTES, MAX_ITEMS, MAX_STREAM_SECONDS,
     SUBCOMMIT, pcm16,
 )
-from .asr_model_profiles import streaming_adapter, validated_parameters
+from .asr_model_profiles import streaming_adapter, streaming_platforms, validated_parameters
 from .provider_observation import ProviderObservation, safe_code
-from .qianwen_api import BEIJING_ENDPOINTS
+from .qianwen_api import AudioConnect, audio_endpoint
 
 LOGGER = logging.getLogger("uvicorn.error")
 
 
-def valid_root(root):
-    return root in BEIJING_ENDPOINTS
+def valid_root(root, model):
+    return audio_endpoint(root, streaming_platforms(model)) is not None
 
 
 def validate_parameters(parameters, model):
@@ -32,20 +31,21 @@ def validate_parameters(parameters, model):
 
 
 def _check(config):
-    if config.provider != "qwen" or not valid_root(config.base_url) or not config.api_key.strip():
+    if config.provider != "qwen" or not valid_root(config.base_url, config.model) or not config.api_key.strip():
         raise ApiASRProtocolError("Invalid Qianwen ASR connection")
     return validate_parameters(config.parameters, config.model)
 
 
 async def _open(config, connector):
-    context = connector(BEIJING_ENDPOINTS[config.base_url],
+    endpoint = audio_endpoint(config.base_url, streaming_platforms(config.model))
+    context = connector(endpoint,
                         additional_headers={"Authorization": "Bearer " + config.api_key},
                         proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
                         max_size=MAX_EVENT_BYTES, max_queue=8)
     return ProviderSocket(context, await context.__aenter__(), close_session=False)
 
 
-async def prepare_provider(config, *, connector=connect):
+async def prepare_provider(config, *, connector=AudioConnect):
     # Opening a task here would start its input deadline before the user speaks.
     _check(config)
     connection = await _open(config, connector)
@@ -117,7 +117,7 @@ class Sentences:
         return self.text
 
 
-async def stream(config, frames, on_partial, *, connector=connect, lease=None):
+async def stream(config, frames, on_partial, *, connector=AudioConnect, lease=None):
     params = _check(config)
     task_id = str(uuid4())
     connection = lease.connection if lease is not None else None

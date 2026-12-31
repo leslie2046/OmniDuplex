@@ -132,7 +132,7 @@ def validate_parameters(parameters, model=MODEL):
     return result
 
 
-def valid_root(root):
+def valid_root(root, model=MODEL):
     return root == ROOT
 
 

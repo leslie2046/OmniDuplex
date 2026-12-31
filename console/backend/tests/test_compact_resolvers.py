@@ -21,6 +21,8 @@ from tests.test_resolver_request_dedup import (add, asr_descriptor, describe, re
 @pytest.mark.parametrize("preset,base,model,key", [
     ("volcengine", "https://openspeech.bytedance.com", SEED3, "fixture"),
     ("volcengine", "https://openspeech.bytedance.com", "seed-icl-2.0", '{"app_id":"fixture","key":"fixture"}'),
+    ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-audio-4-tts", "fixture"),
+    ("qwen", "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen-audio-4-tts", "fixture"),
     ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-tts-flash-realtime", "fixture"),
     ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-audio-3.1-tts-flash", "fixture"),
     ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "cosyvoice-v3.5-flash", "fixture"),

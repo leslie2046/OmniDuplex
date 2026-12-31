@@ -9,10 +9,8 @@ if plugins.is_dir():
 
 from omniduplex_native.asr_model_profiles import (
     admitted_model, asr_presets, local_asr_profile, local_asr_values,
-    streaming_adapter, streaming_model as is_stream_model, supported_provider, validated_parameters,
+    streaming_platforms, streaming_model as is_stream_model, supported_provider, validated_parameters,
 )
-
-from omniduplex_native.qianwen_api import BEIJING_ENDPOINTS
 
 
 def streaming_model(preset, model):

@@ -151,10 +151,11 @@ def provider_config(name, catalog, local_url, model, *, env):
             endpoint = endpoint.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
     else:
         endpoint = env.get("OMNI_TTS_API_ENDPOINT") or endpoint
-    if model_entry.get("platform") == "qianwen_beijing":
-        from .qianwen_api import BEIJING_ENDPOINTS
-        if endpoint not in BEIJING_ENDPOINTS.values():
-            raise ValueError("Qianwen AI Platform Beijing endpoint required")
+    if platforms := model_entry.get("platforms"):
+        from .qianwen_api import valid_audio_endpoint
+        # The legacy adapter default must never receive another platform's key.
+        if not valid_audio_endpoint(env.get("OMNI_TTS_API_ENDPOINT"), platforms):
+            raise ValueError("Explicit Qwen Audio Beijing endpoint required")
     parts = urlsplit(endpoint)
     schemes = {"http", "https"} if profile.transport == "http" else {"ws", "wss"}
     if not profile.local:
@@ -353,9 +354,13 @@ class WebSocketTTS:
             self._timing.preconnected = False
         self.mark("ws_open_start_ms")
         try:
-            self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,
-                                    open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
-                                    proxy=None, ping_interval=None if self.reuse_enabled else 20)
+            connector = connect
+            if voice_profile(self.profile.name, self.profile.model).get("platforms"):
+                from .qianwen_api import AudioConnect
+                connector = AudioConnect
+            self.ws = await connector(endpoint or self.profile.endpoint, additional_headers=headers,
+                                      open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
+                                      proxy=None, ping_interval=None if self.reuse_enabled else 20)
         except Exception as exc:
             if self._otel is not None:
                 status = exc.response.status_code if isinstance(exc, InvalidStatus) else None
