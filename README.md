@@ -50,3 +50,4 @@ sh scripts/console.sh start
 - [开发协作规则](AGENTS.md)
 
 功能状态以实际验收为准；实验性能力不代表生产可用。
+# vllm-router
