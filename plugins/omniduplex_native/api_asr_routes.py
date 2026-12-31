@@ -15,6 +15,7 @@ from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, 
 from omniduplex_native.api_resolver_cache_policy import TTL_HEADER
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
+from omniduplex_native.asr_model_profiles import reserved_streaming_id, streaming_model
 
 ASR_FIELD = "omniduplex_asr_route_proof"
 ASR_INFO = "omniduplex_api_asr_route"
@@ -34,15 +35,13 @@ def enabled():
 def asr_descriptor(value):
     params = None
     if isinstance(value, dict) and "parameters" in value:
-        from omniduplex_native.volcengine_asr import streaming_model, validate_parameters
+        from omniduplex_native.api_asr_protocol import validate_parameters
         value = dict(value)
         params = value.pop("parameters")
         if not streaming_model(value.get("model_id")):
             raise ValueError("Invalid streaming ASR model")
         validate_parameters(params, value["model_id"])
     route = route_descriptor(value)
-    from omniduplex_native.asr_model_profiles import reserved_streaming_id
-    from omniduplex_native.volcengine_asr import streaming_model
     if reserved_streaming_id(route["model_id"]) and not streaming_model(route["model_id"]):
         raise ValueError("Invalid streaming ASR model identity")
     if streaming_model(route["model_id"]):

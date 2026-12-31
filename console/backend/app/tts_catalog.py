@@ -19,7 +19,7 @@ from .api_binding import Binding, binding_is_current, monitor_rows, RouteValidat
 from .access import lock_access
 from .models import ModelProvider, ProviderModel, ProviderVoice
 from .provider_credentials import CredentialError, decrypt, model_identity, key_fingerprint
-from .provider_presets import configured
+from .provider_presets import compatible_origin, configured
 
 # The Console image installs these same modules from plugins/. Local exports and
 # tests run from console/backend, so include the checkout's plugin directory.
@@ -94,6 +94,7 @@ class TTSParameter(BaseModel):
     exclusive_min: bool = False
     unit: str | None = None
     max_length: int | None = None
+    han_weight: int | None = None
     description: str | None = None
     example: str | None = None
     voices: list[str] | None = None
@@ -123,7 +124,7 @@ def ensure_tts_presets(db, provider):
     ids = {row.model_id for row in existing if row.kind == "tts"}
     aliases = {row.alias for row in existing}
     for model_id in presets:
-        if model_id in ids:
+        if model_id in ids or not compatible_origin(provider.preset_id, provider.base_url, "tts", model_id):
             continue
         alias = model_id
         suffix = 1

@@ -386,7 +386,10 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base
     cfg = settings(setup, "ws://localhost:8030/v1/realtime")
     admin, member = signin(cfg, "owner"), signin(cfg, "member")
     assert change(admin, profile(member), "approve").is_success
-    assert set(admin.get(PROVIDER_ROOT).json()["tts_presets"][preset]) == expected_models
+    # Before configuration all platforms are previewable. A saved Alibaba
+    # Cloud workspace cannot use Qianwen AI Platform credentials or endpoints.
+    preview = expected_models | ({"qwen-audio-4-tts"} if preset == "qwen" else set())
+    assert set(admin.get(PROVIDER_ROOT).json()["tts_presets"][preset]) == preview
     spec = {"name": name, "base_url": base_url, "api_key": "fixture-key"}
     created = admin.post(PROVIDER_ROOT, json=spec)
     assert created.is_success, created.text

@@ -49,7 +49,7 @@ def schedule(scope, route, *, socket_path="/run/omniduplex-api/asr-worker/stage.
 
 
 async def prepare(resolver, route, connector=None):
-    from .volcengine_asr import prepare_provider
+    from .api_asr_protocol import prepare_provider
     cache=getattr(resolver,"cache",None)
     temporary=None
     marker=None

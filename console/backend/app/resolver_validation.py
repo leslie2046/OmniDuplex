@@ -51,7 +51,7 @@ def policy_revision():
                   for p in (app/"providers").rglob("*.yaml")]
         files += [("native/"+name, native/name) for name in
                   ("api_tts.py", "api_tts_profile.py", "tts_providers.yaml", "tts_route_parameters.py",
-                   "asr_model_profiles.py", "api_resolver_cache_policy.py")]
+                   "asr_model_profiles.py", "qianwen_api.py", "api_resolver_cache_policy.py")]
         declarations = asr_model_profiles.model_root()
         files += [("declarations/"+str(p.relative_to(declarations)),p)
                   for p in declarations.rglob("*.yaml")]

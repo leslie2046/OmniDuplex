@@ -6,7 +6,10 @@ import math
 import os
 from pathlib import Path
 
+import regex
 import yaml
+
+from .asr_model_profiles import model_root
 
 STAGE_ID = 5
 LOCAL_AUDIO_STAGE_ID = 4
@@ -18,7 +21,51 @@ RATE = 24000
 
 @lru_cache(maxsize=1)
 def provider_catalog():
-    return yaml.safe_load(Path(__file__).with_name("tts_providers.yaml").read_text(encoding="utf-8"))
+    return load_provider_catalog(model_root())
+
+
+def load_provider_catalog(root):
+    """Merge trusted per-model declarations with the existing adapter defaults."""
+    catalog = yaml.safe_load(Path(__file__).with_name("tts_providers.yaml").read_text(encoding="utf-8"))
+    for path in sorted(root.glob("*/tts/*.yaml")):
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict) or not isinstance(spec.get("adapter"), str):
+            raise ValueError("Missing TTS adapter")
+        adapter = spec["adapter"]
+        model = spec.get("model")
+        entry = catalog.get(adapter)
+        if (not entry or entry.get("preset_id") != path.parent.parent.name
+                or model != path.stem or spec.get("model_type") != "tts"
+                or model in entry["models"] or adapter != "qwen_audio"
+                or spec.get("platform") != "qianwen_beijing"
+                or spec.get("voice_sync") is not False or spec.get("system_catalog") is not True
+                or spec.get("voice_sources") != ["system", "manual"] or spec.get("voice_source") != "system"):
+            raise ValueError("Invalid TTS model declaration")
+        for field in ("streaming_input", "streaming_output", "input_mode", "transport",
+                      "session_reuse", "preconnect_mode"):
+            if spec.get(field) != entry[field] or type(spec[field]) is not type(entry[field]):
+                raise ValueError("Unsupported TTS protocol capability")
+        names = spec.get("voice_names")
+        if (not isinstance(names, dict) or spec.get("default_voice") not in names
+                or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in names.items())):
+            raise ValueError("Invalid TTS voice declaration")
+        spec["voices"] = list(names)
+        rules = spec.get("parameters")
+        if (not isinstance(rules, dict) or set(rules) != {"language", "instructions"}
+                or not all(isinstance(rule, dict) and rule.get("label") and "default" in rule
+                           for rule in rules.values())):
+            raise ValueError("Invalid TTS rules")
+        language, prompt = rules["language"], rules["instructions"]
+        options = language.get("options")
+        if (language.get("type") != "enum"
+                or language.get("field") != "language_hints" or language["default"] is not None
+                or not isinstance(options, list) or not options
+                or not all(type(code) is str and code for code in options) or len(set(options)) != len(options)
+                or prompt.get("type") != "string" or prompt.get("field") != "instruction" or prompt["default"] != ""
+                or prompt.get("max_length") != 100 or prompt.get("han_weight") != 2):
+            raise ValueError("Invalid Qianwen TTS parameter declaration")
+        entry["models"][model] = spec
+    return catalog
 
 
 def preset_adapters(preset, *, catalog=None):
@@ -113,6 +160,9 @@ def resolve_parameters(provider, model, voice, overrides, *, catalog=None):
             valid = any(type(value) is type(option) and value == option for option in rule["options"])
         elif kind == "string":
             valid = isinstance(value, str) and len(value) <= rule["max_length"]
+            if valid and "han_weight" in rule:
+                extra = len(regex.findall(r"\p{Script=Han}", value)) * (rule["han_weight"] - 1)
+                valid = len(value) + extra <= rule["max_length"]
         elif kind == "boolean":
             valid = type(value) is bool
         else:

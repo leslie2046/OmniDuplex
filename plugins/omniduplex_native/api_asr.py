@@ -87,10 +87,11 @@ class ASRConfig:
         if not admitted_model(self.provider, self.model):
             raise ValueError("Unsupported ASR model")
         if streaming_model(self.model, self.provider):
-            from omniduplex_native.volcengine_asr import ROOT, validate_parameters
-            if root != ROOT or not self.api_key.strip():
-                raise ValueError("Invalid Volcengine ASR configuration")
-            validate_parameters(self.parameters, self.model)
+            from .api_asr_protocol import adapter
+            protocol = adapter(self.model)
+            if not protocol.valid_root(root) or not self.api_key.strip() or self.api_key.lstrip().startswith("{"):
+                raise ValueError("Invalid streaming ASR configuration")
+            protocol.validate_parameters(self.parameters, self.model)
         elif self.parameters:
             raise ValueError("Unsupported batch ASR parameters")
         object.__setattr__(self, "parameters", dict(self.parameters))

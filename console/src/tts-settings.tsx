@@ -32,11 +32,18 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
     if(!rule)return false
     if(rule.type==='enum')return (rule.options||[]).includes(value)
     if(rule.type==='boolean')return typeof value==='boolean'
-    if(rule.type==='string')return typeof value==='string'&&value.length<=(rule.max_length??1000)
+    if(rule.type==='string'){
+      if(typeof value!=='string')return false
+      const weight=rule.han_weight
+      const length=weight?Array.from(value).reduce((n,c)=>n+(/\p{Script=Han}/u.test(c)?weight:1),0):value.length
+      return length<=(rule.max_length??1000)
+    }
     return typeof value==='number'&&Number.isFinite(value)&&value>=(rule.min??-Infinity)&&
       value<=(rule.max??Infinity)&&(!rule.exclusive_min||value!==rule.min)&&(rule.type!=='integer'||Number.isInteger(value))
   }
-  const invalid=Object.entries(draft).some(([id,value])=>!valid(id,value))
+  const error=Object.entries(draft).find(([id,value])=>!valid(id,value))
+  const invalid=!!error
+  const rule=error&&rules.get(error[0])
   useEffect(()=>{onDraft?.(draft,invalid)},[draft,invalid,onDraft])
   function selectVoice(value:string|undefined){
     setDraft(old=>{
@@ -61,7 +68,7 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
           <OverrideControl label={rule.label} value={draft[id]} locked={locked}
             rule={{kind:rule.type==='enum'?'enum':rule.type==='boolean'?'boolean':rule.type==='string'?'text':'number',
               default:base,options:rule.options?.map(v=>({value:v,label:String(v)})),min:rule.min,max:rule.max,
-              step:rule.type==='integer'?1:undefined,length:rule.max_length??1000,multiline:rule.type==='string',placeholder:rule.example??undefined}}
+              step:rule.type==='integer'?1:undefined,length:rule.han_weight?undefined:rule.max_length??1000,multiline:rule.type==='string',placeholder:rule.example??undefined}}
             onChange={v=>change(id,v)}/>
 
         </div>
@@ -77,7 +84,7 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
         </div>
       </div>
       {groupAdvanced&&parameterFields.length?<details className="pgSettingsSection"><summary>更多供应商参数</summary>{parameterFields}</details>:parameterFields}
-      {invalid&&<Alert type="error" message="请检查语音合成参数或音色。"/>}
+      {invalid&&<Alert type="error" message={rule?.han_weight?rule.label+"最多 "+rule.max_length+" 个字符，汉字按 "+rule.han_weight+" 个计算。":"请检查语音合成参数或音色。"}/>}
     </div>
     {!locked&&onApply&&<div className="appFormActions">
       <Button onClick={()=>setDraft({})}>恢复默认</Button>

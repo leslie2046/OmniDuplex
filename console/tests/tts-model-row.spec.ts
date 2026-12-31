@@ -13,7 +13,7 @@ const initial={id:'demo',name:'语音示例',owner_id:2,creator:'fixture',enable
   version:1,active_keys:0,tts_model_id:first.id,tts_parameters:{voice:'a_voice',volume:1.65}}
 
 async function fixture(page:Page,{status=200,choices=[first,second]}:{status?:number;choices?:Schema['TTSChoice'][]}={}){
-  let app={...initial}
+  let app:{asr_model_id?:string|null}&typeof initial={...initial}
   let defaults={...before}
   const patches:Schema['Configuration'][]=[]
   await modelSchema(page)
@@ -31,7 +31,7 @@ async function fixture(page:Page,{status=200,choices=[first,second]}:{status?:nu
     expect(r.request().headers()['x-csrf-token']).toBe('fixture')
     const patch=r.request().postDataJSON() as Schema['Configuration']
     patches.push(patch)
-    app={...app,version:app.version+1,tts_model_id:patch.tts_model_id!,
+    app={...app,version:app.version+1,asr_model_id:patch.asr_model_id,tts_model_id:patch.tts_model_id!,
       tts_parameters:patch.tts_parameters as typeof initial.tts_parameters}
     defaults=patch.defaults as typeof before
     return r.fulfill({json:app})
@@ -158,3 +158,58 @@ test('流水线模型行尾标签准确，ASR/JUDGE 和双选择器保持原行�
   await expect(tts.getByRole('combobox',{name:'TTS 模型',exact:true})).toBeVisible()
   await expect(tts.getByRole('button',{name:'配置语音合成'})).toBeVisible()
 })
+
+for(const width of [1440,390]){
+  test('千问 AI 平台 Audio 4 · ASR 与 TTS 覆盖保存回读 · '+width,async({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    const tts={...second,provider_name:'千问',model_id:'qwen-audio-4-tts',alias:'qwen-audio-4-tts',
+      default_voice:'longanhuan_v4',voices:[{id:'longanhuan_v4',name:'龙安欢',preset:true,default:true,references:0}],
+      parameters:{instructions:{type:'string',label:'语音合成提示词',default:'',max_length:100,han_weight:2,exclusive_min:false}}}
+    const {patches}=await fixture(page,{choices:[first,tts]})
+    const label='识别断句静音（ms）'
+    const model='qwen-audio-4-asr-streaming'
+    await page.route('**/api/me/apps/available-api-asr-models',r=>r.fulfill({json:[
+      {id:'asr_audio4',provider_name:'千问',model_id:model,alias:model,profile:{
+        features:[],parameters:[],model_properties:{asr_mode:'streaming'},
+        asr_parameters:[{name:'max_sentence_silence',type:'int',label:{zh_Hans:label},min:200,max:6000,step:1,default:800},
+          {name:'keep_dialect',type:'boolean',label:{zh_Hans:'保留方言'},default:false}]}}
+    ]}))
+    await page.goto('/apps/demo/model')
+    await page.getByRole('combobox',{name:'语音识别（ASR）'}).press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText('千问 / '+model,{exact:true}).click()
+    await expect(page.locator('.cfgPipeline').getByText('STREAM-ASR').filter({visible:true})).toBeVisible()
+    const asrButton=page.getByRole('button',{name:'设置语音识别参数'})
+    await asrButton.click()
+    const modal=page.getByRole('dialog')
+    const ok=modal.getByRole('button',{name:/^确\s*定$/})
+    await modal.getByRole('switch',{name:'自定义'+label}).click()
+    const silence=modal.getByRole('spinbutton',{name:label})
+    await silence.fill('199')
+    await expect(ok).toBeDisabled()
+    await silence.fill('500')
+    await modal.getByRole('switch',{name:'自定义保留方言'}).click()
+    await ok.click()
+    const picker=page.getByRole('combobox',{name:'TTS 模型',exact:true})
+    await expect(modal).toBeHidden()
+    await picker.evaluate(node=>node.scrollIntoView({block:'center'}))
+    await selectModel(page,'千问 / qwen-audio-4-tts')
+    await expect(page.locator('.cfgPipeline')).toContainText('千问 / qwen-audio-4-tts')
+    const ttsButton=page.getByRole('button',{name:'配置语音合成'})
+    await ttsButton.click()
+    await modal.getByRole('switch',{name:'自定义语音合成提示词'}).click()
+    const instruction=modal.getByRole('textbox',{name:'语音合成提示词'})
+    await instruction.fill('音'.repeat(51))
+    await expect(ok).toBeDisabled()
+    await instruction.fill('自然播报')
+    await ok.click()
+    await save(page)
+    expect(patches[0]).toMatchObject({asr_model_id:'asr_audio4',defaults:{asr_parameters:{keep_dialect:false,max_sentence_silence:500}},
+      tts_model_id:tts.id,tts_parameters:{instructions:'自然播报'}})
+    await page.reload()
+    await asrButton.click()
+    await expect(silence).toHaveValue('500')
+    await ok.click()
+    await ttsButton.click()
+    await expect(instruction).toHaveValue('自然播报')
+  })
+}

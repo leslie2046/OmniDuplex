@@ -1,0 +1,32 @@
+model: qwen-audio-4-asr-streaming
+label: {zh_Hans: 千问 Audio 4 流式语音识别, en_US: Qwen Audio 4 ASR Streaming}
+model_type: speech2text
+features: [transcription, streaming, multilingual]
+model_properties:
+  mode: transcription
+  asr_mode: streaming
+  adapter: qianwen_streaming
+  ready_only_preconnect: true
+reference: https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr-streaming/client-events
+parameter_rules:
+  - name: keep_dialect
+    label: {zh_Hans: 保留方言, en_US: Preserve dialect}
+    scope: upstream
+    help: {zh_Hans: 默认关闭, en_US: Off by default}
+    type: boolean
+    default: false
+  - name: max_sentence_silence
+    label: {zh_Hans: 识别断句静音（ms）, en_US: Sentence silence (ms)}
+    help: {zh_Hans: 默认 800 · 200 – 6000, en_US: Default 800 · 200 – 6000}
+    scope: upstream
+    type: int
+    min: 200
+    max: 6000
+    default: 800
+    step: 1
+  - name: disfluency_removal_enabled
+    label: {zh_Hans: 文本润色, en_US: Polish transcript}
+    scope: upstream
+    help: {zh_Hans: 默认关闭, en_US: Off by default}
+    type: boolean
+    default: false

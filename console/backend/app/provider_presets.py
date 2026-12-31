@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 import ipaddress
 import re
 
+from .asr_parameters import BEIJING_ENDPOINTS, streaming_adapter
+
 PRESETS = {
     "siliconflow": ("硅基流动", ("siliconflow", "siliconcloud", "硅基流动"),
                     ("https://api.siliconflow.cn/v1", "https://api.siliconflow.com/v1")),
@@ -17,7 +19,7 @@ PRESETS = {
     "qwen": ("千问", ("qwen", "千问", "通义千问", "dashscope", "阿里云百炼"),
              ("https://dashscope.aliyuncs.com/compatible-mode/v1",
               "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-              "https://maas.qianwenaiapi.com/compatible-mode/v1")),
+              *BEIJING_ENDPOINTS)),
     "minimax": ("MiniMax", ("minimax",),
                 ("https://api.minimaxi.com/v1", "https://api.minimax.io/v1",
                  "https://api.minimaxi.com/anthropic", "https://api.minimax.io/anthropic")),
@@ -72,9 +74,23 @@ def valid_root(preset, root):
         return False
 
 
+def compatible_origin(preset, root, kind, model_id):
+    if preset != "qwen" or root in BEIJING_ENDPOINTS:
+        return True
+    if kind == "asr":
+        return streaming_adapter(model_id) != "qianwen_streaming"
+    if kind == "tts":
+        from omniduplex_native.api_tts_profile import catalog_model
+        match = catalog_model(preset, model_id)
+        return not match or match[1].get("platform") != "qianwen_beijing"
+    return True
+
+
 def configured(provider, model=None):
     # A model override is sufficient for that model, not provider-wide discovery.
     return (provider.preset_id in PRESETS and provider.connection_ref is None
             and valid_root(provider.preset_id, provider.base_url)
+            and (model is None or provider.preset_id != "qwen"
+                 or compatible_origin(provider.preset_id, provider.base_url, model.kind, model.model_id))
             and (not PRESETS[provider.preset_id][2] or bool(provider.credential_ciphertext)
                  or (model is not None and bool(model.credential_ciphertext))))

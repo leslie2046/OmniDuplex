@@ -15,7 +15,7 @@ from omniduplex_native.asr_stream_binding import committed_recognition
 from omniduplex_native.api_asr_worker import ManagedASRRequestFailure
 from omniduplex_native.api_asr import ASRConfig
 from omniduplex_native.api_tts_profile import (
-    catalog_model, listed_tts_model, preset_tts_models, voice_catalog_capabilities,
+    catalog_model, listed_tts_model, load_provider_catalog, preset_tts_models, voice_catalog_capabilities,
 )
 
 MODEL = "seed-asr-realtime-2.0"
@@ -55,6 +55,54 @@ class ModelContractTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             local_asr_values({"max_tokens":2049})
 
+    def test_qianwen_declarations_fail_closed(self):
+        asr = Path("qwen/qwen-audio-4-asr-streaming.yaml")
+        tts = Path("qwen/tts/qwen-audio-4-tts.yaml")
+        for path, field, value in (
+            (asr, ("parameter_rules", 1, "default"), 800.0),
+            (asr, ("parameter_rules", 1, "min"), 199),
+            (asr, ("parameter_rules", 1, "max"), 6001),
+            (asr, ("parameter_rules", 0, "name"), "vad_model"),
+            (asr, ("model_properties", "adapter"), "volcengine_realtime"),
+            (tts, ("platform",), "other"),
+            (tts, ("streaming_input",), False),
+            (tts, ("voice_sync",), True),
+            (tts, ("default_voice",), "other"),
+            (tts, ("parameters", "instructions", "han_weight"), 1),
+            (tts, ("parameters", "language", "options"), ["en", "en"]),
+        ):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
+                raw = yaml.safe_load((model_root()/path).read_text())
+                node = raw
+                for key in field[:-1]:
+                    node = node[key]
+                node[field[-1]] = value
+                target = Path(folder)/path
+                target.parent.mkdir(parents=True)
+                target.write_text(yaml.safe_dump(raw))
+                loader = load_stream_models if path == asr else load_provider_catalog
+                with self.assertRaises(ValueError):
+                    loader(Path(folder))
+
+    def test_qianwen_tts_uses_only_platform_endpoints_and_weighted_prompt_limit(self):
+        from omniduplex_native.api_tts import settings_from_config
+        env = {"OMNI_TTS_API_PROVIDER":"qwen_audio", "OMNI_TTS_API_MODEL":"qwen-audio-4-tts",
+               "OMNI_TTS_API_KEY":"fixture"}
+        for endpoint in ("", "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+                         "wss://cn-beijing.maas.qianwenaiapi.com.example/api-ws/v1/inference"):
+            with self.assertRaises(ValueError):
+                settings_from_config(dict(env, OMNI_TTS_API_ENDPOINT=endpoint))
+        for prefix in ("", "cn-beijing."):
+            env["OMNI_TTS_API_ENDPOINT"] = f"wss://{prefix}maas.qianwenaiapi.com/api-ws/v1/inference"
+            prompt = "字"*49 + "ab"
+            params = {"language":"no", "instructions":prompt}
+            profile, voice, language, instruction, mode, _ = settings_from_config(
+                dict(env, OMNI_TTS_API_PARAMETERS=json.dumps(params)))
+            self.assertEqual((voice, language, instruction, mode), ("longanhuan_v4", "no", prompt, "delta"))
+            self.assertTrue(profile.streaming_input and profile.streaming_output and profile.session_reuse)
+            with self.assertRaises(ValueError):
+                settings_from_config(dict(env, OMNI_TTS_API_INSTRUCTIONS=prompt+"a"))
+
     async def test_malformed_reserved_route_does_not_fallback(self):
         for model in (MODEL,MODEL.upper()):
             route={"route":"oda_"+"1"*60,"connection_ref":"asr:some","model_id":model}
@@ -66,7 +114,7 @@ class ModelContractTests(unittest.IsolatedAsyncioTestCase):
                 batch.assert_not_awaited()
 
     def test_tts_catalog_capabilities_and_legacy(self):
-        self.assertEqual(set(preset_tts_models("qwen")),{"qwen3-tts-flash-realtime","qwen-audio-3.1-tts-flash","cosyvoice-v3.5-flash","cosyvoice-v3.5-plus"})
+        self.assertEqual(set(preset_tts_models("qwen")),{"qwen-audio-4-tts","qwen3-tts-flash-realtime","qwen-audio-3.1-tts-flash","cosyvoice-v3.5-flash","cosyvoice-v3.5-plus"})
         self.assertEqual(catalog_model("qwen","cosyvoice-v2")[0],"cosyvoice")
         self.assertFalse(listed_tts_model("qwen","cosyvoice-v2"))
         self.assertFalse(listed_tts_model("openai","tts-1"))

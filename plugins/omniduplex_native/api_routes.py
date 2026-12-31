@@ -56,7 +56,8 @@ def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_
             if payload.pop(TTS_PARAMETER_DIGEST) != tts_parameter_digest:
                 raise ValueError
         if allow_asr_parameters and "parameters" in payload:
-            from omniduplex_native.volcengine_asr import streaming_model, validate_parameters
+            from omniduplex_native.asr_model_profiles import streaming_model
+            from omniduplex_native.api_asr_protocol import validate_parameters
             params = payload.pop("parameters")
             route = route_descriptor(payload)
             if not streaming_model(route["model_id"]):

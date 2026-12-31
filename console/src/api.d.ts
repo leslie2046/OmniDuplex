@@ -4928,6 +4928,8 @@ export interface components {
              * @default false
              */
             exclusive_min: boolean;
+            /** Han Weight */
+            han_weight?: number | null;
             /** Label */
             label: string;
             /** Max */

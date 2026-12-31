@@ -36,5 +36,6 @@
 !plugins/omniduplex_native/provider_observation.py
 !plugins/omniduplex_native/otel_logs.py
 
+!plugins/omniduplex_native/qianwen_api.py
 !plugins/omniduplex_native/asr_model_profiles.py
 !plugins/omniduplex_native/llm_thinking_profiles.py

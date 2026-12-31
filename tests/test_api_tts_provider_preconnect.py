@@ -17,6 +17,7 @@ from omniduplex_native.api_tts_preconnect import prepare, preconnect_mode
 CASES = [
     ("qwen_realtime", "qwen3-tts-flash-realtime", [], ["session.update", "input_text_buffer.append", "session.finish"]),
     ("qwen_audio", "qwen-audio-3.1-tts-flash", [], ["run-task", "continue-task", "finish-task"]),
+    ("qwen_audio", "qwen-audio-4-tts", [], ["run-task", "continue-task", "finish-task"]),
     ("cosyvoice", "cosyvoice-v3-flash", [], ["run-task", "continue-task", "finish-task"]),
     ("minimax", "speech-2.8-turbo", [], ["task_start", "task_continue", "task_finish"]),
     ("xfyun_clone", "x5_clone", [], [0, 2]),
@@ -32,6 +33,9 @@ def env_for(provider, model):
     env = {"OMNI_TTS_API_PROVIDER": provider, "OMNI_TTS_API_MODEL": model,
            "OMNI_TTS_API_KEY": "fixture-key", "OMNI_TTS_API_VOICE": "fixture-voice",
            "OMNI_TTS_API_BASE_URL": "http://127.0.0.1:8000/v1"}
+    if model == "qwen-audio-4-tts":
+        env.update(OMNI_TTS_API_ENDPOINT="wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference",
+                   OMNI_TTS_API_VOICE="longanhuan_v4")
     if provider == "xfyun_clone":
         env.update(OMNI_TTS_API_APP_ID="fixture-app", OMNI_TTS_API_SECRET="fixture-secret")
     return env

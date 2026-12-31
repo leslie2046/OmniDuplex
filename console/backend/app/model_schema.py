@@ -138,10 +138,11 @@ def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -
             if param.options and param.default is not None and param.default not in param.options:
                 raise ValueError(f"invalid upstream option: {param.name}")
             if entry.model_type == "speech2text" and entry.model_properties.asr_mode == "streaming":
-                if (not param.label or param.type not in {"string", "boolean"} or param.required
+                if (not param.label or param.type not in {"string", "boolean", "int"} or param.required
                         or param.type == "string" and (not param.options or len(set(param.options)) != len(param.options))
                         or param.type == "boolean" and (type(param.default) is not bool or param.options is not None)
-                        or any(value is not None for value in (param.min, param.max, param.step))):
+                        or param.type == "int" and param.options is not None
+                        or param.type != "int" and any(value is not None for value in (param.min, param.max, param.step))):
                     raise ValueError(f"invalid ASR parameter: {param.name}")
                 profile.asr_parameters.append(param)
             continue
