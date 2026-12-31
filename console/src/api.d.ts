@@ -1280,6 +1280,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/apps/{app_id}/session-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session Users */
+        get: operations["session_users_api_me_apps__app_id__session_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/{app_id}/sessions": {
         parameters: {
             query?: never;
@@ -4550,6 +4567,13 @@ export interface components {
             items: components["schemas"]["SessionLog"][];
             /** Total */
             total: number;
+        };
+        /** SessionUser */
+        SessionUser: {
+            /** Username */
+            username: string;
+            /** Value */
+            value: string;
         };
         /** SettingsEdit */
         SettingsEdit: {
@@ -7848,11 +7872,43 @@ export interface operations {
             };
         };
     };
+    session_users_api_me_apps__app_id__session_users_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionUser"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sessions_api_me_apps__app_id__sessions_get: {
         parameters: {
             query?: {
                 page?: number;
                 q?: string;
+                session_user?: string | null;
                 source?: ("browser" | "sdk") | null;
                 status?: ("open" | "ended" | "failed") | null;
             };

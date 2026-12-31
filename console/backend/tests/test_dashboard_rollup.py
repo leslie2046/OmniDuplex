@@ -408,3 +408,57 @@ def test_dashboard_comparison_same_scope_and_partial_previous_day(setup, monkeyp
         assert all(hidden[k] is None for k in result if k not in ("start", "end", "cutoff"))
     finally:
         engine.dispose()
+
+
+def test_app_session_users_are_scoped_and_filtered_before_pagination(setup):
+    owner = signin(setup, "owner", claims={"preferred_username": "lin"})
+    member = signin(setup, "member", claims={"preferred_username": "defaultUser"})
+    app = owner.post("/api/me/apps", json={"name": "Voice", "model": "cascade"}).json()
+    other = owner.post("/api/me/apps", json={"name": "Other", "model": "cascade"}).json()
+    root = "/api/me/apps/" + app["id"]
+    users = root + "/session-users"
+    logs = root + "/sessions"
+    assert member.get(users).status_code == 403
+    assert change(owner, profile(member), "approve").is_success
+    assert member.get(users).json() == []
+    owner_id, member_id = profile(owner)["id"], profile(member)["id"]
+    key = owner.post(root + "/keys", json={"name": "office"}).json()["key"]["id"]
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            foreign = User(issuer="https://outside.test", subject="foreign", username="private",
+                           name="Other", status="active")
+            db.add(foreign)
+            db.flush()
+            foreign_id = foreign.id
+            db.add(Application(id="foreign", owner_id=foreign.id, name="Foreign", description="", model="cascade"))
+            for i in range(11):
+                db.add(RealtimeSession(id=f"ses_lin_{i:02}", user_id=owner_id, app_id=app["id"],
+                                       app_version=1, source="browser"))
+            for sid, actor in [("actor", member_id), ("outside", foreign.id)]:
+                db.add(RealtimeSession(id=sid, user_id=owner_id, app_id=app["id"], app_version=1,
+                                       source="browser", browser_user_id=actor))
+            for sid, ref in [("sdk", None), ("hidden", "a" * 64)]:
+                db.add(RealtimeSession(id=sid, user_id=owner_id, app_id=app["id"], app_version=1,
+                                       source="sdk", sdk_user_ref=ref, key_id=key))
+    finally:
+        engine.dispose()
+    assert member.get("/api/me/apps/foreign/session-users").status_code == 404
+    assert member.get("/api/me/apps/" + other["id"] + "/session-users").json() == []
+    choices = member.get(users)
+    assert choices.status_code == 200
+    assert {item["value"]: item["username"] for item in choices.json()} == {
+        f"browser:{owner_id}": "lin", f"browser:{member_id}": "defaultUser", "sdk:default": "defaultUser",
+    }
+    assert member.get(logs).json()["total"] == 15
+    assert member.get(logs, params={"session_user": "hidden"}).status_code == 422
+    assert member.get(logs, params={"session_user": f"browser:{foreign_id}"}).json()["total"] == 0
+    second = member.get(logs, params={"session_user": f"browser:{owner_id}", "page": 2}).json()
+    assert second["total"] == 11 and len(second["items"]) == 1
+    assert second["items"][0]["user_username"] == "lin"
+    for value, expected in [(f"browser:{member_id}", "actor"), ("sdk:default", "sdk")]:
+        filtered = member.get(logs, params={"session_user": value, "status": "open"}).json()
+        assert [row["id"] for row in filtered["items"]] == [expected]
+        assert filtered["items"][0]["user_username"] == "defaultUser"
+        by_key = member.get(logs, params={"session_user": value, "q": "office"}).json()
+        assert by_key["total"] == int(expected == "sdk")

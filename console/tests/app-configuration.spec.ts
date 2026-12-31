@@ -144,6 +144,7 @@ test('非创建者拥有同域应用管理、密钥、日志、配置与在线�
   await expect(page.getByRole('button',{name:'设置语言模型参数'})).toBeVisible()
   await expect(page.getByRole('link',{name:'API 密钥',exact:true})).toBeVisible()
   await expect(page.getByRole('link',{name:'在线调试',exact:true})).toHaveAttribute('href','/playground/demo')
+  await page.route('**/api/me/apps/demo/session-users',r=>r.fulfill({json:[]}))
   await page.route('**/api/me/apps/demo/sessions?*',r=>r.fulfill({json:{items:[],total:0}}))
   await page.getByRole('link',{name:'日志',exact:true}).click()
   await expect(page.getByRole('heading',{name:'会话日志'})).toBeVisible()

@@ -58,6 +58,7 @@ test('同域非创建者从应用日志读取其他会话正文及 Stage/工具�
   const reads:string[]=[]
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/shared/session-users',r=>r.fulfill({json:[]}))
   await page.route('**/api/me/apps/shared/sessions?*',r=>r.fulfill({json:{items:[row],total:1}}))
   await page.route('**/api/me/sessions/ses_shared',r=>r.fulfill({json:row}))
   await page.route('**/api/me/sessions/ses_shared/messages?*',r=>{reads.push('messages');return r.fulfill({json:{items:[{id:'u0',role:'user',observed_at:time,content:'杭州天气怎么样？'},{id:'r0',role:'assistant',observed_at:time,content:'今天多云。'}],total:2}})})
@@ -68,10 +69,10 @@ test('同域非创建者从应用日志读取其他会话正文及 Stage/工具�
   await page.goto('/apps/shared/logs')
   await expect(page.getByRole('textbox',{name:'搜索会话 ID 或密钥名称'})).toBeVisible()
   await expect(page.getByRole('row').filter({hasText:'ses_shared'})).toContainText('林舟')
-  await expect(page.getByRole('columnheader',{name:'开始时间（UTC+08:00）'})).toBeVisible()
+  await expect(page.getByRole('columnheader',{name:'开始时间',exact:true})).toBeVisible()
   await expect(page.getByText(/^时间使用/)).toHaveCount(0)
   await page.setViewportSize({width:390,height:844})
-  await expect(page.locator('.narrow').getByText('开始时间（UTC+08:00）')).toBeVisible()
+  await expect(page.locator('.narrow').getByText('开始时间',{exact:true})).toBeVisible()
   await page.setViewportSize({width:1440,height:920})
   await page.getByRole('button',{name:'详情',exact:true}).click()
   await expect(page.getByText('杭州天气怎么样？',{exact:true})).toBeVisible()
@@ -84,4 +85,43 @@ test('同域非创建者从应用日志读取其他会话正文及 Stage/工具�
   await panel.locator('.sessionTool summary').click()
   await expect(panel.getByText('模拟工具输出',{exact:true})).toBeVisible()
   expect(reads).toEqual(['messages','stage','tool'])
+})
+
+test('应用日志按跨页用户筛选，组合关键词、状态并重置',async({page})=>{
+  const app={id:'demo',name:'共享应用',owner_id:2,enabled:true,model:'cascade',version:1,active_keys:1}
+  const row={id:'ses_demo',user_username:'lin',status:'ended',started_at:'2026-12-22T03:57:03Z',duration_seconds:9,app_version:1}
+  const calls:URLSearchParams[]=[]
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,name:'成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/demo/session-users',r=>r.fulfill({json:[
+    {value:'browser:2',username:'lin'},{value:'browser:3',username:'chen'},{value:'sdk:default',username:'defaultUser'}
+  ]}))
+  await page.route('**/api/me/apps/demo/sessions?*',r=>{
+    const args=new URL(r.request().url()).searchParams
+    calls.push(args)
+    const filtered=args.get('session_user')==='browser:3'
+    return r.fulfill({json:{items:[filtered?{...row,user_username:'chen'}:row],total:filtered?1:12}})
+  })
+  await page.goto('/apps/demo/logs')
+  await expect(page.getByRole('row').filter({hasText:'lin'})).toContainText('2026-12-22 11:57:03')
+  await expect(page.getByText('全部接入方式')).toHaveCount(0)
+  await page.getByRole('textbox',{name:'搜索会话 ID 或密钥名称'}).fill('demo')
+  const choose=async(name:string,label:string)=>{
+    await page.getByRole('combobox',{name}).press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText(label,{exact:true}).click()
+  }
+  await choose('会话状态','已结束')
+  await page.locator('.ant-pagination-next').click()
+  await expect.poll(()=>calls.at(-1)?.get('page')).toBe('2')
+  await choose('会话用户','chen')
+  await expect(page.getByRole('row').filter({hasText:'chen'})).toBeVisible()
+  expect(Object.fromEntries(calls.at(-1)!)).toEqual({page:'1',q:'demo',status:'ended',session_user:'browser:3'})
+  await page.setViewportSize({width:390,height:844})
+  await expect(page.locator('.narrow').getByText('开始时间',{exact:true})).toBeVisible()
+  await choose('会话用户','defaultUser')
+  await expect.poll(()=>calls.at(-1)?.get('session_user')).toBe('sdk:default')
+  await page.getByRole('button',{name:'重置',exact:true}).click()
+  await expect.poll(()=>calls.at(-1)?.toString()).toBe('page=1')
+  await expect(page.locator('.sessionUserFilter').getByText('全部用户',{exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })

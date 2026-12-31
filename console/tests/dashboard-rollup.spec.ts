@@ -312,3 +312,47 @@ for(const tokenValues of [[0,0],[null,null]])test('Token 总量为零或未知�
   await expect(token.locator('.dashboardComparison')).toHaveCount(0)
   await expect(total).not.toHaveAttribute('aria-describedby',/.+/)
 })
+
+for(const role of ['user','admin'] as const)test('根路径进入仪表盘，保留账户直链 · '+role,async({page})=>{
+  await fixture(page,role)
+  await page.goto('/')
+  await expect(page.getByRole('heading',{name:'仪表盘'})).toBeVisible()
+  await expect(page.locator('.od-nav [aria-current=page]')).toHaveText('仪表盘')
+  await expect(page.getByRole('heading',{name:'会话记录'})).toBeVisible()
+  await page.goto('/me')
+  await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
+})
+
+for(const width of [1440,390])test('搜索加载、无匹配及清空保留记录区位置和焦点 · '+width,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  await fixture(page,'admin')
+  let release!:()=>void
+  const waiting=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/api/me/dashboard?*',async r=>{
+    if(new URL(r.request().url()).searchParams.get('q')==='aaa')await waiting
+    await r.fallback()
+  })
+  await page.goto('/')
+  const records=page.locator('.dashboardRecords')
+  const search=records.getByRole('textbox')
+  await expect(search).toBeVisible()
+  await search.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await search.focus()
+  const position=()=>search.evaluate(el=>Math.round(el.getBoundingClientRect().top))
+  const before=await position()
+  expect(await page.evaluate(()=>window.scrollY)).toBeGreaterThan(0)
+  const check=async()=>{
+    await expect(search).toBeFocused()
+    expect(await position()).toBe(before)
+  }
+  await search.pressSequentially('aaa')
+  try{
+    await expect(records).toHaveAttribute('aria-busy','true')
+    await check()
+  }finally{release()}
+  await expect(records.getByText('没有匹配的会话')).toBeVisible()
+  await check()
+  await search.clear()
+  await expect(records.getByText('共 2 条')).toBeVisible()
+  await check()
+})

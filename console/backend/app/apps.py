@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import String, case, cast, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
@@ -20,7 +20,7 @@ from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import configured_defaults, display_defaults
 from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, SmartTurnOverride, legacy_smart_turn, semantic_route_supported
-from .session_activity import active_user_count, sdk_default_groups, sdk_display_user
+from .session_activity import SDK_DEFAULT_USER, active_user_count, sdk_default_groups
 from .turn_latency import completed_turn_latency
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
@@ -39,6 +39,11 @@ class SessionLog(BaseModel):
     end_reason: str | None
     status: LogStatus
     duration_seconds: int
+
+
+class SessionUser(BaseModel):
+    value: str
+    username: str
 
 
 class SessionPage(BaseModel):
@@ -610,18 +615,43 @@ def router(database, current, cfg):
             buckets.append(AppSessionUsageBucket(day=stamp, browser=browser, sdk=sdk))
         return AppSessionUsage(app_id=item.id, start=start, end=end, buckets=buckets)
 
+    # Match the displayed participant, including historical browser sessions that
+    # predate browser_user_id. Named SDK identities are deliberately undisclosed.
+    log = RealtimeSession
+    browser = log.source == "browser"
+    sdk_default = (log.source == "sdk") & log.sdk_user_ref.is_(None)
+    participant = case(
+        (browser & User.username.is_not(None), "browser:" + cast(User.id, String)),
+        (sdk_default, "sdk:default"),
+    )
+    username = case((browser, User.username), (sdk_default, SDK_DEFAULT_USER))
+
+    def session_query(item, actor, *columns):
+        return (select(*columns).select_from(log)
+                .outerjoin(User, browser & (User.id == func.coalesce(log.browser_user_id, log.user_id))
+                           & (User.issuer == actor.issuer))
+                .where(log.app_id == item.id, log.user_id == item.owner_id))
+
+    @api.get("/{app_id}/session-users")
+    def session_users(item: Application = Depends(shared), actor: User = Depends(active),
+                      db: Session = Depends(database)) -> list[SessionUser]:
+        query = session_query(item, actor, participant, username).where(participant.is_not(None))
+        return [SessionUser(value=value, username=name)
+                for value, name in db.execute(query.distinct().order_by(username, participant))]
+
     @api.get("/{app_id}/sessions")
     def sessions(item: Application = Depends(shared), actor: User = Depends(active), db: Session = Depends(database),
                  q: str = Query("", max_length=100), status: LogStatus | None = None,
                  source: Literal["browser", "sdk"] | None = None,
+                 session_user: str | None = Query(None, pattern=r"^(browser:[1-9][0-9]{0,9}|sdk:default)$"),
                  page: int = Query(1, ge=1, le=1000000)) -> SessionPage:
-        log = RealtimeSession
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
-        query = select(log, ApiKey.name, state).outerjoin(
+        query = session_query(item, actor, log, ApiKey.name, state, username).outerjoin(
             ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id))
-        query = query.where(log.app_id == item.id, log.user_id == item.owner_id)
+        if session_user:
+            query = query.where(participant == session_user)
         if source:
             query = query.where(log.source == source)
         if status:
@@ -633,17 +663,14 @@ def router(database, current, cfg):
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()
-        visible_actors = {row.browser_user_id or row.user_id for row, _, _ in rows if row.source == "browser"}
-        usernames = dict(db.execute(select(User.id, User.username)
-                                    .where(User.id.in_(visible_actors), User.issuer == actor.issuer)).all())
         stamp = now()
         return SessionPage(total=total, items=[
             SessionLog(id=row.id, app_version=row.app_version, source=row.source, key_name=name,
-                       user_username=usernames.get(row.browser_user_id or row.user_id) if row.source == "browser" else sdk_display_user(row),
+                       user_username=display_name,
                        started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
                        status=label, duration_seconds=max(0, int(((row.ended_at or stamp)
                                                                  - row.started_at).total_seconds())))
-            for row, name, label in rows
+            for row, name, label, display_name in rows
         ])
 
     @api.get("/{app_id}/keys")

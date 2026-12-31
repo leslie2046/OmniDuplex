@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · 首页与会话筛选 · 交互原型</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <link rel="stylesheet" href="session-readability-review.css">
+  <script src="ui/icons.js" defer></script>
+  <script src="ui/components.js" defer></script>
+  <script src="dashboard-log-filter-review.js" defer></script>
+  <link rel="stylesheet" href="dashboard-log-filter-review.css">
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <a class="navlink" data-view="dashboard" href="?view=dashboard"><i data-icon="ChartNoAxesCombined"></i>仪表盘</a>
+  <span class="navlink" aria-disabled="true"><i data-icon="Mic"></i>Playground</span>
+  <a class="navlink" data-view="logs" href="?view=logs"><i data-icon="Blocks"></i>应用</a>
+  <span class="navlink" aria-disabled="true"><i data-icon="Mcp"></i>MCP</span>
+  <small data-admin>推理管理</small>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Workflow"></i>推理服务</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Cloud"></i>模型供应商</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="ShieldAlert"></i>告警中心</span>
+  <small data-admin>系统管理</small>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Users"></i>用户管理</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="ScrollText"></i>审计日志</span>
+  <span class="navlink" data-admin aria-disabled="true"><i data-icon="Settings2"></i>系统设置</span>
+</aside>
+<button class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" id="navigation" class="ghost icon-button" aria-label="展开或收起导航" aria-controls="sidebar" aria-expanded="false" data-icon="PanelLeft"></button><small id="group"></small><i data-icon="ChevronRight"></i><strong id="crumb"></strong></div>
+  <div class="row"><button type="button" id="theme" class="ghost icon-button" aria-label="切换主题" data-icon="Moon"></button><span class="topBell" data-icon="Bell"></span><span class="sep"></span>
+    <button type="button" class="ghost" id="preview" aria-label="切换原型身份和状态" aria-haspopup="dialog">
+      <span class="avatar" data-icon="UserRound"></span><span class="userInfo" id="who"></span><i data-icon="ChevronDown"></i>
+    </button></div>
+</header>
+<main>
+  <div class="scene" id="home">
+    <div class="between"><h1>仪表盘</h1><div class="row"><span class="btn"><i data-icon="Plus"></i>创建应用</span><span class="btn primary"><i data-icon="Mic"></i>在线调试</span></div></div>
+    <div class="between"><h2>会话与用量</h2><div class="row">
+      <span class="btn">全部应用<i data-icon="ChevronDown"></i></span><span class="btn">今天<i data-icon="ChevronDown"></i></span>
+      <span class="text">重置</span><div class="row"><button class="refresh"><i data-icon="RotateCcw"></i>刷新</button><span class="btn">30 秒<i data-icon="ChevronDown"></i></span></div>
+    </div></div>
+    <div class="between"><small>对比区间 2026-12-30 至 2026-12-30 16:30</small><small>最近更新 16:30:00</small></div>
+    <div class="top-metrics">
+      <section class="metric"><small>会话数</small><strong data-stat="sessions">8</strong><div class="counts"><small>进行中 <b class="teal">0</b></small><small>已完成 <b class="blue" data-stat="sessions">8</b></small></div></section>
+      <section class="metric"><small>对话轮数</small><strong><span data-stat="turns">36</span> <small>轮</small></strong></section>
+      <section class="metric token-metric"><small>Token 用量</small><dl><div><dd data-stat="tokens">8.6K</dd><dt>总量</dt></div><div><dd data-stat="input">6.2K</dd><dt>输入</dt></div><div><dd data-stat="output">2.4K</dd><dt>输出</dt></div><div><dd>—</dd><dt>音频</dt></div></dl></section>
+      <section class="metric pie-metric"><small>用量分布</small><div class="pie-body"><div id="usage-pie" class="usage-pie" data-mix="75" role="img" aria-label="浏览器 75%，SDK 25%"></div><ul id="pie-legend" aria-label="按接入方式统计的会话占比"><li><span class="dot">浏览器</span> 75%</li><li><span class="dot blue">SDK</span> 25%</li></ul><small id="pie-empty" hidden>暂无用量数据</small></div></section>
+    </div>
+    <div class="secondary-metrics dashboard-secondary">
+      <section class="metric"><small>通话时长</small><strong><span data-stat="duration">12</span> <small>分钟</small></strong></section>
+      <section class="metric"><small>平均首音延迟</small><strong><span data-stat="ttfa">420</span> <small>ms</small></strong></section>
+      <section class="metric"><small>连接成功率</small><strong><span data-stat="success">100</span> <small>%</small></strong></section>
+      <section class="metric"><small>活跃用户数</small><strong><span data-stat="users">4</span> <small>人</small></strong></section>
+    </div>
+    <div class="trend-grid" id="dashboard-trends"></div>
+  </div>
+  <section class="scene" id="app" hidden>
+    <div class="between">
+      <div class="ident"><i class="ic" data-icon="Blocks"></i><div class="stack tight">
+        <div class="row"><strong>纯本地级联</strong><i data-icon="ChevronDown"></i><span class="dot">已启用</span></div>
+        <small>App ID <code>app_demo_local</code>　<span>推理模式 全级联</span>　<span>版本 v6</span></small>
+      </div></div>
+      <div class="row"><span class="btn"><i data-icon="SlidersHorizontal"></i>管理</span><span class="btn primary"><i data-icon="Mic"></i>在线调试</span></div>
+    </div>
+    <nav class="tabs" aria-label="应用详情"><a>快速接入</a><a>模型配置</a><a>会话配置</a><a>工具</a><a>API 密钥</a><a>监测</a><a class="on" aria-current="page">日志</a></nav>
+  </section>
+  <section class="scene" id="records">
+    <div class="between"><h2 id="heading">会话记录</h2><button id="reload" class="refresh" hidden><i data-icon="RotateCcw"></i>刷新</button>
+      <label class="search"><i data-icon="Search"></i><input type="search" id="query" maxlength="100"></label>
+    </div>
+    <div class="bar" id="filters" hidden>
+      <select id="status" aria-label="会话状态"><option value="">全部状态</option><option>未结束</option><option>已结束</option><option>失败</option></select>
+      <div id="picker">
+        <button id="actor" aria-haspopup="listbox" aria-expanded="false" aria-controls="people"><span>全部用户</span><i data-icon="ChevronDown"></i></button>
+        <div id="people" role="listbox" aria-label="按用户筛选" hidden></div>
+      </div>
+      <button class="text" id="reset" hidden>重置</button>
+    </div>
+    <div id="output" aria-live="polite"></div>
+  </section>
+</main>
+<dialog aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

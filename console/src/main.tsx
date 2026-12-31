@@ -56,7 +56,7 @@ function App() {
   const apps=page==='apps'
   const guide=page==='guide'
   const play=page==='playground'
-  const dashboard=page==='dashboard'
+  const dashboard=route==='/'||page==='dashboard'
   const sessionDetail=page==='sessions'&&Boolean(appId)
   const services=page==='services'
   const providers=page==='providers'

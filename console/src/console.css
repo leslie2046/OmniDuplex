@@ -49,6 +49,7 @@ header,footer,.title,.signal>div { justify-content:space-between }
 .panel,.userDetail,.narrow article { display:grid;gap:var(--od-gap);grid-template-columns:minmax(0,1fr) }
 .filters:not(.directory-filters) .ant-input-affix-wrapper { width:min(100%,320px) }
 .filters:not(.directory-filters) .ant-select { min-width:120px }
+.filters .sessionUserFilter { width:min(100%,22ch) }
 .directory { gap:var(--od-space-4) }
 .directory-filters .ant-input-affix-wrapper { width:min(100%,264px) }
 .directory-filters .ant-select { min-width:calc(var(--od-control) * 2.6) }

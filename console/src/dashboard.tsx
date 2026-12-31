@@ -1,5 +1,5 @@
 import {correlationLabel} from './correlation-id'
-import {useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table,drawerRow} from './ui'
 import {request,type Session} from './client'
@@ -34,6 +34,12 @@ export default function DashboardPanel({session}:{session:Session}){
   const [end,setEnd]=useState(relativeConsoleDate(zone))
   const [page,setPage]=useState(1)
   const [q,setQuery]=useState('')
+  const [term,setTerm]=useState('')
+  useEffect(()=>{
+    if(q.trim()===term)return
+    const timer=setTimeout(()=>{setTerm(q.trim());setPage(1)},200)
+    return ()=>clearTimeout(timer)
+  },[q,term])
   const [opened,setOpened]=useState<Row>()
   const trigger=useRef<HTMLElement|null>(null)
   const refreshKey=`od-dashboard-refresh:${session.user.id}`
@@ -42,17 +48,21 @@ export default function DashboardPanel({session}:{session:Session}){
   const lower=period==='custom'?start:relativeConsoleDate(zone,Number(period)-1)
   const upper=period==='custom'?end:today
   const valid=Boolean(lower&&upper&&lower<=upper&&upper<=today&&Date.parse(upper)-Date.parse(lower)<=30*86400000)
-  const params=new URLSearchParams({start:lower,end:upper,page:String(page)})
+  const params=new URLSearchParams({start:lower,end:upper})
   if(app)params.set('app_id',app)
-  if(q.trim())params.set('q',q.trim())
-  const query=useQuery({queryKey:['dashboard',session.user.id,session.user.role,zone,params.toString()],
-    queryFn:()=>request<Dashboard>('/api/me/dashboard?'+params),enabled:valid,
+  const scope=[session.user.id,session.user.role,zone,params.toString()] as const
+  params.set('page',String(page))
+  if(term)params.set('q',term)
+  const query=useQuery<Dashboard>({queryKey:['dashboard',...scope,page,term],
+    // A records-only change must not unmount the charts or focused search box.
+    placeholderData:(previous,last)=>scope.every((key,i)=>key===last?.queryKey[i+1])?previous:undefined,
+    queryFn:({signal})=>request<Dashboard>('/api/me/dashboard?'+params,undefined,undefined,undefined,signal),enabled:valid,
     refetchInterval:interval>0?interval*1000:false,refetchOnWindowFocus:false,refetchOnReconnect:false})
   const data=query.data
   const comparison=valid?data?.comparison:null
   const detail=opened&&(data?.rows.find(row=>row.id===opened.id)??opened)
   const platformHistory=data?.session_history_scope==='issuer'
-  const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('')}
+  const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('');setTerm('')}
   const open=(row:Row,element:HTMLElement)=>{trigger.current=element;setOpened(row)}
   const rowAction=(row:Row)=>drawerRow(element=>open(row,element))
   const action=(row:Row)=><Button type="link" aria-haspopup="dialog" icon={<Icon name="ChevronRight" size={16}/>} onClick={event=>open(row,event.currentTarget)}>详情</Button>
@@ -78,8 +88,13 @@ export default function DashboardPanel({session}:{session:Session}){
       {!Array.isArray(data.platform_apps)?<Alert type="warning" message="当前 Console API 版本不支持平台汇总，请同步更新 Console API 和 Web。"/>:<>
         <UsageMetrics key={`${app}:${zone}:${lower}:${upper}`} data={data} zone={zone} comparison={comparison}/>
       </>}
-      <section className="panel dashboardRecords" aria-labelledby="dashboard-records-title"><div className="title"><h2 id="dashboard-records-title">{platformHistory||admin?'会话记录':'我的应用会话'}</h2><div className="filters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索会话 ID 或应用"
-        aria-label="搜索会话 ID 或应用" value={q} maxLength={100} onChange={event=>{setQuery(event.target.value);setPage(1)}}/></div></div>
+      <section className="panel dashboardRecords" aria-labelledby="dashboard-records-title"
+        data-searching={Boolean(q.trim()||term||query.isPlaceholderData)} aria-busy={query.isPlaceholderData}>
+        <div className="title">
+          <h2 id="dashboard-records-title">{platformHistory||admin?'会话记录':'我的应用会话'}</h2>
+          <div className="filters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索会话 ID 或应用"
+            aria-label="搜索会话 ID 或应用" value={q} maxLength={100} onChange={event=>setQuery(event.target.value)}/></div>
+        </div>
         {!platformHistory&&<Notice>当前 Console API 版本未提供平台会话记录，请同步更新 Console API 和 Web。</Notice>}
         {!data.rows.length?<Empty description="没有匹配的会话"/>:<>
           <div className="wide"><Table<Row> flat rowKey="id" dataSource={data.rows} onRow={rowAction} pagination={false} columns={[
