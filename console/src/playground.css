@@ -162,15 +162,29 @@
 .pgPlaybackPresets [data-selected=true] { background:var(--od-selected);color:var(--od-link);font-weight:600 }
 .pgClientDuck { border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }
 .turnDrawerMeta { flex-wrap:wrap }
-.turnDrawerMeta small,.turnStats dt,.turnStats small,.turnInfo { color:var(--od-muted);font-size:var(--od-caption) }
+.turnDrawerMeta small,.turnStats dt,.turnMetricHelp small,.turnInputId { color:var(--od-muted);font-size:var(--od-caption) }
 .turnDrawerMeta .turnStatus { color:var(--od-success) }
 .turnStats { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;gap:var(--od-space-2);font-variant-numeric:tabular-nums }
 .turnStats div:not(:first-child) { border-left:1px solid var(--od-line);padding-left:var(--od-space-4) }
 .turnStats dd { text-align:start;font-size:calc(var(--od-heading) + var(--od-space-1));font-weight:600;margin:0 }
-.turnStats small { display:inline;font-weight:400 }
-.turnNotice,.turnInfo p { background:var(--od-bg);padding:var(--od-space-3);margin:0;border-radius:var(--od-control-radius);font-size:var(--od-caption) }
+.turnStats dt { display:flex;align-items:center;white-space:nowrap }
+.turnStats dt .ant-btn { color:inherit;min-width:var(--od-compact);width:var(--od-compact);height:var(--od-compact) }
+.turnStats dt .ant-btn:is(:hover,:focus-visible) { color:var(--od-link);background:var(--od-selected) }
+.turnMetricTitle span:last-child { white-space:nowrap }
+.turnMetricHelp { display:grid;gap:var(--od-space-4);padding-top:var(--od-space-2);line-height:1.75 }
+.turnMetricHelp p { margin:0 }
+.turnNotice,.turnInputId { background:var(--od-bg);padding:var(--od-space-3);margin:0;border-radius:var(--od-control-radius);font-size:var(--od-caption) }
 .turnNotice { border-inline-start:var(--od-space-1) solid var(--od-warning) }
-.turnInfo summary { cursor:pointer;line-height:var(--od-hit);font-weight:600;color:var(--od-text) }
+.turnInputId { display:flex;align-items:baseline;gap:var(--od-space-2);min-width:0 }
+.turnInputId span { flex:none }
+.turnInputId code { min-width:0;overflow-wrap:anywhere;user-select:all }
+@media (max-width:720px),(pointer:coarse) {
+  .turnStats dt .ant-btn { width:var(--od-hit);min-width:var(--od-hit);height:var(--od-hit) }
+}
+@media (max-width:380px) {
+  .turnMetricTitle span:first-child { display:none }
+  .turnMetricTitle span:last-child { display:block }
+}
 .turnLegend { display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-1) }
 .turnLegend i { display:inline-block;width:var(--od-space-3);height:var(--od-space-2);margin-left:var(--od-space-1);background:var(--od-success);border-radius:var(--od-focus) }
 .turnLegend i:first-child { opacity:.36 }
