@@ -175,6 +175,46 @@ class ProviderPreconnectTest(IsolatedAsyncioTestCase):
                     finally:
                         await con.shutdown()
 
+    async def test_qwen_audio_platform_switch_retires_bailian_preconnect(self):
+        from websockets.asyncio.client import connect
+
+        model = "qwen-audio-4-tts"
+        route = {"route":"odt_" + "d"*60, "connection_ref":"tts:fixture", "model_id":model}
+        app = NS(state=NS(resolver_cache=None, resolver_http=None, http=None))
+        hosts = ("dashscope.aliyuncs.com", "ws-test.cn-beijing.maas.aliyuncs.com",
+                 "cn-beijing.maas.qianwenaiapi.com")
+        endpoints = [f"wss://{host}/api-ws/v1/inference" for host in hosts]
+        opened, frames = [], []
+        con = SessionConnections()
+        async with serve(fixture("qwen_audio", frames), "127.0.0.1", 0) as server:
+            def loopback(uri, **kwargs):
+                opened.append(uri)
+                self.assertEqual(kwargs["additional_headers"]["Authorization"], "Bearer fixture-key")
+                return connect(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}", **kwargs)
+
+            with (patch.dict(os.environ, {}, clear=True),
+                  patch("omniduplex_native.qianwen_api.AudioConnect", loopback),
+                  patch("omniduplex_native.api_tts.connect", side_effect=AssertionError("Unexpected endpoint"))):
+                try:
+                    for old, new in zip(endpoints, endpoints[1:]):
+                        env = dict(env_for("qwen_audio", model), OMNI_TTS_API_ENDPOINT=old)
+                        selected = settings_from_config(env)
+                        resolver = NS(select=AsyncMock(return_value=(selected, env, [selected[1]])))
+                        result = await con.preconnect("session", lambda: prepare(app, resolver, route, {}, con))
+                        self.assertEqual(result, "ready")
+                        changed = dict(env, OMNI_TTS_API_ENDPOINT=new)
+                        profile, voice, language, instruct, *_ = settings_from_config(changed)
+                        args = (route, profile, voice, language, instruct, changed)
+                        lease = con.begin("session")
+                        await con.take(lease, profile.name, connection_scope(*args),
+                                       speculative_scope=connection_scope(*args, speculative=True))
+                        self.assertFalse(lease.pool)
+                        await con.finish(lease, False)
+                finally:
+                    await con.shutdown()
+        self.assertEqual(opened, endpoints[:2])
+        self.assertEqual(frames, [[], []])
+
     async def test_transport_ttl_and_credential_or_voice_change_discard(self):
         with patch.dict(os.environ,{},clear=True):
             env=env_for("qwen_audio","qwen-audio-3.1-tts-flash")

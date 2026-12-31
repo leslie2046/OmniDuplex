@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import uvicorn
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from omniduplex_native.api_asr import ASRConfig, ApiASRProtocolError
 from omniduplex_native.api_asr_connections import ASRSessionConnections, session_scope
@@ -19,6 +19,7 @@ from omniduplex_native.api_asr_protocol import stream, SUBCOMMIT
 from omniduplex_native.api_asr_routes import asr_descriptor
 from omniduplex_native.api_asr_worker import RemoteASRStream, create_app
 from omniduplex_native.qianwen_asr import Sentences
+from omniduplex_native.qianwen_api import AudioConnect
 
 BASE = "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
 MODEL = "qwen-audio-4-asr-streaming"
@@ -37,9 +38,26 @@ class QianwenASR(IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 ASRConfig("qwen", BASE, MODEL, "key", params)
         for root in (BASE.replace("cn-beijing", "ap-southeast-1"), BASE.replace(".com/", ".com.example/"),
-                     "https://dashscope.aliyuncs.com/compatible-mode/v1"):
+                     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                     "https://ws-test.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+                     "https://ws-test.cn-beijing.maas.aliyuncs.com.example/compatible-mode/v1",
+                     "https://example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                     "https://dashscope.aliyuncs.com:8080/compatible-mode/v1"):
             with self.assertRaises(ValueError):
                 ASRConfig("qwen", root, MODEL, "key")
+
+    async def test_authenticated_upgrade_does_not_follow_redirects(self):
+        requests = []
+        def redirect(connection, request):
+            requests.append(request.path)
+            response = connection.respond(302, "redirect")
+            response.headers["Location"] = "/other"
+            return response
+        async with serve(AsyncMock(), "127.0.0.1", 0, process_request=redirect) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/speech"
+            with self.assertRaises(InvalidStatus):
+                await AudioConnect(url, additional_headers={"Authorization":"Bearer fixture"}, proxy=None)
+        self.assertEqual(requests, ["/speech"])
 
     def test_missing_revised_and_duplicate_sentences(self):
         state = Sentences()
@@ -167,7 +185,7 @@ class QianwenASR(IsolatedAsyncioTestCase):
             await pool.close_session("a")
 
     async def test_private_worker_revalidates_and_rotates_connection(self):
-        keys, tasks, frames = [], [], []
+        keys, tasks, frames, endpoints = [], [], [], []
 
         async def provider(ws):
             keys.append(ws.request.headers["Authorization"])
@@ -190,6 +208,7 @@ class QianwenASR(IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             async with serve(provider, "127.0.0.1", 0) as upstream:
                 def connector(uri, **kw):
+                    endpoints.append(uri)
                     return connect(f"ws://127.0.0.1:{upstream.sockets[0].getsockname()[1]}", **kw)
                 resolver = SimpleNamespace(select=AsyncMock())
                 path = folder + "/worker.sock"
@@ -200,8 +219,11 @@ class QianwenASR(IsolatedAsyncioTestCase):
                     async with asyncio.timeout(5):
                         while not worker.started:
                             await asyncio.sleep(.01)
-                    for key in ("first", "first", "rotated"):
-                        resolver.select.return_value = ASRConfig("qwen", BASE, MODEL, key, PARAMS)
+                    legacy = "dashscope.aliyuncs.com"
+                    workspace = "ws-test.cn-beijing.maas.aliyuncs.com"
+                    for host, key in ((legacy,"first"), (legacy,"first"), (legacy,"rotated"), (workspace,"rotated")):
+                        root = f"https://{host}/compatible-mode/v1"
+                        resolver.select.return_value = ASRConfig("qwen", root, MODEL, key, PARAMS)
                         partial = asyncio.Queue()
                         remote = RemoteASRStream(ROUTE, partial.put_nowait, session_id="session", socket_path=path)
                         async with asyncio.timeout(3):
@@ -212,7 +234,8 @@ class QianwenASR(IsolatedAsyncioTestCase):
                 finally:
                     worker.should_exit = True
                     await running
-        self.assertEqual(resolver.select.await_count, 3)
-        self.assertEqual(keys, ["Bearer first", "Bearer rotated"])
-        self.assertEqual(len(set(tasks)), 3)
-        self.assertEqual(frames, [bytes(640), bytes(2)] * 3)
+        self.assertEqual(resolver.select.await_count, 4)
+        self.assertEqual(endpoints, [f"wss://{host}/api-ws/v1/inference" for host in (legacy, legacy, workspace)])
+        self.assertEqual(keys, ["Bearer first", "Bearer rotated", "Bearer rotated"])
+        self.assertEqual(len(set(tasks)), 4)
+        self.assertEqual(frames, [bytes(640), bytes(2)] * 4)

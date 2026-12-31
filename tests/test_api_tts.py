@@ -200,6 +200,15 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(frame["payload"]["text"]["text"]).decode(), "第一句。第二句。")
 
     async def test_qianwen_v4_incremental_sentence_first_pcm_and_tail(self):
+        await self._audio4_incremental("cn-beijing.maas.qianwenaiapi.com")
+
+    async def test_bailian_v4_incremental_sentence_first_pcm_and_tail(self):
+        await self._audio4_incremental("ws-example.cn-beijing.maas.aliyuncs.com")
+
+    async def test_dashscope_legacy_v4_incremental_sentence_first_pcm_and_tail(self):
+        await self._audio4_incremental("dashscope.aliyuncs.com")
+
+    async def _audio4_incremental(self, host):
         chunks, connections, tasks = [], [], []
         first = asyncio.Event()
 
@@ -234,7 +243,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         async with serve(provider, "127.0.0.1", 0) as server:
             tts = await self.start_worker(
                 OMNI_TTS_API_PROVIDER="qwen_audio", OMNI_TTS_API_MODEL="qwen-audio-4-tts",
-                OMNI_TTS_API_ENDPOINT="wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference",
+                OMNI_TTS_API_ENDPOINT=f"wss://{host}/api-ws/v1/inference",
                 OMNI_TTS_API_KEY="fixture", OMNI_TTS_API_VOICE="longanhuan_v4",
                 OMNI_TTS_API_PARAMETERS='{"language":"zh-sh","instructions":"自然播报","volume":0,"rate":1.15}',
                 endpoint=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")

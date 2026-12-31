@@ -64,7 +64,10 @@ class ModelContractTests(unittest.IsolatedAsyncioTestCase):
             (asr, ("parameter_rules", 1, "max"), 6001),
             (asr, ("parameter_rules", 0, "name"), "vad_model"),
             (asr, ("model_properties", "adapter"), "volcengine_realtime"),
-            (tts, ("platform",), "other"),
+            (asr, ("platforms",), ["bailian_beijing", "unknown"]),
+            (tts, ("platforms",), []),
+            (tts, ("platforms",), ["bailian_beijing", "bailian_beijing"]),
+            (tts, ("platforms",), "other"),
             (tts, ("streaming_input",), False),
             (tts, ("voice_sync",), True),
             (tts, ("default_voice",), "other"),
@@ -88,16 +91,25 @@ class ModelContractTests(unittest.IsolatedAsyncioTestCase):
         from omniduplex_native.api_tts import settings_from_config
         env = {"OMNI_TTS_API_PROVIDER":"qwen_audio", "OMNI_TTS_API_MODEL":"qwen-audio-4-tts",
                "OMNI_TTS_API_KEY":"fixture"}
-        for endpoint in ("", "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
-                         "wss://cn-beijing.maas.qianwenaiapi.com.example/api-ws/v1/inference"):
+        for endpoint in ("", "wss://dashscope-intl.aliyuncs.com/api-ws/v1/inference",
+                         "wss://cn-beijing.maas.qianwenaiapi.com.example/api-ws/v1/inference",
+                         "wss://ws-test.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference",
+                         "wss://ws-test.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference?query",
+                         "wss://dashscope.aliyuncs.com/api-ws/v1/other",
+                         "wss://user@dashscope.aliyuncs.com/api-ws/v1/inference"):
             with self.assertRaises(ValueError):
                 settings_from_config(dict(env, OMNI_TTS_API_ENDPOINT=endpoint))
-        for prefix in ("", "cn-beijing."):
-            env["OMNI_TTS_API_ENDPOINT"] = f"wss://{prefix}maas.qianwenaiapi.com/api-ws/v1/inference"
+        with self.assertRaises(ValueError):
+            settings_from_config(env)
+        for host in ("maas.qianwenaiapi.com", "cn-beijing.maas.qianwenaiapi.com",
+                     "dashscope.aliyuncs.com", "ws-test.cn-beijing.maas.aliyuncs.com",
+                     "llm-test.cn-beijing.maas.aliyuncs.com"):
+            env["OMNI_TTS_API_ENDPOINT"] = f"wss://{host}/api-ws/v1/inference"
             prompt = "字"*49 + "ab"
             params = {"language":"no", "instructions":prompt}
             profile, voice, language, instruction, mode, _ = settings_from_config(
                 dict(env, OMNI_TTS_API_PARAMETERS=json.dumps(params)))
+            self.assertEqual(profile.endpoint, env["OMNI_TTS_API_ENDPOINT"])
             self.assertEqual((voice, language, instruction, mode), ("longanhuan_v4", "no", prompt, "delta"))
             self.assertTrue(profile.streaming_input and profile.streaming_output and profile.session_reuse)
             with self.assertRaises(ValueError):

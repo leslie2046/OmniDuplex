@@ -1,7 +1,7 @@
 model: qwen-audio-4-tts
 model_type: tts
 adapter: qwen_audio
-platform: qianwen_beijing
+platforms: [qianwen_beijing, bailian_beijing, dashscope_beijing_legacy]
 console_enabled: true
 streaming_input: true
 streaming_output: true

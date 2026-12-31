@@ -27,6 +27,7 @@ plugins = Path(__file__).resolve().parents[3] / "plugins"
 if plugins.is_dir():
     sys.path.append(str(plugins))
 from omniduplex_native.api_tts import settings_from_config
+from omniduplex_native.qianwen_api import audio_endpoint
 from omniduplex_native.api_tts_profile import (parameter_rules, provider_catalog, resolve_parameters, voice_profile,
     catalog_model, listed_tts_model, preset_tts_models, tts_presets, voice_catalog_capabilities)
 
@@ -358,6 +359,8 @@ def _upstream_env(cfg, m, p, adapter, default_voice, *, checked_key=None, observ
     host = urlsplit(p.base_url).hostname
     if adapter == "vllm":
         env["OMNI_TTS_API_BASE_URL"] = p.base_url
+    elif platforms := voice_profile(adapter, m.model_id).get("platforms"):
+        env["OMNI_TTS_API_ENDPOINT"] = audio_endpoint(p.base_url, platforms)
     elif p.preset_id == "qwen":
         endpoint = urlsplit(provider_catalog()[adapter]["endpoint"])
         env["OMNI_TTS_API_ENDPOINT"] = "wss://" + host + endpoint.path

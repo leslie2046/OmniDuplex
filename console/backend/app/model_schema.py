@@ -103,6 +103,7 @@ class Preset(BaseModel):
     model: str
     label: Localized
     model_type: Literal["llm", "speech2text"]
+    platforms: list[str] | None = None
     aliases: list[str] = Field(default_factory=list)
     features: list[str] = Field(min_length=1)
     model_properties: Properties
@@ -111,6 +112,8 @@ class Preset(BaseModel):
 
 
 def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -> ModelProfile:
+    if entry.platforms is not None and entry.model_properties.adapter != "qianwen_streaming":
+        raise ValueError("Unexpected Audio platforms")
     if (entry.model_type == "llm") != (entry.model_properties.mode == "chat"):
         raise ValueError("model type does not match mode")
     if entry.model_properties.adapter and (entry.model_type != "speech2text" or entry.model_properties.asr_mode != "streaming"):

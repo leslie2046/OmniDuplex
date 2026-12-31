@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 import ipaddress
 import re
 
-from .asr_parameters import BEIJING_ENDPOINTS, streaming_adapter
+from .asr_parameters import streaming_platforms
+from omniduplex_native.qianwen_api import BEIJING_WORKSPACE, DASHSCOPE_ROOT, QIANWEN_ROOTS, audio_endpoint
 
 PRESETS = {
     "siliconflow": ("硅基流动", ("siliconflow", "siliconcloud", "硅基流动"),
@@ -17,9 +18,9 @@ PRESETS = {
     "xinference": ("Xinference", ("xinference",), ()),
     "vllm": ("vLLM", ("vllm",), ()),
     "qwen": ("千问", ("qwen", "千问", "通义千问", "dashscope", "阿里云百炼"),
-             ("https://dashscope.aliyuncs.com/compatible-mode/v1",
+             (DASHSCOPE_ROOT,
               "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-              *BEIJING_ENDPOINTS)),
+              *QIANWEN_ROOTS)),
     "minimax": ("MiniMax", ("minimax",),
                 ("https://api.minimaxi.com/v1", "https://api.minimax.io/v1",
                  "https://api.minimaxi.com/anthropic", "https://api.minimax.io/anthropic")),
@@ -38,8 +39,8 @@ def preset_id(name):
 def qwen_catalog_root(root):
     # The official DashScope catalog uses the workspace-specific regional host
     # (or the US regional host). Keep credentials on the configured origin.
-    if re.fullmatch(
-        r"https://ws-[a-z0-9-]{1,60}\.(?:cn-beijing|ap-southeast-1|cn-hongkong|ap-northeast-1|eu-central-1)"
+    if BEIJING_WORKSPACE.fullmatch(root) or re.fullmatch(
+        r"https://ws-[a-z0-9-]{1,60}\.(?:ap-southeast-1|cn-hongkong|ap-northeast-1|eu-central-1)"
         r"\.maas\.aliyuncs\.com/compatible-mode/v1", root
     ) or root == "https://dashscope-us.aliyuncs.com/compatible-mode/v1":
         return root.removesuffix("/compatible-mode/v1")
@@ -75,15 +76,17 @@ def valid_root(preset, root):
 
 
 def compatible_origin(preset, root, kind, model_id):
-    if preset != "qwen" or root in BEIJING_ENDPOINTS:
+    if preset != "qwen":
         return True
     if kind == "asr":
-        return streaming_adapter(model_id) != "qianwen_streaming"
-    if kind == "tts":
+        platforms = streaming_platforms(model_id)
+    elif kind == "tts":
         from omniduplex_native.api_tts_profile import catalog_model
         match = catalog_model(preset, model_id)
-        return not match or match[1].get("platform") != "qianwen_beijing"
-    return True
+        platforms = match and match[1].get("platforms")
+    else:
+        return True
+    return not platforms or audio_endpoint(root, platforms) is not None
 
 
 def configured(provider, model=None):

@@ -378,7 +378,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
     ("minimax", "MiniMax", "https://api.minimax.io/v1", "speech-2.8-hd",
      {"speech-2.8-hd", "speech-2.8-turbo"}),
     ("qwen", "千问", "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen-audio-3.1-tts-flash",
-     {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus", "qwen3-tts-flash-realtime"}),
+     {"qwen-audio-4-tts", "qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus", "qwen3-tts-flash-realtime"}),
 ])
 def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base_url, model_id, expected_models):
     import httpx
@@ -386,10 +386,7 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base
     cfg = settings(setup, "ws://localhost:8030/v1/realtime")
     admin, member = signin(cfg, "owner"), signin(cfg, "member")
     assert change(admin, profile(member), "approve").is_success
-    # Before configuration all platforms are previewable. A saved Alibaba
-    # Cloud workspace cannot use Qianwen AI Platform credentials or endpoints.
-    preview = expected_models | ({"qwen-audio-4-tts"} if preset == "qwen" else set())
-    assert set(admin.get(PROVIDER_ROOT).json()["tts_presets"][preset]) == preview
+    assert set(admin.get(PROVIDER_ROOT).json()["tts_presets"][preset]) == expected_models
     spec = {"name": name, "base_url": base_url, "api_key": "fixture-key"}
     created = admin.post(PROVIDER_ROOT, json=spec)
     assert created.is_success, created.text

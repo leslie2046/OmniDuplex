@@ -443,11 +443,21 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 <a id="qianwen-audio-4"></a>
 
-**千问 AI 平台 Audio 4** 的两个模型仅接入[北京地域](https://platform.qianwenai.com/docs/developer-guides/getting-started/regions)。管理员在「模型供应商 → 千问 → 连接配置」将服务器 URL 设为 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`，填写同地域的千问 AI 平台 API Key。也支持已有北京别名 `https://maas.qianwenaiapi.com/compatible-mode/v1`。语音请求使用所配置主机的 `wss` 协议和 `/api-ws/v1/inference` 路径。
+**千问 Audio 4 连接配置**
 
-同一千问预置共享连接。切换域名前核对既有应用和模型权限，清除模型专属密钥并重新填写供应商凭据。现有地址和密钥不会自动迁移。保存后在预置模型中启用 [流式 ASR](API_ASR.md#千问-ai-平台-audio-4-流式识别) 和 [TTS](API_TTS.md#千问-ai-平台-audio-4)，在「应用 → 模型配置」分别选择、设置参数并保存，新会话生效。
+在「模型供应商 → 千问 → 连接配置」填写北京地域的服务器 URL 和同一平台、同一地域的 API Key。千问预置共用一条连接。已有下列地址的用户升级 Console API 和 Native 后可保留原配置。
 
-Audio 4 的 ASR 声明使用 `qwen/qwen-audio-4-asr-streaming.yaml`，TTS 使用 `qwen/tts/qwen-audio-4-tts.yaml`。TTS 继承 `tts_providers.yaml` 中的适配器公共规则，Console 和 Worker 校验声明的传输能力、音色和参数。
+| 平台 | 服务器 URL |
+| --- | --- |
+| [千问 AI 平台](https://platform.qianwenai.com/docs/developer-guides/getting-started/regions) | `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` 或 `https://maas.qianwenaiapi.com/compatible-mode/v1` |
+| [阿里云百炼](https://help.aliyun.com/zh/model-studio/regions)北京业务空间 | `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，将 `{WorkspaceId}` 换成实际的 [业务空间 ID](https://help.aliyun.com/zh/model-studio/obtain-the-app-id-and-workspace-id)（`llm-…` 或 `ws-…`） |
+| 百炼旧版通用域名 | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+
+语音请求只发往所配置主机的 `wss://<主机>/api-ws/v1/inference`，不跟随重定向或自动更换域名。百炼将旧域名用于存量业务兼容，并说明自 2026 年 9 月 30 日起不再支持新特性。OmniDuplex 可按旧地址直连，模型是否可用仍取决于该接入点和账号授权。新配置优先使用业务空间专属域名。切换前须核对其他模型的依赖、清除模型专属密钥并重新填写供应商凭据。
+
+从「预置 ASR 模型」启用 [流式 ASR](API_ASR.md#千问-audio-4-流式识别)，从「预置 TTS 模型」启用 [TTS](API_TTS.md#千问-audio-4)。这两个入口独立于「批量添加」返回的模型列表。然后在「应用 → 模型配置」选择、编辑并保存，新会话生效。
+
+ASR 和 TTS 分别由 `qwen/qwen-audio-4-asr-streaming.yaml` 和 `qwen/tts/qwen-audio-4-tts.yaml` 声明。`platforms` 限制可用接入点，Console 和 Worker 使用同一校验规则。TTS 继承 `tts_providers.yaml` 中的适配器公共规则。
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，千问、硅基流动、vLLM 和 Xinference 也有 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
 

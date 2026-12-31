@@ -31,13 +31,15 @@ def load_provider_catalog(root):
         spec = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(spec, dict) or not isinstance(spec.get("adapter"), str):
             raise ValueError("Missing TTS adapter")
+        from .qianwen_api import validate_platforms
+        validate_platforms(spec.get("platforms"))
         adapter = spec["adapter"]
         model = spec.get("model")
         entry = catalog.get(adapter)
         if (not entry or entry.get("preset_id") != path.parent.parent.name
                 or model != path.stem or spec.get("model_type") != "tts"
                 or model in entry["models"] or adapter != "qwen_audio"
-                or spec.get("platform") != "qianwen_beijing"
+                or "platform" in spec
                 or spec.get("voice_sync") is not False or spec.get("system_catalog") is not True
                 or spec.get("voice_sources") != ["system", "manual"] or spec.get("voice_source") != "system"):
             raise ValueError("Invalid TTS model declaration")
