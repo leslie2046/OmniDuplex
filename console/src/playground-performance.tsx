@@ -1,6 +1,6 @@
 import {StageIODetail,ToolIODetail} from './stage-io'
 import {Fragment,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
-import {Button,Icon} from './ui'
+import {Button,Dialog,Icon} from './ui'
 import { responseStages,TraceId } from './performance'
 import {axisTicks,clippedInterval,formatWaterfallTime,fullWindow,inWindow,observedEnd,position,segmentWindow,type TimeWindow} from './waterfall-viewport'
 import type {LiveTrace,Turn} from './playground-turns'
@@ -26,18 +26,20 @@ type Row = {
 }
 type Group = { id:string; label: string; rows: Row[] }
 type Timing = {input?: InputTiming; packet?: PacketTiming; typed: boolean;gateway?:{ttft_ms:number|null;ttfa_ms:number|null}}
+type LatencyMetric='TTFT'|'TTFA'|'E2E-TTFT'|'E2E-TTFA'
+type LatencyRow=Row & {label:LatencyMetric}
 
 function latencyRows({input,packet,typed,gateway}:Timing) {
   const speech = typed ? input?.startedAt : input?.speechEndAt
   const origin = speech ?? input?.startedAt
-  const add = (name:string,start:number|undefined,end:number|undefined,estimate=false):Row => {
+  const add = (name:LatencyMetric,start:number|undefined,end:number|undefined,estimate=false):LatencyRow => {
     const valid = elapsed(start,end) !== null && elapsed(origin,start) !== null
     return {id:name,label:name,start:valid ? elapsed(origin,start) : null,end:valid ? elapsed(origin,end) : null,estimate}
   }
   // Only translate the bar. The gateway duration is independent of the
   // browser's estimate of when the final transcript arrived.
   const anchor=typed?elapsed(speech,speech):elapsed(speech,input?.startedAt)
-  const authoritative=(label:string,value:number|null|undefined):Row=>{
+  const authoritative=(label:LatencyMetric,value:number|null|undefined):LatencyRow=>{
     const measured=finite(value)?value:null
     const start=measured===null?null:anchor
     return {id:label,label,measured,start,estimatedPosition:!typed,
@@ -65,6 +67,44 @@ export function LatencySummary({input,packet,typed,gateway}:Timing){
 
 type View='all'|'first'|'focus'
 const axisTime=(value:number)=>formatWaterfallTime(value,true)
+
+function latencyDefinition(metric:LatencyMetric,typed:boolean){
+  const client=metric.startsWith('E2E-')
+  const audio=metric.endsWith('TTFA')
+  const name=(client?'端到端':'网关')+(audio?'首音延迟':'首字延迟')
+  const start=client?(typed?'你提交文字':'你说完话'):(typed?'网关收到你提交的文字':'网关收到最终语音转写结果')
+  const end=(client?'客户端':'')+'收到'+(audio?'首个有效的回复音频包':'第一段非空的文字回复')
+  const estimate=client&&!typed?'“≈”表示客户端估算了停说时刻。':''
+  const note=audio?'不含音频播放前的缓冲时间。':client?'':'空白字符和工具调用参数不计入首字。'
+  return {name,meaning:'从'+start+'，到'+end+'的时间。',detail:estimate+note}
+}
+
+function LatencyStats({rows,typed}:{rows:LatencyRow[];typed:boolean}){
+  const [metric,setMetric]=useState<LatencyMetric>()
+  const help=metric&&latencyDefinition(metric,typed)
+  // Until the dialog's opening animation ends, Escape can still reach
+  // its trigger. Keep the surrounding performance drawer open.
+  function onTriggerKey(event:KeyboardEvent<HTMLButtonElement>){
+    if(metric&&event.key==='Escape'){
+      event.stopPropagation()
+      setMetric(undefined)
+    }
+  }
+  return <>
+    <dl className="turnStats">{rows.map(row=><div key={row.id}>
+      <dt>{row.label}<Button type="text" shape="circle" aria-label={row.label+' 指标释义'} aria-haspopup="dialog"
+        icon={<Icon name="CircleAlert" size={16}/>} onKeyDown={onTriggerKey} onClick={()=>setMetric(row.label)}/></dt>
+      <dd>{duration(row,axisTime)}</dd>
+    </div>)}</dl>
+    <Dialog open={!!help} footer={null} closable={{'aria-label':'关闭释义'}} onCancel={()=>setMetric(undefined)}
+      title={<span className="turnMetricTitle">{metric}<span> · </span><span>{help?.name}</span></span>}>
+      {help&&<div className="turnMetricHelp">
+        <p>{help.meaning}</p>
+        {help.detail&&<small>{help.detail}</small>}
+      </div>}
+    </Dialog>
+  </>
+}
 
 function Timeline({groups,firstPacket,zero}:{groups:Group[];firstPacket:number|null;zero:string}){
   const viewport=useRef<HTMLDivElement>(null)
@@ -303,16 +343,10 @@ export function PlaygroundResponse(props:DetailTiming){
       <div className="turnDrawerMeta"><h3>性能瀑布图</h3>
         <small className="turnLegend"><i/>等待首输出 <i/>首输出 <i/>后续处理 {tools.length>0&&<><i/>工具</>}</small>
       </div>
-      {latency.some(r=>lengthOf(r)!==null)&&<dl className="turnStats">{latency.map(r=><div key={r.id}>
-        <dt>{r.label}</dt><dd>{duration(r,axisTime)}
-          </dd></div>)}</dl>}
+      {latency.some(r=>lengthOf(r)!==null)&&<LatencyStats rows={latency} typed={typed}/>}
       <Timeline groups={groups} firstPacket={firstPacket} zero={zero}/>
       {(unplaced||latency.some(r=>r.measured!=null&&r.start===null))&&<small>无法对齐的阶段仅显示耗时。</small>}
     </section>
-    <details className="turnInfo"><summary>关联与计时说明</summary>
-      {turn?.input.inputId&&<p>输入 ID <code>{turn.input.inputId}</code></p>}
-      <p>{typed?'TTFT / TTFA 从网关收到本次文字提交起算。':'语音 TTFT / TTFA 从网关收到 ASR 最终转写起算，E2E 仍按客户端原有估算。'}
-        跨请求位置为估算值。≈ 为估算，≥ 为已观测下限。首包取本轮最早的有效文字和音频，排除工具参数与空白字符。工具按实际调用单独记录，重叠时间不累加。</p>
-    </details>
+    {turn?.input.inputId&&<p className="turnInputId"><span>输入 ID</span><code>{turn.input.inputId}</code></p>}
   </>
 }
