@@ -178,10 +178,11 @@ if __name__ == "__main__":
     parser.add_argument("project")
     parser.add_argument("generation")
     parser.add_argument("--stages", type=int, choices=(5, 6))
+    parser.add_argument("--wait-seconds", type=int, default=WAIT_SECONDS)
     args = parser.parse_args()
     try:
         if args.stages:
-            wait_stage_readiness(args.project, args.generation, args.stages,
+            wait_stage_readiness(args.project, args.generation, args.stages, wait_seconds=args.wait_seconds,
                                  report=lambda msg: print(msg, file=sys.stderr))
         else:
             wait_head(args.project, args.generation)

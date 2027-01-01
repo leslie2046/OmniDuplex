@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
 cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py scripts/prepare_capacity_state.py scripts/wait_head_http.py "$tmp/scripts/"
 mkdir -p "$tmp/plugins/omniduplex_native"
-cp plugins/omniduplex_native/verify_listen_only.py "$tmp/plugins/omniduplex_native/"
+cp plugins/omniduplex_native/remote_asr.py plugins/omniduplex_native/verify_listen_only.py "$tmp/plugins/omniduplex_native/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -19,6 +19,10 @@ if [ "${OMNI_TTS_API_ENABLED:-0}" = 1 ]; then
   services="$services tts-api"
 fi
 case "$*" in
+  "ps -aq --filter label=com.docker.compose.project=omniduplex-stages")
+    if [ "${MOCK_OLD_ROLE:-0}" = 1 ]; then echo old-container; fi ;;
+  "context inspect --format "*) echo unix:///var/run/docker.sock ;;
+  *"io.omniduplex.asr-placement"*) echo old-placement ;;
   *"config --images") echo node-agent-fixture:latest ;;
   *"config --format json")
     case "$*" in
@@ -71,11 +75,11 @@ case "$*" in
   "exec head-id python -c "*"/internal/omniduplex/stage-readiness"*)
     blocked=0
     if [ "${MOCK_STAGE_UNROUTABLE_ONCE:-0}" = 1 ] && [ "$(grep -c '/internal/omniduplex/stage-readiness' "$DOCKER_LOG")" -eq 1 ]; then blocked=1; fi
-    python3 -c 'import json,sys,time
+    python3 -c 'import json,os,sys,time
 bad,blocked=map(int,sys.argv[1:])
 print(json.dumps({"version":1,"sampled_at":time.time(),"warmup_pending":False,
  "stages":[{"stage_id":i,"mode":"coordinator" if i<5 or bad else "local",
-            "attached":1,"routable":0 if blocked and i==5 else 1} for i in range(6)]}))' "${MOCK_UNROUTABLE:-0}" "$blocked" ;;
+            "attached":1,"routable":0 if (blocked and i==5) or (i==0 and os.getenv("MOCK_NO_ASR")) else 1} for i in range(6)]}))' "${MOCK_UNROUTABLE:-0}" "$blocked" ;;
   "exec head-id python -c "*)
     if [ "${MOCK_HEAD_REFUSED_ONCE:-0}" = 1 ] && [ "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 1 ]; then exit 75; fi ;;
   "exec -i head-id python -c "*"/internal/omniduplex/stage-readiness"*) exit "${MOCK_UNROUTABLE:-0}" ;;
@@ -277,3 +281,56 @@ test "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 2
 test "$(grep -c '/internal/omniduplex/stage-readiness' "$DOCKER_LOG")" -eq 1
 ! grep -q '^exec -i head-id python -c ' "$DOCKER_LOG"
 ! grep -F 'python -m omniduplex_native.api_' "$DOCKER_LOG"
+
+# Exercise both hosts with a synthetic pair of WireGuard routes.
+cat > "$tmp/bin/ip" <<'IP'
+#!/bin/sh
+case "$*" in
+  "-j route get 10.96.0.1") echo '[{"dev":"wg0","prefsrc":"10.96.0.2"}]' ;;
+  "-j route get 10.96.0.2") echo '[{"dev":"wg0","prefsrc":"10.96.0.1"}]' ;;
+  "-j -d link show dev wg0") echo '[{"linkinfo":{"info_kind":"wireguard"},"flags":["UP"]}]' ;;
+  *) exit 2 ;;
+esac
+IP
+chmod +x "$tmp/bin/ip"
+cat > "$tmp/.env.pipeline" <<'ENV'
+OMNI_ASR_HEAD_IP=10.96.0.1
+OMNI_ASR_WORKER_IP=10.96.0.2
+ENV
+export OMNI_ASR_ROLE=worker
+: > "$DOCKER_LOG"
+if DOCKER_HOST=tcp://other run cascade start; then exit 1; fi
+if grep -q ' up ' "$DOCKER_LOG"; then exit 1; fi
+run cascade start
+run cascade verify
+run cascade pull
+run cascade logs
+run cascade stop
+grep -F 'remote-asr up -d --no-build --no-recreate --no-deps asr' "$DOCKER_LOG"
+grep -F 'exec -T asr python -m omniduplex_native.remote_asr verify' "$DOCKER_LOG"
+grep -F 'remote-asr down' "$DOCKER_LOG"
+if grep -E ' (webui|head|judge|llm|asr-api)( |$)' "$DOCKER_LOG"; then exit 1; fi
+for command in 'restart asr' 'logs head' 'pull llm' 'api-status' 'upgrade'; do
+  if run cascade $command; then exit 1; fi
+done
+export OMNI_ASR_ROLE=head
+for parallel in 1 0; do
+  : > "$DOCKER_LOG"
+  OMNI_PARALLEL_STAGE_INIT=$parallel run cascade start
+  if grep -E ' up .* asr( |$)' "$DOCKER_LOG"; then exit 1; fi
+  grep -q ' up .* asr-api' "$DOCKER_LOG"
+  grep -q '/internal/omniduplex/stage-readiness' "$DOCKER_LOG"
+  grep -q ' up .* webui' "$DOCKER_LOG"
+done
+: > "$DOCKER_LOG"
+if MOCK_NO_ASR=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade start; then exit 1; fi
+if grep -q ' up .* webui' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+if run cascade restart asr; then exit 1; fi
+if MOCK_OLD_ROLE=1 run cascade start; then exit 1; fi
+if run cascade upgrade; then exit 1; fi
+if grep -Eq ' (down|up|pull)( |$)' "$DOCKER_LOG"; then exit 1; fi
+unset OMNI_ASR_ROLE
+: > "$tmp/.env.pipeline"
+run cascade start
+grep -F 'up -d --no-build --no-recreate head asr judge' "$DOCKER_LOG"

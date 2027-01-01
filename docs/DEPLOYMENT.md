@@ -133,7 +133,7 @@ python3 scripts/console.py deploy
 
 - 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。共享 `cascade` 还启动独立 asr-api、llm-api、tts-api CPU Worker；本地模型容器仍保留。同一 Head 按应用绑定选择对应路径。 [API TTS Stage](API_TTS.md)
 - 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
-- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
+- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。默认使用可信单机部署。全级联可显式启用[跨主机 ASR](#全级联跨主机-asr实验性)。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
 纯本地使用 `cascade_judge_9b`，共享部署使用 `cascade`（其启动脚本自动设置实验级联开关）。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
@@ -162,6 +162,44 @@ sh scripts/pipeline.sh cascade_judge_9b verify
 
 使用原 WebUI 端口；无需改变 Realtime 客户端地址。首次启动时 head 等待远程 Stage 注册，不能等待 head 健康后才启动 Stage。
 
+### 全级联跨主机 ASR（实验性）
+
+仅支持 `sh scripts/pipeline.sh cascade`。A 运行唯一的 Head、Judge、LLM、Talker、Code2Wav、三个 API Worker 和 WebUI。B 只运行 `asr`，加载本地语音识别模型。应用仍按原来的模型绑定接入 A。本地 ASR 不可用时不会自动改用 `asr-api`。共享内存连接的 Talker 和 Code2Wav 留在 A。
+
+**先准备两台受信 Linux GPU 主机。** 使用支持 `!reset` 的 Docker Compose v2（已用 v2.26.1 检查配置）、Python 3、iproute2 和 NVIDIA Container Toolkit。为这两台机器建立专用的双端 WireGuard 隧道，每端的对端 AllowedIPs 限定为对方的 /32。只允许来自该隧道对端的推理流量，防火墙拒绝从其他接口访问隧道地址。原生 ZMQ 通道没有应用层认证和加密，不能直接暴露给公网、普通局域网或多租户网络。除了 Master 端口，B 还要能连接 A 隧道地址上的动态 TCP 端口（握手、数据、协调器）。不得将 Head HTTP 或 API Worker 的本机接口转发给 B。脚本检查隧道路由、源地址和接口类型，密钥、AllowedIPs 和防火墙由部署者核对。
+
+两端检出相同版本，使用[同一次构建的 Native 镜像](#2-构建镜像)，分别运行 `sh scripts/pipeline.sh init` 并编辑各自的 `.env.pipeline`。A 保留原有应用和 API 配置。B 从模板起步，不复制 A 的凭据。B 需要独立的模型缓存，A 仍需模型配置与预处理文件。两端的项目名、部署 YAML、本地 ASR 型号、Stage 0 容量和采样默认值须一致。不要在两端独立变更 ASR 容量。已有单机部署先暂停接入、排空并用原配置执行 `sh scripts/pipeline.sh cascade stop`。
+
+两端填写以下配置，仅角色不同。每个键只保留一行，格式为 `KEY=value`。启动脚本优先读取同名进程环境变量。地址应替换为各自实际的私有 IPv4 隧道地址。
+
+```dotenv
+OMNI_ASR_ROLE=head
+OMNI_ASR_HEAD_IP=10.96.0.1
+OMNI_ASR_WORKER_IP=10.96.0.2
+OMNI_MASTER_PORT=29580
+OMNI_LOCAL_ASR_MODEL=Qwen/Qwen3-ASR-0.6B
+```
+
+B 把 `OMNI_ASR_ROLE` 改为 `worker`，按本机设置 `ASR_GPU_ID`（默认沿用 `GPU_ID`）。两台主机都使用本机 Docker Unix 套接字。在 A 运行 `ip route get 10.96.0.2`，B 运行 `ip route get 10.96.0.1`，核对路由都使用 WireGuard 且源地址正确。两端运行 `sh scripts/pipeline.sh cascade config`，核对 `services` 下仅 B 含 `asr`，仅 A 含 `head` 与 `asr-api`。配置输出可能含凭据，不要上传。容器入口根据角色替换原生命令的 Master 地址和 B 的副本地址，HTTP 仍绑定 `127.0.0.1`。
+
+```sh
+# A 先启动，在另一个终端观察 Head，不要等 A 的 start 返回才启动 B
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade logs head
+
+# B 在 A 等待注册期间启动
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade ps
+sh scripts/pipeline.sh cascade logs asr
+
+# A 的 start 成功后在 B 和 A 分别执行
+sh scripts/pipeline.sh cascade verify
+```
+
+B 的 `start` 只拉起容器，`verify` 核对调度器进程和当前 Head 代次。A 在同一代次的六个阶段都可路由并完成预热后启动 WebUI。经 Gateway 使用绑定本地 ASR 的应用完成两轮语音、打断及下一轮恢复。结合两端 GPU 进程、同一请求的脱敏执行记录和客户端结果核实 B 确实在执行识别。不要直接相减两台主机上的单调时钟读数。
+
+**故障和回退。** 隔离测试时停止 B，等心跳过期后，A 的 `verify` 应失败，本地识别请求不能静默切到其他模型。B 缺席时 A 启动超时，已启动的容器保留供排查。每个 Head 代次只允许一个 ASR 注册，已注册的 B 退出、升级或更改放置时，先暂停接入并排空，依次在 B、A 用原配置运行 `sh scripts/pipeline.sh cascade stop`，再按上述顺序重建。回退单机时保持 B 停止，A 删除三个 `OMNI_ASR_*` 放置参数（仅 `ROLE`、`HEAD_IP`、`WORKER_IP`），确认 A 的模型缓存和显存足够，再执行 `sh scripts/pipeline.sh cascade start` 和 `sh scripts/pipeline.sh cascade verify` 并复测语音。跨机部署暂不支持单独重启 ASR、原地升级、同机一键脚本或通过 Agent 管理远端 Worker。
+
 ### 单独更新 Stage
 
 结束当前对话后，构建/推送镜像（如果修改了后端代码），只更新指定 Stage。例如：
@@ -184,7 +222,7 @@ sh scripts/pipeline.sh cascade_judge_9b stop
 
 可在 .env.pipeline 中设置 OMNI_MASTER_PORT（默认 29580）、OMNI_STAGE_INIT_TIMEOUT（默认 1200 秒）、OMNI_INIT_TIMEOUT（默认 1800 秒）以及 ASR_GPU_ID、JUDGE_GPU_ID、LLM_GPU_ID、TALKER_GPU_ID、CODEC_GPU_ID（缺省沿用 GPU_ID）。当前 YAML 的 devices: "0" 指每个容器中可见的单张 GPU。分容器会增加 CUDA context 等开销，单 L20 上需重新检查显存余量；不能认为单容器配置一定可原样运行。
 
-### 验收标准
+### 单机验收标准
 
 1. head 不启动本地模型进程，五个 headless Stage 正常注册。
 2. 完成语音、文本、多轮、listen_only、工具调用及流式 TTS 基础验证。

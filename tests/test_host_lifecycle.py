@@ -214,6 +214,13 @@ class HostLifecycleTests(unittest.TestCase):
         self.assertEqual(self.invoke("start"),2)
         self.assertEqual(self.commands,[CONSOLE+("check",),PIPE+("ps",),AGENT+("start",),CONSOLE+("start",)])
 
+    def test_remote_asr_does_not_start_or_upgrade_co_located_services(self):
+        for role in ("head", "worker"):
+            (self.root / ".env.pipeline").write_text(f"OMNI_ASR_ROLE={role}\n")
+            self.assertEqual(self.invoke("start"), 2)
+            self.assertEqual(self.invoke("upgrade", "--drained"), 2)
+            self.assertEqual(self.commands, [])
+
     def test_missing_env_and_stopped_upgrade_fail_before_mutation(self):
         self.assertEqual(self.invoke("upgrade","--drained"),2)
         self.assertEqual(self.commands,[])

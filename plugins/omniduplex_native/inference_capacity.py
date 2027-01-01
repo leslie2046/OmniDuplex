@@ -182,6 +182,9 @@ def report_loaded(value, kind):
     """Called only after actual runtime admission/scheduler construction."""
     project, profile = os.getenv('OMNI_CAPACITY_PROJECT'), os.getenv('OMNI_CAPACITY_PROFILE')
     service = os.getenv('OMNI_CAPACITY_SERVICE')
+    if kind == 'stage' and service == 'asr' and os.getenv('OMNI_ASR_ROLE') == 'worker':
+        from omniduplex_native.remote_asr import scheduler_loaded
+        scheduler_loaded()
     if (not project or profile not in NATIVE or not service
             or kind != ('head' if service == 'head' else 'worker' if service in API else 'stage')):
         return
