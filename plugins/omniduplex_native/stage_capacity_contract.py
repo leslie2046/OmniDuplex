@@ -11,7 +11,7 @@ from pathlib import Path
 import secrets
 import threading
 
-from omniduplex_native import inference_capacity as cap, remote_asr
+from omniduplex_native import inference_capacity as cap, remote_stages
 
 REPORT = Path("/run/omniduplex-stage-capacity-contract.json")
 PROFILE = ("cascade_shared", "cascade_judge_9b")
@@ -47,12 +47,12 @@ def deployment_query_response(master):
     budget = getattr(master, "_od_worker_budget", None)
     if budget is not None:
         result[_HEAD_QUERY_FIELD] = budget
-    return remote_asr.advertise(result)
+    return remote_stages.advertise(result)
 
 
 def remember_head_worker_budget(response):
     global _remote_budget
-    remote_asr.check_master(response)
+    remote_stages.check_master(response)
     _remote_budget = (response.get("deployment_id"), response.get(_HEAD_QUERY_FIELD)) if isinstance(response, dict) else None
 
 

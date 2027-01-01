@@ -1,16 +1,17 @@
 # Overlay for scripts/pipeline.sh cascade only. Keep the single-host file unchanged.
 x-placement: &placement
   labels:
-    io.omniduplex.asr-placement: "${OMNI_ASR_ROLE}:${OMNI_ASR_HEAD_IP}:${OMNI_ASR_WORKER_IP}:${OMNI_MASTER_PORT}:${OMNI_LOCAL_ASR_MODEL}"
+    io.omniduplex.native-placement: "${OMNI_NATIVE_ROLE}:${OMNI_NATIVE_HEAD_IP}:${OMNI_NATIVE_WORKER_IP}:${OMNI_MASTER_PORT}:${OMNI_LOCAL_ASR_MODEL}:${OMNI_REMOTE_STAGES}"
 x-native: &native
   <<: *placement
   # Old images without the registration checks must fail before opening sockets.
-  entrypoint: ["python", "-m", "omniduplex_native.remote_asr"]
+  entrypoint: ["python", "-m", "omniduplex_native.remote_stages"]
   environment:
-    OMNI_ASR_ROLE: "${OMNI_ASR_ROLE}"
+    OMNI_NATIVE_ROLE: "${OMNI_NATIVE_ROLE}"
+    OMNI_REMOTE_STAGES: "${OMNI_REMOTE_STAGES}"
     OMNI_MASTER_PORT: "${OMNI_MASTER_PORT}"
-    OMNI_ASR_HEAD_IP: "${OMNI_ASR_HEAD_IP}"
-    OMNI_ASR_WORKER_IP: "${OMNI_ASR_WORKER_IP}"
+    OMNI_NATIVE_HEAD_IP: "${OMNI_NATIVE_HEAD_IP}"
+    OMNI_NATIVE_WORKER_IP: "${OMNI_NATIVE_WORKER_IP}"
 
 services:
   head:
@@ -18,10 +19,12 @@ services:
     profiles: [judged]
   asr:
     <<: *native
-    profiles: [remote-asr]
+    profiles: [local-asr]
     depends_on: !reset {}
   judge: *native
-  llm: *native
+  llm:
+    <<: *native
+    depends_on: !reset {}
   talker: *native
   code2wav: *native
   asr-api: *placement

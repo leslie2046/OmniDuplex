@@ -10,9 +10,9 @@ on:
       - 'deploy/native/node-agent.yaml'
       - 'tests/test_node_agent.py'
       - 'tests/test_host_network.py'
-      - 'tests/test_remote_asr.py'
-      - 'docker-compose.remote-asr.yml'
-      - 'plugins/omniduplex_native/remote_asr.py'
+      - 'tests/test_remote_stages.py'
+      - 'docker-compose.remote-stages.yml'
+      - 'plugins/omniduplex_native/remote_stages.py'
       - 'plugins/omniduplex_native/patch_inference_capacity.py'
       - 'tests/test_stage_capacity_contract.py'
       - 'plugins/omniduplex_native/inference_capacity.py'
@@ -57,7 +57,7 @@ jobs:
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
           python -m unittest discover -s tests -p test_stage_control.py -v
           python -m unittest discover -s tests -p test_wait_head_http.py -v
-          python -m unittest discover -s tests -p test_remote_asr.py -v
+          python -m unittest discover -s tests -p test_remote_stages.py -v
           python -m unittest discover -s tests -p test_build_all.py -v
           python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh

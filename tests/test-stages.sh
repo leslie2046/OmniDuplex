@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
 cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py scripts/prepare_capacity_state.py scripts/wait_head_http.py "$tmp/scripts/"
 mkdir -p "$tmp/plugins/omniduplex_native"
-cp plugins/omniduplex_native/remote_asr.py plugins/omniduplex_native/verify_listen_only.py "$tmp/plugins/omniduplex_native/"
+cp plugins/omniduplex_native/remote_stages.py plugins/omniduplex_native/verify_listen_only.py "$tmp/plugins/omniduplex_native/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -79,7 +79,7 @@ case "$*" in
 bad,blocked=map(int,sys.argv[1:])
 print(json.dumps({"version":1,"sampled_at":time.time(),"warmup_pending":False,
  "stages":[{"stage_id":i,"mode":"coordinator" if i<5 or bad else "local",
-            "attached":1,"routable":0 if (blocked and i==5) or (i==0 and os.getenv("MOCK_NO_ASR")) else 1} for i in range(6)]}))' "${MOCK_UNROUTABLE:-0}" "$blocked" ;;
+            "attached":1,"routable":0 if (blocked and i==5) or (i==0 and os.getenv("MOCK_NO_ASR")) or (i==2 and os.getenv("MOCK_NO_LLM")) else 1} for i in range(6)]}))' "${MOCK_UNROUTABLE:-0}" "$blocked" ;;
   "exec head-id python -c "*)
     if [ "${MOCK_HEAD_REFUSED_ONCE:-0}" = 1 ] && [ "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 1 ]; then exit 75; fi ;;
   "exec -i head-id python -c "*"/internal/omniduplex/stage-readiness"*) exit "${MOCK_UNROUTABLE:-0}" ;;
@@ -306,9 +306,9 @@ run cascade verify
 run cascade pull
 run cascade logs
 run cascade stop
-grep -F 'remote-asr up -d --no-build --no-recreate --no-deps asr' "$DOCKER_LOG"
-grep -F 'exec -T asr python -m omniduplex_native.remote_asr verify' "$DOCKER_LOG"
-grep -F 'remote-asr down' "$DOCKER_LOG"
+grep -F 'local-asr up -d --no-build --no-recreate --no-deps asr' "$DOCKER_LOG"
+grep -F 'exec -T asr python -m omniduplex_native.remote_stages verify asr' "$DOCKER_LOG"
+grep -F 'local-asr down' "$DOCKER_LOG"
 if grep -E ' (webui|head|judge|llm|asr-api)( |$)' "$DOCKER_LOG"; then exit 1; fi
 for command in 'restart asr' 'logs head' 'pull llm' 'api-status' 'upgrade'; do
   if run cascade $command; then exit 1; fi
@@ -331,6 +331,45 @@ if MOCK_OLD_ROLE=1 run cascade start; then exit 1; fi
 if run cascade upgrade; then exit 1; fi
 if grep -Eq ' (down|up|pull)( |$)' "$DOCKER_LOG"; then exit 1; fi
 unset OMNI_ASR_ROLE
+cat > "$tmp/.env.pipeline" <<'ENV'
+OMNI_NATIVE_HEAD_IP=10.96.0.1
+OMNI_NATIVE_WORKER_IP=10.96.0.2
+ENV
+for OMNI_REMOTE_STAGES in llm asr,llm; do
+  export OMNI_REMOTE_STAGES
+  export OMNI_NATIVE_ROLE=worker
+  : > "$DOCKER_LOG"
+  run cascade start
+  run cascade verify
+  run cascade logs llm
+  run cascade pull
+  run cascade stop
+  selected=$(echo "$OMNI_REMOTE_STAGES" | tr ',' ' ')
+  grep -F "up -d --no-build --no-recreate --no-deps $selected" "$DOCKER_LOG"
+  grep -F "pull $selected" "$DOCKER_LOG"
+  for service in $selected; do
+    grep -F "exec -T $service python -m omniduplex_native.remote_stages verify $service" "$DOCKER_LOG"
+  done
+  if grep -E ' (webui|head|judge|llm-api|asr-api)( |$)' "$DOCKER_LOG"; then exit 1; fi
+  if run cascade logs llm-api; then exit 1; fi
+  if [ "$OMNI_REMOTE_STAGES" = llm ] && run cascade pull asr; then exit 1; fi
+  export OMNI_NATIVE_ROLE=head
+  for parallel in 0 1; do
+    : > "$DOCKER_LOG"
+    OMNI_PARALLEL_STAGE_INIT=$parallel run cascade start
+    if grep -E ' up .* llm( |$)' "$DOCKER_LOG"; then exit 1; fi
+    if [ "$OMNI_REMOTE_STAGES" = llm ]; then
+      grep -Eq ' up .* asr( |$)' "$DOCKER_LOG"
+    elif grep -Eq ' up .* asr( |$)' "$DOCKER_LOG"; then exit 1; fi
+    grep -q ' up .* llm-api' "$DOCKER_LOG"
+    grep -q ' up .* webui' "$DOCKER_LOG"
+  done
+  : > "$DOCKER_LOG"
+  if run cascade restart llm; then exit 1; fi
+  if MOCK_NO_LLM=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade start; then exit 1; fi
+  if grep -q ' up .* webui' "$DOCKER_LOG"; then exit 1; fi
+done
+unset OMNI_NATIVE_ROLE OMNI_REMOTE_STAGES
 : > "$tmp/.env.pipeline"
 run cascade start
 grep -F 'up -d --no-build --no-recreate head asr judge' "$DOCKER_LOG"

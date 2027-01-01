@@ -146,9 +146,10 @@ def main(argv=None):
         profile, project, selector = select(args)
         if profile == "cascade":
             settings = (ROOT / ".env.pipeline").read_text().splitlines()
-            role = next((line.partition("=")[2] for line in settings if line.startswith("OMNI_ASR_ROLE=")), "local")
-            if os.environ.get("OMNI_ASR_ROLE", role) != "local":
-                raise ValueError("Use pipeline.sh on each host for remote ASR.")
+            for key in ("OMNI_ASR_ROLE", "OMNI_NATIVE_ROLE"):
+                role = next((line.partition("=")[2] for line in settings if line.startswith(key + "=")), "local")
+                if os.environ.get(key, role) != "local":
+                    raise ValueError("Use pipeline.sh on each host for remote stages.")
         check_local_docker()
         running = inventory(project, profile)
         agent, agent_oneoff = active_services("omniduplex-node-agent")
