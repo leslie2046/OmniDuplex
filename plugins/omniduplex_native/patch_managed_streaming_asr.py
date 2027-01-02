@@ -22,7 +22,7 @@ RUNNER_EDITS = [
 ''',
     ),
     (
-        '        raw_audio_bytes = helpers.audio_payload_size_bytes(payload)\n        pending_before = model_state.audio_buffer.pending_byte_count\n',
+        '        raw_audio_bytes = helpers.audio_payload_size_bytes(payload)\n        input_bytes = raw_audio_bytes\n',
         '''        # A managed stream may prepend actual bounded pre-onset audio,
         # retained locally but not yet charged or sent. All resulting bytes
         # participate in the normal admission and reservation accounting.
@@ -30,20 +30,22 @@ RUNNER_EDITS = [
         if managed_prefix is not None:
             payload = managed_prefix(self, payload, vad_result)
         raw_audio_bytes = helpers.audio_payload_size_bytes(payload)
-        pending_before = model_state.audio_buffer.pending_byte_count
+        input_bytes = raw_audio_bytes
 ''',
     ),
     (
         '''                if pcm_reservation is not None:
                     pcm_reservation.rollback()
-                # The audio is already in the commit buffer: an error, not a refusal.
+                    _restore_buffer_flags(projector, buffer_flags)
+                self._emit_error(
 ''',
         '''                if pcm_reservation is not None:
                     pcm_reservation.rollback()
+                    _restore_buffer_flags(projector, buffer_flags)
                 invalidate = getattr(model_state.audio_buffer, "invalidate_streams", None)
                 if invalidate is not None:
                     invalidate()
-                # The audio is already in the commit buffer: an error, not a refusal.
+                self._emit_error(
 ''',
     ),
     (
@@ -60,25 +62,23 @@ RUNNER_EDITS = [
 ''',
     ),
     (
-        '''            if not (has_vision and session.capabilities.allows_video_without_audio()):
-                self.emit(
+        '''            if not overlap_policy.is_vision_follow_observation(session, event, payload, video_only=video_only):
 ''',
-        '''            if not (has_vision and session.capabilities.allows_video_without_audio()):
+        '''            if not overlap_policy.is_vision_follow_observation(session, event, payload, video_only=video_only):
                 remember_prefix = getattr(model_state.audio_buffer, "note_dropped_prefix", None)
                 if remember_prefix is not None:
                     remember_prefix(self, payload, vad_result)
-                self.emit(
 ''',
     ),
     (
         '''            if action == "drop":
-                duration_ms = overlap_policy.input_audio_duration_ms(event, payload)
+                if any(buffer_flags):
 ''',
         '''            if action == "drop":
                 remember_prefix = getattr(model_state.audio_buffer, "note_dropped_prefix", None)
                 if remember_prefix is not None:
                     remember_prefix(self, payload, vad_result)
-                duration_ms = overlap_policy.input_audio_duration_ms(event, payload)
+                if any(buffer_flags):
 ''',
     ),
     (

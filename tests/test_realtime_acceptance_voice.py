@@ -301,7 +301,7 @@ class PinnedNativeVoiceTests(unittest.IsolatedAsyncioTestCase):
         pin = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
         if not pin:
             self.skipTest("set OMNI_WIRE_PINNED_SOURCE to exact upstream vllm_omni source")
-        from test_realtime_wire_projection import patched, exec_module, without_engine_imports
+        from test_realtime_wire_projection import pinned_audio, patched, exec_module, without_engine_imports
         from omniduplex_native.patch_realtime_wire import EVENT_EDITS
 
         root = Path(pin)
@@ -311,21 +311,13 @@ class PinnedNativeVoiceTests(unittest.IsolatedAsyncioTestCase):
             **{k: v for k, v in wire.items() if not k.startswith("__")},
             realtime_events=SimpleNamespace(**wire), REALTIME_ERROR_TYPES_BY_CODE={})
         src = patched((root / "engine/duplex/realtime_events.py").read_text(), EVENT_EDITS)
-        def pcm_passthrough(audio, *, source_fmt, target_fmt, source_sample_rate_hz,
-                            target_sample_rate_hz):
-            # This fixture already contains PCM16/24k. Only the codec call
-            # is a no-op; real event construction, ID and part bookkeeping,
-            # typed wire serialization, and Gateway projection are exercised.
-            self.assertEqual((source_fmt, target_fmt, source_sample_rate_hz, target_sample_rate_hz),
-                             ("pcm16", "pcm16", 24000, None))
-            return audio, target_fmt, source_sample_rate_hz
         projector = exec_module("od_voice_realtime_projection", without_engine_imports(src),
+            **pinned_audio(root),
             **{k: v for k, v in duplex.__dict__.items() if not k.startswith("__")},
             RealtimeInputDefaults=lambda: SimpleNamespace(input_audio_format="pcm16", input_sample_rate_hz=16000,
                                                            output_audio_format="pcm16", output_sample_rate_hz=24000),
             parse_realtime_audio_format=lambda value: (value, None),
-            realtime_output_format=lambda value: value,
-            convert_output_audio=pcm_passthrough)
+            realtime_output_format=lambda value: value)
         state = projector.RealtimeProjectionState("pinned-voice-session")
         profile = runpy.run_path(str(Path(__file__).resolve().parents[1] /
                                      "console/backend/app/wire_profile.py"))["WireProfile"]()

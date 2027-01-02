@@ -437,7 +437,7 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         root = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
         if not root:
             self.skipTest("set OMNI_WIRE_PINNED_SOURCE to pinned source to verify real producer")
-        from test_realtime_wire_projection import patched, exec_module, without_engine_imports, EVENT_EDITS
+        from test_realtime_wire_projection import pinned_audio, patched, exec_module, without_engine_imports, EVENT_EDITS
         root = Path(root)
         wire = runpy.run_path(str(root/"protocol/realtime/events.py"))
         duplex = exec_module("od_f01_duplex_wire", without_engine_imports(
@@ -446,6 +446,7 @@ class FunctionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             realtime_events=Box(**wire),REALTIME_ERROR_TYPES_BY_CODE={})
         src = patched((root/"engine/duplex/realtime_events.py").read_text(), EVENT_EDITS)
         projector = exec_module("od_f01_projection", without_engine_imports(src),
+            **pinned_audio(root),
             **{k:v for k,v in duplex.__dict__.items() if not k.startswith("__")},
             RealtimeInputDefaults=lambda: Box(input_audio_format="pcm16",input_sample_rate_hz=16000,
                                                output_audio_format="pcm16",output_sample_rate_hz=24000))

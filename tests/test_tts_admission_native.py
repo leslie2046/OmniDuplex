@@ -5,12 +5,30 @@ import json
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from omniduplex_native.cascade import CascadeDuplexPlugin
 
 
 class TTSNativeAdmission(unittest.TestCase):
+    def test_incremental_websocket_config_matches_upstream(self):
+        from vllm_omni.entrypoints.openai.protocol.audio import StreamingSpeechSessionConfig
+        from omniduplex_native.api_tts import VllmTTS
+
+        for size in ("0.6B", "1.7B"):
+            model = f"Qwen/Qwen3-TTS-12Hz-{size}-CustomVoice"
+            profile = SimpleNamespace(name="vllm", model=model, session_reuse=True)
+            adapter = VllmTTS(profile, "Vivian", "Chinese", "", {}, env={})
+            adapter.preconnect_transport = AsyncMock(return_value=False)
+            adapter.send = AsyncMock()
+            asyncio.run(adapter.start())
+            fields = dict(adapter.send.await_args.kwargs)
+            self.assertEqual(fields.pop("type"), "session.config")
+            config = StreamingSpeechSessionConfig.model_validate(fields)
+            self.assertEqual(config.model, model)
+            self.assertEqual(config.model_input_mode, "incremental")
+            self.assertEqual(config.task_type, "CustomVoice")
+
     def test_tts_settings_open_without_exposing_private_runtime_configuration(self):
         import hashlib
         import hmac

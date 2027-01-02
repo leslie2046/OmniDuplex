@@ -1,6 +1,5 @@
 # Experimental single-L20 Qwen3.5-9B BF16 judged cascade; stop other GPU services if needed.
 pipeline: omniduplex_cascade_judged
-model_runner: v2
 session_mode: duplex
 duplex_session:
   max_sessions: 4  # Admission experiment; stage batching remains at 1.

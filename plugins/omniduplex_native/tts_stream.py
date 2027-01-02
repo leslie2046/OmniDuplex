@@ -149,7 +149,7 @@ def plan_api(stage_id, output, req, *, llm, terminal_only=False, configuration=N
     view.tts_session = req.session_id
     view.tts_final = final
     view.tts_configuration = configuration or {}
-    return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm)
+    return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm, target_stage_id=req.final_stage_id)
 
 
 def plan(orchestrator, stage_id, output, req, *, llm):

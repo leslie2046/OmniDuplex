@@ -1,15 +1,20 @@
 # Use BuildKit's bundled Dockerfile frontend to avoid an external image pull.
-# Reuse the official CUDA/PyTorch/vLLM stack. Upgrade only vLLM-Omni.
-ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
+# Reuse the official CUDA/PyTorch/vLLM stack. Keep its release package by default.
+ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.36.0
 FROM ${OMNI_BASE_IMAGE}
 ARG OMNI_BASE_IMAGE
-ARG OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
+# v0.36.0 tag used by the source-based CPU compatibility tests.
+ARG OMNI_RELEASE_COMMIT=5bbcefc8c974816cc599f1b8e336c6ea8a45eeb4
+ARG OMNI_SOURCE_COMMIT=
 ARG OMNI_WHEEL_FILE=
-ARG OMNI_PACKAGE_SOURCE=online
+ARG OMNI_PACKAGE_SOURCE=base
 LABEL org.opencontainers.image.base.name="${OMNI_BASE_IMAGE}" \
+      io.omniduplex.vllm-omni.tested-revision="${OMNI_RELEASE_COMMIT}" \
       io.omniduplex.vllm-omni.commit="${OMNI_SOURCE_COMMIT}" \
       io.omniduplex.vllm-omni.package-source="${OMNI_PACKAGE_SOURCE}"
 WORKDIR /opt/omniduplex
+# Reject a stale prepared runtime before installing any optional overrides.
+RUN python -c 'from importlib.metadata import version; assert version("vllm").split("+")[0] == "0.36.0", version("vllm")'
 # An empty commit explicitly requests the unmodified package in the base image.
 # --no-deps prevents accidental changes to the underlying inference stack.
 # Build isolation installs only Python packaging tools, not the runtime stack.
@@ -18,7 +23,7 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
       uv pip install --python "$(command -v python)" --no-deps --reinstall "/tmp/omniduplex-wheels/$OMNI_WHEEL_FILE"; \
     elif [ -n "$OMNI_SOURCE_COMMIT" ]; then \
       printf '%s\n' "$OMNI_SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; \
-      VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE="0.34.0+g$OMNI_SOURCE_COMMIT" \
+      VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE="0.36.0+g$OMNI_SOURCE_COMMIT" \
         uv pip install --python "$(command -v python)" --no-cache --no-deps --reinstall \
         "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
     fi
@@ -46,6 +51,8 @@ RUN python -m omniduplex_native.patch_public_session && python -m omniduplex_nat
 # Run regression tests against the runtime dependencies, without GPU/network.
 # Preserve the repository layout for tests that load a deploy fixture by path.
 RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/omniduplex-build-checks/tests/test_server_mcp_diagnostics.py,readonly \
+    --mount=type=bind,source=scripts/realtime-asr-scheduler.py,target=/tmp/omniduplex-build-checks/scripts/realtime-asr-scheduler.py,readonly \
+    --mount=type=bind,source=tests/test_realtime_asr_scheduler.py,target=/tmp/omniduplex-build-checks/tests/test_realtime_asr_scheduler.py,readonly \
     --mount=type=bind,source=tests/test_otel_logs_only.py,target=/tmp/omniduplex-build-checks/tests/test_otel_logs_only.py,readonly \
     --mount=type=bind,source=tests/test_api_llm.py,target=/tmp/omniduplex-build-checks/tests/test_api_llm.py,readonly \
     --mount=type=bind,source=tests/test_api_shared_llm.py,target=/tmp/omniduplex-build-checks/tests/test_api_shared_llm.py,readonly \

@@ -505,7 +505,8 @@ class PinnedHeadPath(IsolatedAsyncioTestCase):
             stream=FakeStream(route,on_partial=on_partial,session_id=session_id); streams.append(stream); return stream
         async def close_scope(_): pass
         buffer=load_head().ManagedCommitBuffer(stream_factory=factory,scope_closer=close_scope)
-        projector=B(active_input_item_id=None)
+        projector=B(active_input_item_id=None,input_audio_buffer_has_audio=False,
+                    input_audio_buffer_has_independent_video=False)
         runner.session=B(state="open",epoch=1,config_generation=1,active_response_id="old",
             last_response_id=None,runtime_config={ASR_INFO:ROUTE},config=B(overlap_policy="barge_in_on_speech"),
             capabilities=B(supports_turn_commit_only=True,supports_barge_in=True,supports_core_resumable_request=False,
@@ -513,7 +514,10 @@ class PinnedHeadPath(IsolatedAsyncioTestCase):
             mark_user_input_activity=lambda:None,reserve_input_bytes=lambda *a,**k:True,
             release_input_bytes=lambda *a,**k:None,touch_lease=lambda *a:None)
         runner.tasks=B(); runner.run=B(closing=False); runner.out=B(projector=projector)
-        runner.control=B(_detector=B(config=B(prefix_padding_ms=300)))
+        runner.control=B(_detector=B(config=B(prefix_padding_ms=300)),vad_turn_in_progress=lambda:False)
+        runner.plugin=B(input_audio_channels=1)
+        runner.tool_input=B(replaying_item=False)
+        runner._input_clock=None
         runner._barge_gate=BargeGate(); runner._session_auto_responds=lambda:False
         runner._require_projector=lambda:projector
         runner._emit_events=lambda _:None; runner.emit=lambda _:None
