@@ -82,6 +82,8 @@ OD_E2E_MAX_SESSIONS=2
 OD_SHARED_CASCADE=false
 ```
 
+Gateway 对同一会话的 HTTPS 准入、续租、释放和 WSS 推理使用同一份系统证书信任配置，并直接连接上游。使用私有 CA 时，将根证书安装到每个 Gateway **容器内**的系统信任库，确保服务端证书包含对应的上游域名。仅安装到宿主机不会改变容器中的信任库。更新信任库后用新会话验证。
+
 在 A 的 Nginx 创建两个仅 Gateway 可访问的独立 TLS server。以下片段对应全级联，端到端把域名与端口分别改为 `minicpm.internal.example` 和 `8091`。将[代理片段](../deploy/native/nginx-cluster.conf)复制到 include 指定的位置。替换监听地址、来源允许列表、证书和证书私钥路径。先执行 `nginx -t`，确认实际来源 IP 匹配。不要给该 server 增加兜底转发。
 
 ```nginx
@@ -226,6 +228,15 @@ sh tests/test-cluster-transport.sh "$NATIVE_IMAGE" "$(command -v wg)"
 - 前两项需要 PyYAML，代理测试使用 Docker。Agent 测试使用本次构建的本地 Agent 镜像，在不挂 Docker 套接字、不分配 GPU 的容器中验证同机去重、凭据隔离和无法确认时拒绝控制。
 - 配置测试使用本次构建的本地 Native 镜像及示例环境，分别渲染纯本地级联、启用 API 的级联和端到端。在启动模型前用原生解析器比对同一流水线各容器的声明，预期通过 6 + 6 + 4 个启动入口。
 - 最后一项要求支持 WireGuard 的 Linux 内核、Docker、兼容镜像运行库的 `wg` 可执行文件以及创建隔离测试网络与临时 `NET_ADMIN` 容器的权限。在两个隔离底层网络中建立 A 到 B、C 的临时隧道，核对原生 Master、独立 IPC、注册、EngineCore 握手、Coordinator 的 UP 心跳、请求及张量往返。应分别看到全级联 6 个和端到端 4 个副本通过。测试使用 CPU 数据回送，不加载模型或调用外部供应商。
+
+Linux 上可单独验证两个 Gateway、私网代理与 PostgreSQL 租约。安装 Console 后端测试依赖和带 TLS 的 Nginx，将 `OD_TEST_DATABASE_URL` 指向独立的 PostgreSQL 17 测试库，允许创建和删除临时 schema。在仓库根目录执行以下命令。
+
+```sh
+cd console/backend
+python -m pytest -q tests/test_cluster_gateway.py tests/cluster_nginx.py
+```
+
+第二个文件是可选的长连接测试，使用临时证书和两个仅监听回环的 Nginx 进程，加载上面的代理片段。推理池和输出使用测试替身。两条流水线均需保持同一副本分配超过首个 30 秒租期，期间从另一个 Gateway 争抢末位应收到 `capacity_exhausted` 和 1013，释放后能再次接入。
 
 ### 实机验收矩阵
 

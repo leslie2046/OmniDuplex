@@ -3,7 +3,8 @@ import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import socket
@@ -48,7 +49,7 @@ class Pool:
 
 
 @contextmanager
-def head(cfg, patch, mode="cascade", *, shared_device=False):
+def head(cfg, patch, mode="cascade", *, shared_device=False, tls=None):
     root = Path(__file__).resolve().parents[3]
     data = cluster_config.read(root / "deploy/native/cluster-example/cluster.json")
     spec = data["pipelines"][mode]
@@ -127,7 +128,7 @@ def head(cfg, patch, mode="cascade", *, shared_device=False):
                 m.admissions.release(session)
         await cluster_admission.serve(SimpleNamespace(_omni=None), ws, serve)
 
-    with serving(app, m) as upstream:
+    with serving(app, m, tls=tls) as upstream:
         if mode == "cascade":
             cfg.cascade_upstream = upstream
             cfg.cluster_cascade_key = SecretStr(key)
@@ -138,12 +139,14 @@ def head(cfg, patch, mode="cascade", *, shared_device=False):
 
 
 @contextmanager
-def serving(app, membership=None):
+def serving(app, membership=None, *, tls=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-        upstream = f"ws://127.0.0.1:{port}/v1/realtime"
-        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, lifespan="off"))
+        scheme = "wss" if tls else "ws"
+        upstream = f"{scheme}://127.0.0.1:{port}/v1/realtime"
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, lifespan="off",
+                                               **(tls or {})))
         def run():
             native_server.membership = membership
             server.run(sockets=[sock])
@@ -175,6 +178,45 @@ def records(engine, active=True):
         if active:
             q = q.where(RealtimeSession.ended_at.is_(None), RealtimeSession.lease_until > func.clock_timestamp())
         return db.scalars(q).all()
+
+
+@pytest.fixture
+def head_tls(tmp_path):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "test-head")])
+    now = datetime.now(UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=1))
+            .not_valid_after(now + timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(IPv4Address("127.0.0.1"))]), critical=False)
+            .sign(key, hashes.SHA256()))
+    pem = serialization.Encoding.PEM
+    (tmp_path / "head.key").write_bytes(key.private_bytes(
+        pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    (tmp_path / "head.crt").write_bytes(cert.public_bytes(pem))
+    return {"ssl_certfile": str(tmp_path / "head.crt"), "ssl_keyfile": str(tmp_path / "head.key")}
+
+
+def test_private_head_trust_is_shared_by_https_and_wss(setup, monkeypatch, head_tls):
+    with head(setup, monkeypatch, tls=head_tls) as m:
+        target = setup.cascade_upstream
+        with pytest.raises(cluster_gateway.Rejected):
+            asyncio.run(cluster_gateway.Channel("cascade", target, KEY).sample())
+        monkeypatch.setenv("SSL_CERT_FILE", head_tls["ssl_certfile"])
+        with pytest.raises(cluster_gateway.Rejected):
+            asyncio.run(cluster_gateway.Channel("cascade", target.replace("127.0.0.1", "localhost"), KEY).sample())
+        assert not m.sockets and not m.admissions.tickets
+        headers = credentials(setup, "cascade")
+        with TestClient(create_app(setup)) as client:
+            with client.websocket_connect("/v1/realtime", headers=headers) as ws:
+                ws.send_json({"type": "session.update", "session": {"model": "cascade"}})
+                assert ws.receive_json()["type"] == "session.updated"
+                assert len(m.admissions.tickets) == 1
+        assert m.sockets == 1 and not m.admissions.tickets
 
 
 def test_two_gateways_one_speech_slot(setup, monkeypatch):

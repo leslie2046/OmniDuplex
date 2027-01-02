@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import secrets
+import ssl
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit
 
@@ -61,13 +62,23 @@ class Channel:
     ref: str | None = None
     expected: dict = field(default_factory=dict)
     receipt: dict = field(default_factory=dict)
+    _tls: ssl.SSLContext | None = field(default=None, init=False, repr=False)
+
+    async def _tls_context(self):
+        # HTTPS admission and WSS must trust the same Head, including a
+        # private CA installed on the Gateway. Keep ambient proxies disabled.
+        if self._tls is None:
+            self._tls = await asyncio.to_thread(ssl.create_default_context)
+        return self._tls
 
     async def command(self, op, **data):
         target = urlsplit(self.endpoint)
         url = urlunsplit(("https" if target.scheme == "wss" else "http", target.netloc,
                           "/internal/omniduplex/cluster/" + op, "", ""))
         try:
-            async with asyncio.timeout(3), httpx.AsyncClient(trust_env=False, timeout=2.5) as client:
+            async with asyncio.timeout(3), httpx.AsyncClient(
+                trust_env=False, timeout=2.5, verify=await self._tls_context() if target.scheme == "wss" else True
+            ) as client:
                 async with client.stream("POST", url, headers={"Authorization": "Bearer " + self.key},
                                          json={"pipeline": self.pipeline, **data}) as response:
                     buf = bytearray()
@@ -129,7 +140,10 @@ class Channel:
                                    token=self.token, sampled=self.offer.get("sampled"))
         if reply.get("prepared") is not True:
             raise Rejected()
-        return {"additional_headers": {TICKET_HEADER: self.token}}
+        options = {"additional_headers": {TICKET_HEADER: self.token}}
+        if self._tls is not None:
+            options["ssl"] = self._tls
+        return options
 
     def observe(self, result):
         row = result.get("receipt")
