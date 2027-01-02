@@ -19,7 +19,7 @@ console_registry=${CONSOLE_REGISTRY-$registry}
 console_registry=${console_registry%/}
 console_prefix=${console_registry:+$console_registry/}
 native_repo=${IMAGE_REPOSITORY:-${prefix}omniduplex}
-native_tag=${IMAGE_TAG:-0.34.0-native}
+native_tag=${IMAGE_TAG:-0.36.0-native}
 console_tag=${CONSOLE_TAG:-v1}
 agent_tag=${NODE_AGENT_TAG:-v1}
 

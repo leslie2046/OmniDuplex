@@ -1,4 +1,5 @@
 core/sched/omni_ar_scheduler.py
+distributed/omni_connectors/connectors/shm_connector.py
 engine/duplex/delivery.py
 engine/duplex/events.py
 engine/duplex/pcm_reservation.py
@@ -16,6 +17,7 @@ engine/duplex/vad.py
 engine/duplex/vad_batcher.py
 engine/duplex_orchestrator.py
 engine/membership_controller.py
+engine/orchestrator.py
 engine/stage_engine_core_client.py
 engine/stage_engine_core_proc.py
 engine/stage_engine_startup.py
@@ -23,7 +25,12 @@ engine/stage_pool.py
 engine/stage_runtime.py
 entrypoints/cli/serve.py
 entrypoints/duplex/serving.py
+entrypoints/duplex/session_attachment.py
+entrypoints/duplex/warmup.py
+entrypoints/duplex_omni.py
 errors.py
 protocol/duplex/events.py
+protocol/realtime/audio.py
 protocol/realtime/events.py
 protocol/realtime/items.py
+utils/audio_resample.py

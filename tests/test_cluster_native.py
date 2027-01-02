@@ -1,6 +1,7 @@
 """Run inside Dockerfile.unified against the pinned, patched vLLM-Omni."""
 import asyncio
 from contextlib import ExitStack
+from itertools import product
 import json
 import os
 import socket
@@ -341,8 +342,9 @@ class NativeCluster(unittest.TestCase):
         from vllm_omni.distributed.omni_connectors.connectors.shm_connector import SharedMemoryConnector
 
         root = Path(__file__).resolve().parents[1] / "deploy/native"
-        for mode, profile in (("cascade", "cascade_judge_9b"), ("minicpm-o", "minicpmo")):
-            with self.subTest(mode=mode), ExitStack() as stack:
+        profiles = (("cascade", "cascade_judge_9b"), ("minicpm-o", "minicpmo"))
+        for (mode, profile), atomic in product(profiles, (False, True)):
+            with self.subTest(mode=mode, atomic=atomic), ExitStack() as stack:
                 stack.enter_context(patch.dict(os.environ, _OD_CLUSTER_PIPELINE=mode))
                 source, target = map(str, cfg.UNITS[mode]["speech"])
                 spec = yaml.safe_load((root / (profile + ".yaml")).read_text())
@@ -355,7 +357,7 @@ class NativeCluster(unittest.TestCase):
                     transfer = load_omni_transfer_config(config_dict=spec, deployment_scope=scope)
                     extra = transfer.connectors[source, target].extra
                     self.assertEqual(extra["wakeup_scope"], scope)
-                    conn = SharedMemoryConnector(dict(extra, stage_id=int(stage)))
+                    conn = SharedMemoryConnector(dict(extra, stage_id=int(stage), atomic_chunk_shm=atomic))
                     stack.callback(conn.close)
                     return conn
 

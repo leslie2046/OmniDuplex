@@ -116,6 +116,9 @@ class PinnedRunnerTests(unittest.IsolatedAsyncioTestCase):
             Commit=lambda **kw:kw,resolve_commit=lambda *a:B(events=[],payload={"realtime_item_id":"input"}))
         exec(compile(ast.fix_missing_locations(ast.Module(body=[future,cls],type_ignores=[])),"<pinned runner>","exec"),scope)
         r=scope["DuplexSessionRunner"]()
+        r.plugin=B(input_audio_channels=1)
+        r.tool_input=B(replaying_item=False)
+        r._input_clock=None
         r._barge_gate=BargeGate()
         r.run=B(closing=False)
         r.tasks=B()
@@ -142,7 +145,9 @@ class PinnedRunnerTests(unittest.IsolatedAsyncioTestCase):
         buffer=Buffer()
         r.model_state=B(audio_buffer=buffer,input_since_commit=False,speech_since_commit=False)
         r.manager=B(runtime_config=B(max_pending_input_bytes_per_session=10000))
-        r._require_projector=Mock()
+        r.control=B(vad_turn_in_progress=lambda:False)
+        r._require_projector=Mock(return_value=B(input_audio_buffer_has_audio=False,
+                                                 input_audio_buffer_has_independent_video=False))
         r._emit_events=Mock();r.emit=Mock()
         r._session_auto_responds=lambda:False
         r._mark_pending_silence_superseded=Mock();r._reset_failed_append_tail=Mock()

@@ -7,16 +7,16 @@ fi
 compose() { docker compose --env-file .env.pipeline -p "${OMNI_PROJECT:-omniduplex-unified}" -f docker-compose.unified.yml "$@"; }
 case "${1:-}" in
   build)
-    # Daily builds reuse the locally prepared, pinned runtime.
+    # Use the official release unless a matching local base is requested.
     registry=${BUILD_REGISTRY-testdify.njueai.cn:6000/leslie2046}
     registry=${registry%/}
     IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-${registry:+$registry/}omniduplex}
-    IMAGE_TAG=${IMAGE_TAG:-0.34.0-native}
-    OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-omniduplex-base:native}
+    IMAGE_TAG=${IMAGE_TAG:-0.36.0-native}
+    OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-vllm/vllm-omni:v0.36.0}
     OMNI_SOURCE_COMMIT=${OMNI_SOURCE_COMMIT-}
     PUSH=${PUSH:-1}
     if [ "$OMNI_BASE_IMAGE" = omniduplex-base:native ] && ! docker image inspect "$OMNI_BASE_IMAGE" >/dev/null 2>&1; then
-      echo "Local runtime base $OMNI_BASE_IMAGE is missing. Prepare it first or explicitly set OMNI_BASE_IMAGE and OMNI_SOURCE_COMMIT for an upstream build." >&2
+      echo "Local runtime base $OMNI_BASE_IMAGE is missing. Unset OMNI_BASE_IMAGE to use the official release." >&2
       exit 2
     fi
     printf 'Building %s:%s from %s (source commit: %s, push: %s)\n' "$IMAGE_REPOSITORY" "$IMAGE_TAG" "$OMNI_BASE_IMAGE" "${OMNI_SOURCE_COMMIT:-keep base}" "$PUSH"

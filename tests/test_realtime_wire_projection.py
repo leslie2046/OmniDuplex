@@ -42,6 +42,14 @@ def without_engine_imports(source):
     return tree
 
 
+def pinned_audio(root):
+    resampler = runpy.run_path(str(root / "utils/audio_resample.py"))
+    audio = exec_module("od_audio", without_engine_imports(
+        (root / "protocol/realtime/audio.py").read_text()),
+        StreamingAudioResampler=resampler["StreamingAudioResampler"])
+    return dict(PCM16OutputStream=audio.PCM16OutputStream, convert_output_audio=audio.convert_output_audio)
+
+
 class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         root = os.environ.get("OMNI_WIRE_PINNED_SOURCE")
@@ -201,6 +209,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         src = patched((self.root/"engine/duplex/realtime_events.py").read_text(),EVENT_EDITS)
         self.assertEqual(src,patched(src,EVENT_EDITS))
         projector = exec_module("od_realtime_projection",without_engine_imports(src),
+            **pinned_audio(self.root),
             **{k:v for k,v in duplex.__dict__.items() if not k.startswith("__")},
             # Only model-independent output events are exercised. Audio codec
             # conversion and VAD are outside this projection-only regression.
@@ -480,7 +489,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         # hook before the wire patch, just as the real Docker/CI pipeline does.
         # On the CI-patched checkout, execute the already-installed hook.
         pre_roll_edit, = [pair for pair in MANAGED_RUNNER_EDITS
-                          if "if not (has_vision and session.capabilities.allows_video_without_audio()):" in pair[0]]
+                          if "if not overlap_policy.is_vision_follow_observation(" in pair[0]]
         if pre_roll_edit[0] in source:
             source=patched(source,[pre_roll_edit])
         source=patched(source,RUNNER_EDITS)
@@ -494,7 +503,10 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         branch.orelse=[]
         wrapper=ast.parse("async def append(self,session,model_state,event,payload,vad_result,auto_responds): pass")
         wrapper.body[0].body=[branch]
-        module=exec_module("od_silent_append",wrapper,overlap_policy=Box(input_looks_like_speech=lambda *_:False))
+        restore = Mock()
+        module=exec_module("od_silent_append",wrapper,overlap_policy=Box(
+            input_looks_like_speech=lambda *_:False, is_vision_follow_observation=lambda *a, **kw:False),
+            video_only=False, projector=None, buffer_flags=(), _restore_buffer_flags=restore)
         runner=Box(session=Box(),emit=Mock(),_maybe_commit_vad_turn=AsyncMock())
         session=Box(capabilities=Box(allows_video_without_audio=lambda:False))
         prefix=Mock()
@@ -505,6 +517,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(runner._maybe_commit_vad_turn.await_count,50)
         # Suppressing redundant wire notices must not suppress the managed
         # streaming ASR pre-onset audio hook or any VAD commit opportunity.
+        self.assertEqual(restore.call_count,50)
         self.assertEqual(prefix.call_count,50)
         prefix.assert_called_with(runner,{},None)
         # A local ASR buffer without a managed callback must also work.
@@ -514,8 +527,12 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(runner._maybe_commit_vad_turn.await_count,51)
         runner.emit.assert_not_called()
         # Separate explicit empty commit remains a distinct terminal notice.
-        method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="_commit_silent_input")
-        commit=exec_module("od_silent_commit",ast.Module(body=[method],type_ignores=[]))
+        names={"_commit_silent_input", "_discard_buffered_input", "_acknowledge_empty_commit",
+               "_emit_silence_or_noise_listen"}
+        methods=[n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name in names]
+        commit=exec_module("od_silent_commit",ast.Module(body=methods,type_ignores=[]))
+        for name in names:
+            setattr(runner, name, getattr(commit, name).__get__(runner))
         runner.session=Box(session_id="s",epoch=1,turn_id=7,release_buffered_input_bytes=Mock())
         runner.model_state=Box(audio_buffer=Box(clear=Mock()),clear_committed_audio=Mock())
         commit._commit_silent_input(runner,event_id="evt")

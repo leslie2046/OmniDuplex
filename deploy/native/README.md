@@ -1,34 +1,41 @@
 # Native Runtime build and deployment
-One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and targeted compatibility patches for listen_only and shared-GPU headless initialization. The native profiles share one image; Cascade uses independent headless stages and MiniCPM-o uses the unified end-to-end deployment.
+The Native image uses the official `vllm/vllm-omni:v0.36.0` stack with OmniDuplex compatibility patches. The native profiles share one image; Cascade uses independent headless stages and MiniCPM-o uses the unified end-to-end deployment.
 
-MiniCPM-o uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> Response Judge -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
+MiniCPM-o 4.5 uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> Response Judge -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
 
-The unmodified v0.34.0 release package is insufficient for the judged profile. The default build installs the pinned upstream package and checks its interfaces; do not infer support from an image tag or unpinned upstream documentation.
+## Runtime compatibility
+
+- [v0.36.0](https://github.com/vllm-project/vllm-omni/releases/tag/v0.36.0) uses Model Runner V2 and removes the `/v1/duplex` alias. The Native upstream connection already uses `/v1/realtime?duplex=1&autostart=0`. Rebuild the Head and workers together. Do not mix versions.
+- [MiniCPM-o 5.5](https://github.com/vllm-project/vllm-omni/blob/v0.36.0/vllm_omni/deploy/minicpmo_5_5.yaml) is experimental. Its default audio duplex pipeline places the Thinker on GPU 0 and Talker/Code2Wav on GPU 1. The image check resolves `minicpmo_5_5_audio` without loading weights. The single-GPU 4.5 deployment and application binding remain unchanged. A 5.5 deployment needs its own resource budget, model declaration and GPU validation of voice, playback, interruption and history.
+- [Qwen3-TTS CustomVoice](https://github.com/vllm-project/vllm-omni/pull/9799) supports progressive text within one request. The previous [source override](https://github.com/vllm-project/vllm-omni/tree/01f5a2e29a4b5ee3717a152122e33ae645950a97) already had the incremental interfaces. The local bridge opens `input_stream`, then sends `TextInputUpdate` through `append_text`, including a final update. The [external WebSocket path](../../docs/API_TTS.md) uses a separately deployed service. Upgrading the Native image cannot upgrade that service. Measure first playable audio before LLM completion, EOF, cancellation and next-turn isolation on each path.
+
+## Build
 
 Build on build host (no separate vLLM-Omni checkout or base build needed):
 
 ```sh
-cp -n .env.pipeline.example .env.pipeline
-PUSH=1 sh scripts/pipeline.sh build
+cp -n .env.build.example .env.build
+PUSH=0 sh scripts/pipeline.sh build
 ```
 
-The wrapper defaults to the prepared local `OMNI_BASE_IMAGE=omniduplex-base:native` and an empty `OMNI_SOURCE_COMMIT`. For a first upstream build explicitly set `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0` and `OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`; configure the image tag through `.env.build` (template `IMAGE_TAG=0.34.0-native`). Shell overrides take precedence. The build fetches the pinned upstream archive and installs only the vLLM-Omni Python package using `--no-deps`; it deliberately does not update the vLLM/CUDA/PyTorch stack. Set `OMNI_SOURCE_COMMIT=""` explicitly to keep the package already in a compatible base image. For example, a prevalidated upstream development image can be used that way. The source SHA is recorded in the image label. A full SHA pins source, not the base image digest or isolated packaging tools; use a digest-qualified base reference for stronger reproducibility. The build and pre-push checks import the actual bridge, judge and tool APIs and validate pipeline registration. They do not prove GPU/runtime compatibility. Missing or incompatible dependencies must be resolved explicitly rather than automatically upgrading the inference stack.
+The wrapper and Dockerfile use the official release with `OMNI_SOURCE_COMMIT` empty. The default output tag is `0.36.0-native`. Shell overrides take precedence over `.env.build`. CI tests the release source at `OMNI_RELEASE_COMMIT`. Optional source and wheel overrides install with `--no-deps` and must match the 0.36.0 stack. Clear stale overrides before upgrading, including any local `omniduplex-base:native` reference. See the [migration steps](../../docs/DEPLOYMENT.md#2-构建镜像).
+
 Inference host: copy the env file, set OMNI_IMAGE, `sh scripts/pipeline.sh e2e pull`, then `sh scripts/pipeline.sh e2e start`. Stop legacy GPU workloads first. WebUI port defaults to 18081 to avoid collisions. Select MiniCPM-o in the shared WebUI.
 
 For Cascade, use [the deployment guide](../../docs/DEPLOYMENT.md) and its current pipeline profiles. The public launcher selects the native topology. Build-time imports and registration checks do not verify GPU model loading, true audio playback, cancellation, or shared capacity; use the [validation matrix](../../docs/VALIDATION.md#20-验证矩阵) before release.
 
-## Local wheel installation (preferred for repeated builds)
+## Optional local wheel installation
 Reuse an existing upstream checkout on the build host. Use a separate detached worktree so existing branches are not changed. Build the wheel inside the same official CUDA base for matching Python and platform metadata.
 
 ```sh
-git -C ~/vllm-omni fetch upstream main
-git -C ~/vllm-omni worktree add --detach ~/vllm-omni-wheel-src 01f5a2e29a4b5ee3717a152122e33ae645950a97
+git -C ~/vllm-omni fetch upstream tag v0.36.0
+git -C ~/vllm-omni worktree add --detach ~/vllm-omni-wheel-036 5bbcefc8c974816cc599f1b8e336c6ea8a45eeb4
 cd ~/OmniDuplex
 mkdir -p wheels
 docker run --rm --entrypoint sh \
-  -v "$HOME/vllm-omni-wheel-src:/src:ro" \
+  -v "$HOME/vllm-omni-wheel-036:/src:ro" \
   -v "$PWD/wheels:/out" \
-  vllm/vllm-omni:v0.34.0 -c 'export VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE=0.34.0+g01f5a2e29a4b5ee3717a152122e33ae645950a97; cp -a /src /tmp/omni-src; cd /tmp/omni-src; uv build --wheel --out-dir /out'
+  vllm/vllm-omni:v0.36.0 -c 'export VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE=0.36.0+g5bbcefc8c974816cc599f1b8e336c6ea8a45eeb4; cp -a /src /tmp/omni-src; cd /tmp/omni-src; uv build --wheel --out-dir /out'
 ```
 
 Select the exact wheel filename printed by `ls wheels/*.whl`:
@@ -36,7 +43,7 @@ Select the exact wheel filename printed by `ls wheels/*.whl`:
 OMNI_WHEEL=wheels/<exact-vllm_omni-wheel-filename>.whl PUSH=1 sh scripts/pipeline.sh build
 ```
 
-A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. Without a wheel, explicitly supplying the full source commit selects the pinned archive; an empty `OMNI_SOURCE_COMMIT` retains the prepared base package. All modes must pass the same native compatibility checks. A plain v0.34.0 package is not expected to pass the judged-pipeline check.
+A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. Without a wheel, explicitly supplying the full source commit selects the pinned archive; an empty `OMNI_SOURCE_COMMIT` retains the prepared base package. All modes must pass the same native compatibility checks.
 
 ## Native distributed stage deployment
 

@@ -211,7 +211,7 @@ class WireRecovery(unittest.IsolatedAsyncioTestCase):
 
 def load_native(root):
     """Run the real pinned Native failure handler and typed event serializers on CPU."""
-    from test_realtime_wire_projection import patched, exec_module, without_engine_imports, EVENT_EDITS
+    from test_realtime_wire_projection import pinned_audio, patched, exec_module, without_engine_imports, EVENT_EDITS
     from omniduplex_native.patch_provider_turn_failure import RUNNER_EDITS
     root = Path(root)
     wire = runpy.run_path(str(root/"protocol/realtime/events.py"))
@@ -221,6 +221,7 @@ def load_native(root):
         realtime_events=Box(**wire),REALTIME_ERROR_TYPES_BY_CODE={})
     source = patched((root/"engine/duplex/realtime_events.py").read_text(),EVENT_EDITS)
     projector=exec_module("od_r01_projector",without_engine_imports(source),
+        **pinned_audio(root),
         **{k:v for k,v in duplex.__dict__.items() if not k.startswith("__")},
         realtime_audio_format_object=lambda _,sample_rate_hz:{"type":"audio/pcm","rate":sample_rate_hz},
         RealtimeInputDefaults=lambda:Box(input_audio_format="pcm16",input_sample_rate_hz=16000,

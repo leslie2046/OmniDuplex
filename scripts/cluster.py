@@ -19,7 +19,7 @@ API_SERVICES = ("asr-api", "llm-api", "tts-api")
 HEAD_ACTIONS = ("status", "probe", "drain", "resume", "seal")
 ACTIONS = ("config", "pull", "start", "stop", "logs", "ps", "verify", *HEAD_ACTIONS)
 PREFIX = "io.omniduplex.cluster."
-IMAGE = "${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}"
+IMAGE = "${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native}"
 
 
 def check_daemon():

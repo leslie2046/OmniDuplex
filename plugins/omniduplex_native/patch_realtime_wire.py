@@ -14,14 +14,7 @@ EMITTER_EDITS = [(
 # Only the append branch emits unbound idle notices for every silent frame.
 # The explicit empty commit still emits its terminal decision/acknowledgement.
 RUNNER_EDITS = [(
-    '''                self.emit(
-                    {
-                        "type": "response.listen",
-                        "session_id": session.session_id,
-                        "epoch": session.epoch,
-                        "reason": "silence_or_noise",
-                    }
-                )
+    '''                self._emit_silence_or_noise_listen(event)
                 await self._maybe_commit_vad_turn(vad_result)''',
     '''                # No public event per silent append: VAD edges and
                 # explicit commit/Judge decisions retain their own events.

@@ -54,8 +54,11 @@ if os.environ.get("BUILD_TEST_FAIL") in args:
         self.assertEqual(result.stdout.count("Images to build:"), 1)
         builds = [c for c in calls if c[0] == "build"]
         self.assertEqual(len(builds), 4)
+        self.assertIn("OMNI_BASE_IMAGE=vllm/vllm-omni:v0.36.0", builds[0])
+        self.assertIn("OMNI_SOURCE_COMMIT=", builds[0])
+        self.assertIn("OMNI_PACKAGE_SOURCE=base", builds[0])
         self.assertEqual([c[c.index("-t") + 1] for c in builds], [REGISTRY + name for name in (
-            "omniduplex:0.34.0-native", "omniduplex-console-api:v1",
+            "omniduplex:0.36.0-native", "omniduplex-console-api:v1",
             "omniduplex-console-web:v1",
             "omniduplex-node-agent:v1")])
         self.assertTrue(any(c[:2] == ["run", "--rm"] for c in calls))

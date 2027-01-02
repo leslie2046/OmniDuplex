@@ -4,11 +4,15 @@ from omniduplex_native.patch_api_stage import edit
 
 def patch():
     edit("vllm_omni.distributed.omni_connectors.connectors.shm_connector", [
-        ('''        """Map a logical key to an OS segment name."""
-        return key
-''', '''        """Map a logical key to an OS segment name."""
-        from omniduplex_native.cluster_config import segment_name
+        # v0.36 atomic chunks already live under the connector's scoped
+        # directory. Only the POSIX shared-memory fallback needs a scoped key.
+        ('''        return key
+
+    def _shm_exists(self, key: str) -> bool:
+''', '''        from omniduplex_native.cluster_config import segment_name
         return segment_name(self.config.get("wakeup_scope"), key)
+
+    def _shm_exists(self, key: str) -> bool:
 '''),
         ('''                shm_handle = metadata["shm"]
                 lock_file = self._lock_file(shm_handle["name"])

@@ -32,10 +32,10 @@ def patch():
         call["api_context"] = parsed["api_context"]
     return call if call is not None else _INVALID_FUNCTION_CALL
 """),
-        ("""                history_len=len(session.history),
+        ("""                source_id=source_id,
             )
         except Exception:
-            # The call is already in the ledger""", """                history_len=len(session.history),
+            # The call is already in the ledger""", """                source_id=source_id,
                 **({"api_context": function_call["api_context"]} if "api_context" in function_call else {}),
             )
         except Exception:
@@ -139,28 +139,22 @@ def patch_tts_routing():
 """),
     ])
     edit("vllm_omni.engine.orchestrator", [
-        ("""            and (not self.async_chunk or not self._stage_receives_async_chunks(stage_id + 1))
-""", """            and (not self.async_chunk or not self._stage_receives_async_chunks(self._next_stage_id(stage_id, req_state)))
+        ("""        next_logical = self._resolve_next_stage_id(stage_id)
+""", """        next_logical = self._next_stage_id(stage_id, req_state)
 """),
-        ("""    def _next_stage_already_submitted(self, stage_id: int, req_state: OrchestratorRequestState) -> bool:
-        return (stage_id + 1) in req_state.stage_submit_ts
-""", """    def _next_stage_id(self, stage_id: int, req_state: OrchestratorRequestState) -> int:
+        ("""    def _next_stage_already_submitted(
+""", """    def _next_stage_id(self, stage_id, req_state, target_stage_id=None):
         from omniduplex_native.api_tts_profile import next_stage
-        return next_stage(stage_id, req_state)
+        if target_stage_id is None:
+            target_stage_id = next_stage(stage_id, req_state)
+        return self._resolve_next_stage_id(stage_id, target_stage_id)
 
-    def _next_stage_already_submitted(self, stage_id: int, req_state: OrchestratorRequestState) -> bool:
-        return self._next_stage_id(stage_id, req_state) in req_state.stage_submit_ts
+    def _next_stage_already_submitted(
 """),
-        ("""                stage_id=src_stage_id + 1,
-                operation="inter-stage forward",
-""", """                stage_id=self._next_stage_id(src_stage_id, req_state),
-                operation="inter-stage forward",
-"""),
-        ("""        next_logical = src_stage_id + 1
-        next_pool = self.stage_pools[next_logical]
-""", """        next_logical = self._next_stage_id(src_stage_id, req_state)
-        next_pool = self.stage_pools[next_logical]
-"""),
+        ("""        next_logical = self._resolve_next_stage_id(src_stage_id, target_stage_id)
+        guard = self._shared_requests.submission(req_id)""",
+         """        next_logical = self._next_stage_id(src_stage_id, req_state, target_stage_id)
+        guard = self._shared_requests.submission(req_id)"""),
     ])
     edit("vllm_omni.entrypoints.omni_base", [
         ("""        return get_final_stage_id_for_e2e(

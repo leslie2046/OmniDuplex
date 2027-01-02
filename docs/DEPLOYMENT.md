@@ -40,9 +40,9 @@ sh scripts/console.sh start --admin-subject "YOUR_OIDC_SUB"
 
 在构建机复制 `.env.build.example` 至 `.env.build`（已有文件保留）。填写仓库和标签，PUSH=1 表示全部构建成功后推送，PUSH=0 仅构建。执行 `sh scripts/build-all.sh`。
 
-包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `v1`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
+包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签为 `0.36.0-native`，其余默认 `v1`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
 
-构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。编排回归不需要 Docker daemon；实际构建、推送和部署结果须分别检查，不以编排测试代替。
+构建机需 Docker、Python 3、可获取官方 `vllm/vllm-omni:v0.36.0` 镜像，推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。编排回归不需要 Docker daemon；实际构建、推送和部署结果须分别检查，不以编排测试代替。
 
 ### 同机一键启动、停止、升级
 
@@ -82,7 +82,7 @@ CONSOLE_OMNI_NETWORK=omniduplex-node-agent_default
 CONSOLE_PROVIDER_RESOLVER_HOST=true
 
 # .env.pipeline
-OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native
+OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native
 NODE_AGENT_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex-node-agent:v1
 ```
 
@@ -134,7 +134,7 @@ python3 scripts/console.py deploy
 ![独立 Stage 容器架构](architecture-stages.svg)
 
 - 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。共享 `cascade` 还启动独立 asr-api、llm-api、tts-api CPU Worker；本地模型容器仍保留。同一 Head 按应用绑定选择对应路径。 [API TTS Stage](API_TTS.md)
-- 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
+- 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
 - 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。默认使用可信单机部署。全级联可显式启用[跨主机 ASR 和 LLM](#remote-native-stages)。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
@@ -262,14 +262,15 @@ test -f .env.pipeline || cp .env.pipeline.example .env.pipeline
 
 ### 2. 构建镜像
 
-在构建机的 `.env.build` 设置 BUILD_REGISTRY、IMAGE_TAG 和 PUSH。单独构建 Native 和全量构建共用这些设置。IMAGE_REPOSITORY 可指定完整 Native 仓库名，优先于 BUILD_REGISTRY。首次从官方镜像构建时，在同一文件设置以下两项。
+在构建机的 `.env.build` 设置 BUILD_REGISTRY、IMAGE_TAG 和 PUSH。单独构建 Native 和全量构建共用这些设置。IMAGE_REPOSITORY 可指定完整 Native 仓库名，优先于 BUILD_REGISTRY。默认保留官方镜像内的 vLLM 和 vLLM-Omni 0.36.0。已有构建机请检查 Shell 和 `.env.build`，移除旧的 `OMNI_WHEEL`，按下列值替换旧镜像、标签和源码覆盖。
 
 ```dotenv
-OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
-OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
+OMNI_BASE_IMAGE=vllm/vllm-omni:v0.36.0
+OMNI_SOURCE_COMMIT=
+IMAGE_TAG=0.36.0-native
 ```
 
-若已准备相同上游版本的本地基础镜像，改用 OMNI_BASE_IMAGE=omniduplex-base:native 并清空 OMNI_SOURCE_COMMIT。需要推送时先登录对应仓库并设置 PUSH=1，然后执行以下命令。
+本地基础镜像必须使用同版推理栈。构建成功后将推理机 `.env.pipeline` 的 `OMNI_IMAGE` 指向实际产物。用 `sh scripts/pipeline.sh cascade config` 或 `sh scripts/pipeline.sh e2e config` 核对镜像。停流后统一替换 Head 和全部 Worker，回退时一并还原原镜像、配置和脚本。需要推送时先登录对应仓库并设置 PUSH=1，然后执行以下命令。
 
 ```sh
 sh scripts/pipeline.sh build
@@ -282,12 +283,12 @@ sh scripts/pipeline.sh build
 本地构建时在 GPU 服务器 .env.pipeline 中设置：
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native
+OMNI_IMAGE=omniduplex:0.36.0-native
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=1
 ```
 
-私有仓库部署使用默认值 `OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，然后执行：
+私有仓库部署使用默认值 `OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native`，然后执行：
 
 ```sh
 sh scripts/pipeline.sh e2e pull
@@ -359,7 +360,7 @@ sh scripts/pipeline.sh cascade_judge_9b start
 sh scripts/pipeline.sh cascade_judge_9b logs head
 ```
 
-固定使用 0.34.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
+固定使用 0.36.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
 
 ### Stage 性能指标
 
@@ -367,7 +368,7 @@ sh scripts/pipeline.sh cascade_judge_9b logs head
 
 ### 日常快速构建（本地 Runtime Base）
 
-已准备 `omniduplex-base:native` 时，沿用[构建镜像](#2-构建镜像)的命令和 `.env.build`。模板 PUSH=0 仅构建；未配置文件或变量时，单独 Native 构建脚本默认 PUSH=1，须显式确认。基础镜像缺失时直接报错，不自动联网安装；如需首次官方镜像构建，显式提供锁定上游 SHA 和基础镜像。
+沿用[构建镜像](#2-构建镜像)的命令和 `.env.build`。模板 PUSH=0 仅构建；未配置文件或变量时，单独 Native 构建脚本默认 PUSH=1，须显式确认。默认按需拉取官方镜像，显式选择本地 `omniduplex-base:native` 时若缺失则报错。
 
 ### Server input idle timeout
 Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Generation alone retains at most 120 additional seconds of grace. For ACK-only playback, Native tracks the response/epoch and server-sent audio cursor. Only validated, strictly advancing actual played-millisecond acknowledgements protect an outstanding response beyond the original absolute grace, until 120 seconds without effective progress. A fully played current audio chunk is not a final acknowledgement while the same response is still generating; final completion requires generation to end and the playback cursor to catch up. A first outstanding playback with no advancing ACK remains bounded by the original absolute grace and the 120-second stall window. Repeated, stale, invalid, out-of-bound acknowledgements, output generation and heartbeats do not renew progress. Once a naturally completed response has a validated final playback ACK, the configured idle window starts again at the later of generation completion and final playback confirmation, independently of the last-input clock. Explicit clear, cancellation, failure, duplicate/late ACK and stale owners do not restart the idle window. The generation/no-progress protection remains bounded; completion of an independent response does not expand another response’s protection budget. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.pipeline` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
