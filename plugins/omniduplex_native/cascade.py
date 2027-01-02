@@ -744,7 +744,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def function_call_releases_turn(self, model_result):
         return model_result.get("cascade_tool_ends_turn") is True
 
-    def note_published_function_call(self, runtime_config, *, call_id, history_len, api_context=None):
+    def note_published_function_call(self, runtime_config, *, call_id, history_len, source_id=None, api_context=None):
         updated = {**runtime_config, "cascade_batch": [*runtime_config.get("cascade_batch", []), call_id]}
         if api_context is not None:
             updated["cascade_api_calls"] = {**runtime_config.get("cascade_api_calls", {}),

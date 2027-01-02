@@ -129,13 +129,17 @@ class RequestTraceTests(TestCase):
             channel.write_text("""from collections.abc import Mapping
 class Channel:
     async def standalone(self, model_result, function_call, response_id, model_turn_id):
-        await self._expose_function_call(function_call, response_id=response_id, model_turn_id=model_turn_id)
+        data_plane_request_id = model_result.get("data_plane_request_id")
+        await self._expose_function_call(
+            function_call, response_id=response_id, model_turn_id=model_turn_id, request_id=data_plane_request_id
+        )
     async def _expose_function_call(
         self,
         function_call: Mapping[str, object],
         *,
         response_id: str | None = None,
         model_turn_id: int | None = None,
+        request_id: str | None = None,
     ) -> None:
         session = self.session
         event = {"response_id": response_id, "call_id": function_call["call_id"]}
@@ -143,10 +147,12 @@ class Channel:
             event["model_turn_id"] = model_turn_id
         self._out.emit(event)
     async def spoken(self, model_result, function_call, speech_response_id):
+        request_id = model_result.get("data_plane_request_id")
         if True:
             if True:
                 await self._expose_function_call(
                     function_call,
+                    request_id=request_id,
                     response_id=speech_response_id if isinstance(speech_response_id, str) else None,
                     model_turn_id=coerce_int(model_result.get("model_turn_id")),
                 )
@@ -159,13 +165,17 @@ from dataclasses import dataclass
 class FunctionCallArgumentsDone:
     response_id: str
     item_id: str
+    output_index: int
     call_id: str
     arguments: str
     wire_type = "response.function_call_arguments.done"
 def _function_call_done_events(state: RealtimeProjectionState, event: dict[str, object]) -> list[DuplexEvent]:
+    output_index = 2
     response_id, item_id, call_id, arguments = (event["response_id"], "item", event["call_id"], "{}")
     return [
-        FunctionCallArgumentsDone(response_id=response_id, item_id=item_id, call_id=call_id, arguments=arguments),
+        FunctionCallArgumentsDone(
+            response_id=response_id, item_id=item_id, output_index=output_index, call_id=call_id, arguments=arguments
+        ),
     ]
 """)
             apply_tool_trace(root)
@@ -193,6 +203,7 @@ def _function_call_done_events(state: RealtimeProjectionState, event: dict[str, 
             self.assertEqual(only.metadata, {"vllm_omni":{"omniduplex_input_item_id":"voice-2"}})
             for source, event in zip((a, b), emitted[:2]):
                 projected, = pn["_function_call_done_events"](None, event)
+                self.assertEqual(projected.output_index, 2)
                 self.assertEqual(projected.wire_type, "response.function_call_arguments.done")
                 self.assertEqual(projected.metadata, {"vllm_omni": {
                     "omniduplex_request_trace": request_trace_snapshot(source)}})

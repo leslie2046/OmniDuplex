@@ -203,7 +203,7 @@ def final_stage(runtime_config, stage_count):
 def next_stage(stage_id, request):
     if enabled() and stage_id == 2 and request.session_owned and request.final_stage_id == STAGE_ID:
         return STAGE_ID
-    return stage_id + 1
+    return None  # Let the upstream resolver follow the pipeline topology.
 
 
 def configure(config, argv):

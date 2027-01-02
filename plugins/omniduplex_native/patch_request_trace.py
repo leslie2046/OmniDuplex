@@ -25,11 +25,13 @@ NEW = LAST.replace(OLD, '''        private_stage_io = model_result.get("omnidupl
 
 TOOL_EDITS = {
     "engine/duplex/session/model_channel.py": [
-        ('''        await self._expose_function_call(function_call, response_id=response_id, model_turn_id=model_turn_id)''',
+        ('''        await self._expose_function_call(
+            function_call, response_id=response_id, model_turn_id=model_turn_id, request_id=data_plane_request_id
+        )''',
          '''        from omniduplex_native.request_trace import tool_metadata
         await self._expose_function_call(
             function_call, response_id=response_id, model_turn_id=model_turn_id,
-            request_metadata=tool_metadata(model_result),
+            request_id=data_plane_request_id, request_metadata=tool_metadata(model_result),
         )'''),
         ('''    async def _expose_function_call(
         self,
@@ -37,6 +39,7 @@ TOOL_EDITS = {
         *,
         response_id: str | None = None,
         model_turn_id: int | None = None,
+        request_id: str | None = None,
     ) -> None:''',
          '''    async def _expose_function_call(
         self,
@@ -44,6 +47,7 @@ TOOL_EDITS = {
         *,
         response_id: str | None = None,
         model_turn_id: int | None = None,
+        request_id: str | None = None,
         request_metadata: Mapping[str, object] | None = None,
     ) -> None:'''),
         ('''        if session.capabilities.supports_input_processing_ack and model_turn_id is not None:
@@ -56,12 +60,14 @@ TOOL_EDITS = {
         self._out.emit(event)'''),
         ('''                await self._expose_function_call(
                     function_call,
+                    request_id=request_id,
                     response_id=speech_response_id if isinstance(speech_response_id, str) else None,
                     model_turn_id=coerce_int(model_result.get("model_turn_id")),
                 )''',
          '''                from omniduplex_native.request_trace import tool_metadata
                 await self._expose_function_call(
                     function_call,
+                    request_id=request_id,
                     response_id=speech_response_id if isinstance(speech_response_id, str) else None,
                     model_turn_id=coerce_int(model_result.get("model_turn_id")),
                     request_metadata=tool_metadata(model_result),
@@ -78,12 +84,14 @@ class _RequestTracedFunctionCallDone(FunctionCallArgumentsDone):
 
 
 def _function_call_done_events(state: RealtimeProjectionState, event: dict[str, object]) -> list[DuplexEvent]:'''),
-        ('''        FunctionCallArgumentsDone(response_id=response_id, item_id=item_id, call_id=call_id, arguments=arguments),''',
+        ('''        FunctionCallArgumentsDone(
+            response_id=response_id, item_id=item_id, output_index=output_index, call_id=call_id, arguments=arguments
+        ),''',
          '''        (_RequestTracedFunctionCallDone(
-            response_id=response_id, item_id=item_id, call_id=call_id, arguments=arguments,
+            response_id=response_id, item_id=item_id, output_index=output_index, call_id=call_id, arguments=arguments,
             metadata={"vllm_omni": event["vllm_omni"]},
         ) if isinstance(event.get("vllm_omni"), Mapping) else
-            FunctionCallArgumentsDone(response_id=response_id, item_id=item_id, call_id=call_id, arguments=arguments)),'''),
+            FunctionCallArgumentsDone(response_id=response_id, item_id=item_id, output_index=output_index, call_id=call_id, arguments=arguments)),'''),
     ],
 }
 

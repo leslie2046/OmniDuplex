@@ -1,7 +1,6 @@
 # Experimental CUDA-only L20 profile; adapted from Apache-2.0 vLLM-Omni v0.34.0.
 # Source: 06a28821a7f72bdb436c3df656b10f67fded0846, vllm_omni/deploy/minicpmo_4_5.yaml
 pipeline: minicpmo_4_5
-model_runner: v1
 async_chunk: true
 session_mode: duplex
 duplex_session:
@@ -97,7 +96,6 @@ stages:
       detokenize: true
 platforms:
   cuda:
-    model_runner: v2
     connectors:
       connector_of_shared_memory:
         extra:

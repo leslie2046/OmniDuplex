@@ -66,7 +66,7 @@ jobs:
       - name: Resolve exact upstream source pin
         id: native_pin
         run: |
-          pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
+          pin=$(sed -n 's/^ARG OMNI_RELEASE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           echo "sha=$pin" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
@@ -79,9 +79,9 @@ jobs:
           OMNI_R01_GATEWAY_FIXTURE: '1'
           OMNI_OTEL_ENABLED: '0'
         run: |
-          pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
+          pin=$(sed -n 's/^ARG OMNI_RELEASE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           root=$(mktemp -d)
-          python .github/ci/materialize-native-pin.py "$pin" "$root" "$RUNNER_TEMP/od-native-pin-packs" protocol/realtime/events.py protocol/duplex/events.py engine/duplex/realtime_events.py engine/duplex/session/runner.py
+          python .github/ci/materialize-native-pin.py "$pin" "$root" "$RUNNER_TEMP/od-native-pin-packs" protocol/realtime/audio.py utils/audio_resample.py protocol/realtime/events.py protocol/duplex/events.py engine/duplex/realtime_events.py engine/duplex/session/runner.py
           OMNI_WIRE_PINNED_SOURCE="$root/vllm_omni" python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
           python -B -m unittest discover -s tests -p test_realtime_r01_provider_fixture.py -v

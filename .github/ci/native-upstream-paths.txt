@@ -25,5 +25,7 @@ entrypoints/cli/serve.py
 entrypoints/duplex/serving.py
 errors.py
 protocol/duplex/events.py
+protocol/realtime/audio.py
 protocol/realtime/events.py
 protocol/realtime/items.py
+utils/audio_resample.py

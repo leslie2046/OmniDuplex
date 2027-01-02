@@ -4,6 +4,13 @@ def main():
     from vllm_omni.engine.duplex.response_judge import after_judge
     from omniduplex_native.bridge import asr2llm, judge2llm, asr2judge_with_context, llm2tts
     print("vllm:", version("vllm"), "vllm-omni:", version("vllm-omni"))
+    for package in ("vllm", "vllm-omni"):
+        if version(package).split("+")[0] != "0.36.0":
+            raise RuntimeError(f"Expected {package} 0.36.0, found {version(package)}")
+    from vllm_omni.engine.messages import TextInputUpdate
+    from vllm_omni.engine.stage_pool import StagePool
+    assert callable(StagePool.append_text)
+    assert TextInputUpdate(request_id="check", token_ids=[], final=True).final
     assert all(callable(x) for x in (after_judge, llm2tts, asr2llm, judge2llm, asr2judge_with_context))
     from vllm_omni.config.pipeline_registry import resolve_pipeline_config
     from omniduplex_native.cascade import register
@@ -24,7 +31,7 @@ def main():
     pcm = TTSOutputProcessor.materialize("check", StageEvent("check", PCMOutput(b"\x00\x40")))
     assert pcm.multimodal_output["audio"].tolist() == [0.5]
     register()
-    for key in ("minicpmo_4_5", "omniduplex_cascade_judged"):
+    for key in ("minicpmo_4_5", "minicpmo_5_5_audio", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)
         assert p is not None and p.duplex_plugin, key
         assert not p.get_validation_errors(), key

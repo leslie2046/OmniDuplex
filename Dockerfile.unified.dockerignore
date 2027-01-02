@@ -28,3 +28,7 @@ deploy/native/**
 !console/backend/app/
 !console/backend/app/providers/
 !console/backend/app/providers/**
+!scripts/
+scripts/**
+!scripts/realtime-asr-scheduler.py
+!tests/test_realtime_asr_scheduler.py

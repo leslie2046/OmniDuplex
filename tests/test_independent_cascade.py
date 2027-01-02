@@ -51,6 +51,7 @@ class IndependentCascadeTests(unittest.TestCase):
                                   skip_legacy_stage_forward=False)
         router = object.__new__(DuplexOrchestrator)
         router.plugin = plugin
+        router.request_states = {"turn": request}
         router.stage_pools = {3: SimpleNamespace(append_text=AsyncMock()),
                               STAGE_ID: SimpleNamespace(append_text=AsyncMock())}
         router._submit_partial_stage_forward = AsyncMock()
@@ -63,6 +64,7 @@ class IndependentCascadeTests(unittest.TestCase):
                 self.assertEqual(downstream.await_count, 3)
             router._submit_partial_stage_forward.assert_awaited_once()
             self.assertEqual(router._submit_partial_stage_forward.await_args.args[0].output.text, "先")
+            self.assertEqual(router._submit_partial_stage_forward.await_args.args[0].target_stage_id, STAGE_ID)
             updates = [call.args[0] for call in router.stage_pools[STAGE_ID].append_text.await_args_list]
             self.assertEqual(updates, [SpeechUpdate("turn", "说"), SpeechUpdate("turn", "", True)])
             router.stage_pools[3].append_text.assert_not_awaited()
@@ -70,6 +72,7 @@ class IndependentCascadeTests(unittest.TestCase):
 
         with patch.dict(os.environ, OMNIDUPLEX_INTERNAL_TTS_STAGE="1"):
             self.assertEqual(router._next_stage_id(2, request), STAGE_ID)
+            self.assertEqual(router._next_stage_id(2, request, target_stage_id=3), 3)
             self.assertEqual(router._next_stage_id(2, SimpleNamespace(session_owned=True, final_stage_id=local_final)), 3)
             asyncio.run(run())
 

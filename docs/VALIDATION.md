@@ -19,7 +19,7 @@ sh scripts/_test-native.sh --frontend-only
 使用已构建镜像执行后端单元测试（无 GPU）：
 
 ```sh
-OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native sh scripts/_test-native.sh
+OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native sh scripts/_test-native.sh
 ```
 
 真实 GPU 服务启动后，用独立 Realtime 客户端验证文本轮次和会话更新（需安装 Python websockets）：
