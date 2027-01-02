@@ -3,10 +3,11 @@ from time import monotonic
 import json
 import logging
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from anyio import CancelScope
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import Engine, func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -24,6 +25,7 @@ from types import SimpleNamespace
 from .api_route_proof import attach_tts, TTS_ACK_FIELD
 from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, recheck_tts, validate_choice
 from .config import Settings
+from . import cluster_gateway as cluster
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
@@ -101,6 +103,8 @@ class Grant:
     llm_profile: ModelProfile | None = field(default=None, repr=False)
     asr_validation: RouteValidation | None = field(default=None, repr=False)
     tts_validation: RouteValidation | None = field(default=None, repr=False)
+    cluster_channel: cluster.Channel | None = field(default=None, repr=False)
+    native_allocation: dict | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -114,7 +118,7 @@ def with_key(query):
         ApiKey.enabled, ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
 
 
-def authorize(engine, cfg, socket):
+def authorize(engine, cfg, socket, *, channel=None):
     params = socket.query_params
     models = params.getlist("model")
     try:
@@ -186,6 +190,13 @@ def authorize(engine, cfg, socket):
             raise CapacityExhausted()
         if app.model == E2E_MODEL and route_leases(db, cfg, upstream) >= cfg.e2e_max_sessions:
             raise CapacityExhausted()
+        if cluster.key(cfg, app.model):
+            if channel is None:
+                raise cluster.OfferRequired(app.model)
+            if channel.pipeline != app.model or upstream != cfg.upstream_for(app.model):
+                raise cluster.Rejected()
+        elif channel is not None or cluster.PROBE_HEADER in socket.headers:
+            raise cluster.Rejected()
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
@@ -247,9 +258,12 @@ def authorize(engine, cfg, socket):
                       browser_user_id=browser_user_id, llm_profile=llm_profile,
                       asr_validation=asr_validation[0] if asr_validation else None,
                       tts_validation=tts_validation[0] if tts_validation else None)
+        if channel is not None:
+            grant = replace(grant, cluster_channel=channel, native_allocation=channel.allocate(db, cfg, grant))
         sdk_user_ref = (digest(f"realtime-sdk-user:{app.id}:{sdk_user_id}")
                         if key_id and sdk_user_id != SDK_DEFAULT_USER else None)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
+                               native_allocation=cluster.audit(grant),
                                browser_user_id=browser_user_id, sdk_user_ref=sdk_user_ref,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,
@@ -294,9 +308,19 @@ def still_authorized(engine, cfg, grant, *, check_session=False):
 
 
 def finish(engine, grant, reason):
+    values = {"ended_at": now(), "end_reason": reason, "lease_until": None}
+    if getattr(grant, "cluster_channel", None):
+        values["native_allocation"] = cluster.audit(grant)
     with engine.begin() as conn:
         conn.execute(update(RealtimeSession).where(RealtimeSession.id == grant.id, RealtimeSession.ended_at.is_(None))
-                     .values(ended_at=now(), end_reason=reason, lease_until=None))
+                     .values(**values))
+
+
+async def renew_lease(engine, grant):
+    if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+        return False
+    channel = getattr(grant, "cluster_channel", None)
+    return channel is None or await channel.renew()
 
 
 async def relay_e2e(socket, upstream, engine, cfg, grant, wire):
@@ -411,7 +435,7 @@ async def relay_e2e(socket, upstream, engine, cfg, grant, wire):
                 if not await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant, check_session=True), AUTH_TIMEOUT):
                     return "revoked", 1008
                 if loop.time() >= next_renewal:
-                    if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+                    if not await renew_lease(engine, grant):
                         return "lease_expired", 1013
                     next_renewal = loop.time() + RENEW_SECONDS
             except (TimeoutError, SQLAlchemyError):
@@ -862,7 +886,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                     if not authorized:
                         return "revoked", 1008
                     if loop.time() >= next_renewal:
-                        if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+                        if not await renew_lease(engine, grant):
                             return "lease_expired", 1013
                         next_renewal = loop.time() + RENEW_SECONDS
                         if mcp:
@@ -916,7 +940,13 @@ def gateway_router(cfg: Settings, engine: Engine):
     @api.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
         try:
-            grant = await asyncio.to_thread(authorize, engine, cfg, socket)
+            grant = await cluster.authenticate(authorize, engine, cfg, socket)
+        except cluster.Rejected as error:
+            await socket.accept()
+            await socket.send_json({"type": "error", "error": {"code": error.code,
+                                    "message": "Native pipeline admission unavailable"}})
+            await socket.close(code=1013, reason=error.code)
+            return
         except ServiceUnderMaintenance:
             await socket.accept()
             await socket.send_json({"type":"error","error":{"code":"service_maintenance","message":"Inference service is under maintenance"}})
@@ -938,17 +968,23 @@ def gateway_router(cfg: Settings, engine: Engine):
         if not grant:
             await socket.close(code=1008)
             return
+        channel = getattr(grant, "cluster_channel", None)
         query = urlencode({"model": NATIVE_MODELS[grant.model], "duplex": 1, "autostart": 0})
         reason, code = "upstream_error", 1011
         try:
             await socket.accept()
-            async with FixedUpstream(grant.upstream + "?" + query, proxy=None,
+            options = await channel.prepare(grant) if channel else {}
+            async with FixedUpstream(grant.upstream + "?" + query, proxy=None, **options,
                                      open_timeout=5, close_timeout=1, max_size=2**22) as upstream:
                 if (await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
-                        and await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT)):
+                        and await renew_lease(engine, grant)):
                     reason, code = await relay(socket, upstream, engine, cfg, grant, WireProfile.from_query(socket.query_params))
                 else:
                     reason, code = "revoked", 1008
+        except cluster.Rejected as error:
+            reason, code = error.code, 1013
+            await socket.send_json({"type": "error", "error": {"code": reason,
+                                    "message": "Native pipeline admission unavailable"}})
         except WebSocketDisconnect:
             reason, code = "client_closed", 1000
         except ConnectionClosedOK:
@@ -958,11 +994,13 @@ def gateway_router(cfg: Settings, engine: Engine):
         except (OSError, WebSocketException, ValueError, RecursionError):
             pass
         finally:
-            # A database outage must not keep the client socket open.
-            with suppress(SQLAlchemyError, TimeoutError):
-                await asyncio.wait_for(asyncio.to_thread(finish, engine, grant, reason), AUTH_TIMEOUT)
+            # ASGI can cancel the handler on disconnect, including during
+            # a failed handshake. Finish both sides within a bounded scope.
+            with CancelScope(shield=True), suppress(SQLAlchemyError, TimeoutError):
+                if not channel or await channel.close():
+                    await asyncio.wait_for(asyncio.to_thread(finish, engine, grant, reason), AUTH_TIMEOUT)
             with suppress(WebSocketDisconnect, RuntimeError):
-                if grant.key_id is None and reason in BROWSER_CLOSE_REASONS:
+                if code == 1013 or (grant.key_id is None and reason in BROWSER_CLOSE_REASONS):
                     await socket.close(code=code, reason=reason)
                 else:
                     await socket.close(code=code)

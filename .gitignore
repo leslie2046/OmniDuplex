@@ -34,3 +34,5 @@ __pycache__/
 /.env.test.*
 !/.env.test.example
 /test-results/
+
+/deploy/cluster/

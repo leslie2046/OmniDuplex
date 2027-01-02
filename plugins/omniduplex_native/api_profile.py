@@ -70,6 +70,8 @@ def prepare_profile(config, argv):
     os.environ.pop(STAGE_ENV, None)
     os.environ.pop(TIMEOUT_ENV, None)
     changed = apply_stage_defaults(config)
+    from omniduplex_native.remote_stages import prepare_stages
+    changed = prepare_stages(config) or changed
     from omniduplex_native.api_tts_profile import configure as configure_tts
     changed = configure_tts(config, argv) or changed
     api = api_stage(config)

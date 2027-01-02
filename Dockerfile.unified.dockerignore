@@ -22,12 +22,17 @@ deploy/**
 !deploy/native/
 deploy/native/**
 !deploy/native/cascade_judge_9b.yaml
+!deploy/native/minicpmo.yaml
 
 !console/
 !console/backend/
 !console/backend/app/
 !console/backend/app/providers/
 !console/backend/app/providers/**
+!tests/test_remote_stages_native.py
+!tests/test_cluster_native.py
+!deploy/native/cluster-example/
+!deploy/native/cluster-example/cluster.json
 !scripts/
 scripts/**
 !scripts/realtime-asr-scheduler.py

@@ -127,13 +127,15 @@ python3 scripts/console.py deploy
 
 ## 原生 Stage 解耦部署
 
+全级联和端到端的多主机、多副本部署见[原生流水线跨主机部署](NATIVE_CLUSTER.md)。以下介绍原有的单机和双机固定拆分入口。
+
 与单容器部署并存。采用 vLLM-Omni 原生 `--stage-id none`（API + Orchestrator + OmniMaster）和 `--headless --stage-id N`，不使用自定义 HTTP Stage 协议。
 
 ![独立 Stage 容器架构](architecture-stages.svg)
 
 - 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。共享 `cascade` 还启动独立 asr-api、llm-api、tts-api CPU Worker；本地模型容器仍保留。同一 Head 按应用绑定选择对应路径。 [API TTS Stage](API_TTS.md)
 - 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.36.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
-- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
+- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。默认使用可信单机部署。全级联可显式启用[跨主机 ASR 和 LLM](#remote-native-stages)。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
 纯本地使用 `cascade_judge_9b`，共享部署使用 `cascade`（其启动脚本自动设置实验级联开关）。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
@@ -162,6 +164,58 @@ sh scripts/pipeline.sh cascade_judge_9b verify
 
 使用原 WebUI 端口；无需改变 Realtime 客户端地址。首次启动时 head 等待远程 Stage 注册，不能等待 head 健康后才启动 Stage。
 
+<a id="remote-native-stages"></a>
+
+### 全级联跨主机 ASR 和 LLM（实验性）
+
+本节的双机固定拆分仅支持 `sh scripts/pipeline.sh cascade`。A 始终运行唯一的 Head、Judge、Talker、Code2Wav、三个 API Worker 和 WebUI。两端通过 `OMNI_REMOTE_STAGES` 指定移到 B 的本地模型 Worker。应用仍按原来的绑定接入 A。Talker 和 Code2Wav 依赖共享内存，必须留在一起。
+
+| 两端的 `OMNI_REMOTE_STAGES` | A 另外运行 | B 运行 |
+| --- | --- | --- |
+| 不配置双机参数 | ASR、LLM | 无 |
+| `asr` | LLM | ASR（Stage 0） |
+| `llm` | ASR | LLM（Stage 2） |
+| `asr,llm` | 无 | ASR 和 LLM，各一个容器 |
+
+**先准备两台受信 Linux GPU 主机。** 使用支持 `!reset` 的 Docker Compose v2（已用 v2.26.1 检查配置）、Python 3、iproute2 和 NVIDIA Container Toolkit。为这两台机器建立专用的双端 WireGuard 隧道，每端的对端 AllowedIPs 限定为对方的 /32。只允许来自该隧道对端的推理流量，防火墙拒绝从其他接口访问隧道地址。原生 ZMQ 通道没有应用层认证和加密，不能直接暴露给公网、普通局域网或多租户网络。除了 Master 端口，B 还要能连接 A 隧道地址上的动态 TCP 端口（握手、数据、协调器）。不得将 Head HTTP 或 API Worker 的本机接口转发给 B。脚本检查隧道路由、源地址和接口类型，密钥、AllowedIPs 和防火墙由部署者核对。
+
+两端检出相同版本，使用[同一次构建的 Native 镜像](#2-构建镜像)，分别运行 `sh scripts/pipeline.sh init` 并编辑各自的 `.env.pipeline`。A 保留原有应用和 API 配置。B 从模板起步，不复制 A 的凭据。B 需要独立的模型缓存，A 仍需模型配置与预处理文件。两端的项目名、部署 YAML、本地 ASR 型号、远端各阶段的模型、容量和采样默认值须一致。B 的各容器还需要主模型元数据。切换放置、镜像或容量配置前先排空。已有单机部署先暂停接入、排空并用原配置执行 `sh scripts/pipeline.sh cascade stop`。
+
+两端填写以下配置，仅角色不同。每个键只保留一行，格式为 `KEY=value`。启动脚本优先读取同名进程环境变量。地址应替换为各自实际的私有 IPv4 隧道地址。
+
+```dotenv
+OMNI_NATIVE_ROLE=head
+OMNI_NATIVE_HEAD_IP=10.96.0.1
+OMNI_NATIVE_WORKER_IP=10.96.0.2
+OMNI_REMOTE_STAGES=llm
+OMNI_MASTER_PORT=29580
+OMNI_LOCAL_ASR_MODEL=Qwen/Qwen3-ASR-0.6B
+```
+
+B 把 `OMNI_NATIVE_ROLE` 改为 `worker`。示例只迁移 LLM。要同时迁移两个阶段，在两端都改为 `OMNI_REMOTE_STAGES=asr,llm`。按模型所在主机设置 `ASR_GPU_ID`、`LLM_GPU_ID`，两者默认沿用本机 `GPU_ID`。若 B 使用两张卡，可分别填 0 和 1。
+
+兼容早期 ASR 单独部署的 `OMNI_ASR_ROLE`、`OMNI_ASR_HEAD_IP`、`OMNI_ASR_WORKER_IP` 三项，等价于只迁移 ASR。升级前先用原版本脚本和配置停止两端，更新脚本和镜像。迁移到新写法时删除这三项，禁止两套混填。
+
+两台主机都使用本机 Docker Unix 套接字。在 A 运行 `ip route get 10.96.0.2`，B 运行 `ip route get 10.96.0.1`，核对路由都使用 WireGuard 且源地址正确。两端运行 `sh scripts/pipeline.sh cascade config`，核对 `services` 下 B 只有表中所选服务，A 没有这些本地 Worker，仍保留 `head`、`asr-api` 和 `llm-api`。配置输出可能含凭据，不要上传。容器入口根据角色替换原生命令的 Master 地址和 B 的副本地址，HTTP 仍绑定 `127.0.0.1`。
+
+```sh
+# A 先启动，在另一个终端观察 Head，不要等 A 的 start 返回才启动 B
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade logs head
+
+# B 在 A 等待注册期间启动
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade ps
+sh scripts/pipeline.sh cascade logs
+
+# A 的 start 成功后在 B 和 A 分别执行
+sh scripts/pipeline.sh cascade verify
+```
+
+B 的 `start` 只拉起所选容器，`verify` 逐个核对调度器进程、阶段身份和当前 Head 代次。B 的 `logs` 和 `pull` 默认覆盖所有选中阶段，也可追加本机的服务名。A 在同一代次的六个阶段都可路由并完成预热后启动 WebUI。经 Gateway 使用绑定本地 ASR 和 LLM 的应用完成文本、两轮语音、打断及下一轮恢复。结合两端 GPU 进程、同一请求的脱敏执行记录和客户端结果，逐项核实 B 执行了选定的识别或生成任务。不要直接相减两台主机上的单调时钟读数。
+
+**故障和回退。** 隔离测试时停止 B，等心跳过期后，A 的 `verify` 应失败，本地请求不能静默切到 API 模型。当前本地 LLM 不可用时，同一 Stage 的 API 路径也可能受影响。B 缺席时 A 启动超时，已启动的容器保留供排查。每个 Head 代次对每个远端阶段只接受一次注册，已注册的 B 退出、升级或更改放置时，先暂停接入并排空，依次在 B、A 用原配置运行 `sh scripts/pipeline.sh cascade stop`，再按上述顺序重建。回退单机时保持 B 停止，A 删除 `OMNI_NATIVE_ROLE`、`OMNI_NATIVE_HEAD_IP`、`OMNI_NATIVE_WORKER_IP` 和 `OMNI_REMOTE_STAGES`（旧写法删除原三项），确认 A 的模型缓存和显存足够，再执行 `sh scripts/pipeline.sh cascade start` 和 `sh scripts/pipeline.sh cascade verify` 并复测语音。此双机固定拆分不支持单独重启远端阶段、原地升级、同机一键脚本或通过 Agent 管理远端 Worker。
+
 ### 单独更新 Stage
 
 结束当前对话后，构建/推送镜像（如果修改了后端代码），只更新指定 Stage。例如：
@@ -184,7 +238,7 @@ sh scripts/pipeline.sh cascade_judge_9b stop
 
 可在 .env.pipeline 中设置 OMNI_MASTER_PORT（默认 29580）、OMNI_STAGE_INIT_TIMEOUT（默认 1200 秒）、OMNI_INIT_TIMEOUT（默认 1800 秒）以及 ASR_GPU_ID、JUDGE_GPU_ID、LLM_GPU_ID、TALKER_GPU_ID、CODEC_GPU_ID（缺省沿用 GPU_ID）。当前 YAML 的 devices: "0" 指每个容器中可见的单张 GPU。分容器会增加 CUDA context 等开销，单 L20 上需重新检查显存余量；不能认为单容器配置一定可原样运行。
 
-### 验收标准
+### 单机验收标准
 
 1. head 不启动本地模型进程，五个 headless Stage 正常注册。
 2. 完成语音、文本、多轮、listen_only、工具调用及流式 TTS 基础验证。
@@ -399,6 +453,8 @@ Agent Compose 挂载宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mou
 <a id="cascade_shared"></a>
 
 ## 共享全级联
+
+本节的启动和单槽位限制适用于原有部署。使用 [cluster 入口](NATIVE_CLUSTER.md) 时，API LLM 有独立槽位，按集群流程扩缩和探测。
 
 已有共享部署更新脚本后可直接使用 `sh scripts/pipeline.sh cascade pull`，沿用现有 Compose 项目和实例配置。
 

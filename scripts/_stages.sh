@@ -18,14 +18,14 @@ OMNI_TALKER_STAGE_ID=3
 OMNI_CODEC_STAGE_ID=4
 OMNI_API_TTS_STAGE_ID=5
 API_LLM=0
-# Never source the environment file as executable shell. Exact model coordinates only.
-local_model_setting() {
+# Never source the environment file as executable shell. Read literal KEY=value lines only.
+pipeline_setting() {
   key=$1; fallback=$2
   line=$(grep "^$key=" .env.pipeline || true)
   if [ -n "$line" ]; then printf '%s' "${line#*=}"; else printf '%s' "$fallback"; fi
 }
-OMNI_LOCAL_ASR_MODEL=${OMNI_LOCAL_ASR_MODEL-$(local_model_setting OMNI_LOCAL_ASR_MODEL Qwen/Qwen3-ASR-0.6B)}
-OMNI_LOCAL_TTS_MODEL=${OMNI_LOCAL_TTS_MODEL-$(local_model_setting OMNI_LOCAL_TTS_MODEL Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)}
+OMNI_LOCAL_ASR_MODEL=${OMNI_LOCAL_ASR_MODEL-$(pipeline_setting OMNI_LOCAL_ASR_MODEL Qwen/Qwen3-ASR-0.6B)}
+OMNI_LOCAL_TTS_MODEL=${OMNI_LOCAL_TTS_MODEL-$(pipeline_setting OMNI_LOCAL_TTS_MODEL Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)}
 case "$OMNI_LOCAL_ASR_MODEL" in Qwen/Qwen3-ASR-0.6B|Qwen/Qwen3-ASR-1.7B) ;; *) echo "Unsupported OMNI_LOCAL_ASR_MODEL" >&2; exit 2 ;; esac
 case "$OMNI_LOCAL_TTS_MODEL" in Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice|Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) ;; *) echo "Unsupported OMNI_LOCAL_TTS_MODEL" >&2; exit 2 ;; esac
 export OMNI_LOCAL_ASR_MODEL OMNI_LOCAL_TTS_MODEL
@@ -59,18 +59,71 @@ if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
   exit 2
 fi
+# Only allow a fixed list of Stage services. Never inherit unrelated Compose
+# profiles that might start a second Head or duplicate a remote Worker.
+if grep -E '^[[:space:]]*(export[[:space:]]+)?OMNI_((NATIVE|ASR)_(ROLE|HEAD_IP|WORKER_IP)|REMOTE_STAGES)([[:space:]]|=|$)' .env.pipeline |
+    grep -Evq '^OMNI_((NATIVE|ASR)_(ROLE|HEAD_IP|WORKER_IP)|REMOTE_STAGES)='; then
+  echo 'Use exact KEY=value lines for Stage placement in .env.pipeline.' >&2
+  exit 2
+fi
+OMNI_NATIVE_ROLE=${OMNI_NATIVE_ROLE-$(pipeline_setting OMNI_NATIVE_ROLE '')}
+OMNI_NATIVE_HEAD_IP=${OMNI_NATIVE_HEAD_IP-$(pipeline_setting OMNI_NATIVE_HEAD_IP '')}
+OMNI_NATIVE_WORKER_IP=${OMNI_NATIVE_WORKER_IP-$(pipeline_setting OMNI_NATIVE_WORKER_IP '')}
+OMNI_REMOTE_STAGES=${OMNI_REMOTE_STAGES-$(pipeline_setting OMNI_REMOTE_STAGES '')}
+# Accept the ASR-only preview as a complete configuration, never a partial mix.
+legacy_role=${OMNI_ASR_ROLE-$(pipeline_setting OMNI_ASR_ROLE '')}
+legacy_head=${OMNI_ASR_HEAD_IP-$(pipeline_setting OMNI_ASR_HEAD_IP '')}
+legacy_worker=${OMNI_ASR_WORKER_IP-$(pipeline_setting OMNI_ASR_WORKER_IP '')}
+if [ -n "$legacy_role$legacy_head$legacy_worker" ]; then
+  [ -z "$OMNI_NATIVE_ROLE$OMNI_NATIVE_HEAD_IP$OMNI_NATIVE_WORKER_IP$OMNI_REMOTE_STAGES" ] || {
+    echo 'Use either Native Stage placement or the ASR-only preview settings.' >&2; exit 2; }
+  OMNI_NATIVE_ROLE=$legacy_role
+  OMNI_NATIVE_HEAD_IP=$legacy_head
+  OMNI_NATIVE_WORKER_IP=$legacy_worker
+  if [ "$legacy_role" != local ]; then OMNI_REMOTE_STAGES=asr; fi
+fi
+OMNI_NATIVE_ROLE=${OMNI_NATIVE_ROLE:-local}
+placement=
+remote_services=
+case "$OMNI_NATIVE_ROLE" in
+  local)
+    [ -z "$OMNI_NATIVE_HEAD_IP$OMNI_NATIVE_WORKER_IP$OMNI_REMOTE_STAGES" ] || {
+      echo 'Remote stages require OMNI_NATIVE_ROLE=head or worker' >&2; exit 2; } ;;
+  head|worker)
+    [ "$OMNIDUPLEX_SHARED_LLM" = 1 ] || { echo 'Remote stages require cascade' >&2; exit 2; }
+    OMNI_MASTER_PORT=${OMNI_MASTER_PORT-$(pipeline_setting OMNI_MASTER_PORT 29580)}
+    export OMNI_NATIVE_ROLE OMNI_NATIVE_HEAD_IP OMNI_NATIVE_WORKER_IP OMNI_REMOTE_STAGES OMNI_MASTER_PORT COMPOSE_PROFILES=
+    python3 plugins/omniduplex_native/remote_stages.py validate || exit 2
+    # Validation above accepts only asr, llm and asr,llm.
+    remote_services=$(printf '%s' "$OMNI_REMOTE_STAGES" | tr ',' ' ')
+    placement="$OMNI_NATIVE_ROLE:$OMNI_NATIVE_HEAD_IP:$OMNI_NATIVE_WORKER_IP:$OMNI_MASTER_PORT:$OMNI_LOCAL_ASR_MODEL:$OMNI_REMOTE_STAGES"
+    case "${2:-}" in
+      upgrade|upgrade-images) echo 'Drain and stop both hosts before upgrading a split deployment.' >&2; exit 2 ;;
+    esac ;;
+  *) echo 'OMNI_NATIVE_ROLE must be local, head or worker' >&2; exit 2 ;;
+esac
+is_remote() {
+  case " $remote_services " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
 compose() {
-  if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"
-  else set -- --profile local-llm "$@"
+  if [ "$OMNI_NATIVE_ROLE" = worker ]; then
+    for stage in $remote_services; do set -- --profile "local-$stage" "$@"; done
+  else
+    if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"; fi
+    if ! is_remote llm; then set -- --profile local-llm "$@"; fi
+    if [ "$OMNI_NATIVE_ROLE" = head ] && ! is_remote asr; then set -- --profile local-asr "$@"; fi
+    set -- --profile judged "$@"
+    if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then set -- --profile api-asr "$@"; fi
+    set -- --profile local-tts "$@"
+    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then set -- --profile api-tts "$@"; fi
   fi
-  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then set -- --profile local-llm "$@"; fi
-  set -- --profile judged "$@"
-  if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then set -- --profile api-asr "$@"; fi
-  set -- --profile local-tts "$@"
-  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then set -- --profile api-tts "$@"; fi
+  if [ "$OMNI_NATIVE_ROLE" != local ]; then set -- -f docker-compose.remote-stages.yml "$@"; fi
   docker compose --env-file .env.pipeline -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
+  if [ "$OMNI_NATIVE_ROLE" = head ] && is_remote "$1"; then
+    echo "Manage $1 on the worker host." >&2; exit 2
+  fi
   case "$1" in
     head|asr|llm|webui|talker|code2wav) ;;
     tts-api) [ "$OMNI_TTS_API_ENABLED" = 1 ] || { echo 'Set OMNI_TTS_API_ENABLED=1 to use the tts-api worker.' >&2; exit 2; } ;;
@@ -81,7 +134,14 @@ validate_service() {
   esac
 }
 check_profile() {
-  for id in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"); do
+  containers=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")
+  for id in $containers; do
+    actual_placement=$(docker inspect --format '{{ or (index .Config.Labels "io.omniduplex.native-placement") (index .Config.Labels "io.omniduplex.asr-placement") }}' "$id")
+    if [ "$actual_placement" = "<no value>" ]; then actual_placement=; fi
+    if [ "$actual_placement" != "$placement" ]; then
+      echo 'Stage placement changed. Stop with the original configuration before switching.' >&2
+      exit 2
+    fi
     actual=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.stage-profile" }}' "$id")
     if [ "$actual" = cascade_judge_9b ]; then
       mode=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.shared-llm" }}' "$id")
@@ -191,8 +251,11 @@ start_stage() {
 # All containers start together; upstream phase locks serialize only profiling.
 # Poll every worker in one pass so an early exit in any stage fails promptly.
 start_parallel() {
-  workers="asr judge llm talker code2wav"
-  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
+  workers=judge
+  if ! is_remote asr; then workers="asr $workers"; fi
+  if ! is_remote llm; then workers="$workers llm"; fi
+  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="$workers llm-api"; fi
+  workers="$workers talker code2wav"
   if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then workers="$workers tts-api"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   # Intentional word splitting: workers contains only fixed service names.
@@ -256,7 +319,7 @@ start_parallel() {
     done
     pending=$remaining
     if [ -z "$pending" ]; then
-      echo 'All model stages ready'
+      if [ "$OMNI_NATIVE_ROLE" = local ]; then echo 'All model stages ready'; fi
       return 0
     fi
     sleep 2
@@ -462,7 +525,14 @@ assert all(s["stage_id"]==i and s["mode"]==("local" if sys.argv[2]=="1" and i==i
   return 1
 }
 start_instance() {
-  check_head_generation
+  if [ "$OMNI_NATIVE_ROLE" != local ]; then
+    # The route check must describe the machine that will bind the sockets.
+    endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+    case "$endpoint" in unix://*) ;; *) echo 'Remote placement requires local Docker on each host.' >&2; exit 2 ;; esac
+    case "${DOCKER_HOST:-}" in ""|unix://*) ;; *) echo 'Remote DOCKER_HOST is unsupported.' >&2; exit 2 ;; esac
+    python3 plugins/omniduplex_native/remote_stages.py network
+  fi
+  if [ "$OMNI_NATIVE_ROLE" != worker ]; then check_head_generation; fi
   if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
     for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
       if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
@@ -473,25 +543,58 @@ start_instance() {
   fi
   case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
   compose config --quiet
+  if [ "$OMNI_NATIVE_ROLE" = worker ]; then
+    gpu_preflight
+    compose up -d --no-build --no-recreate --no-deps $remote_services
+    echo "Started $remote_services. Run verify here and on the Head to check readiness."
+    return
+  fi
   if ! head_running; then gpu_preflight; fi
   if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
     start_parallel
   else
     # Do not wait for head HTTP health: the head waits for stage registration.
     compose up -d --no-build --no-recreate head
-    start_stage asr 0
+    if ! is_remote asr; then start_stage asr 0; fi
     if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
     start_stage judge 1
-    start_stage llm "$OMNI_LLM_STAGE_ID"
+    if ! is_remote llm; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
     if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
     start_stage talker "$OMNI_TALKER_STAGE_ID"
     start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then start_stage tts-api "$OMNI_API_TTS_STAGE_ID"; fi
   fi
+  if [ "$OMNI_NATIVE_ROLE" = head ]; then
+    head_id=$(compose ps -q head)
+    generation=$(head_generation "$head_id")
+    echo 'Waiting for all local and remote stages to be routable on this Head.'
+    python3 scripts/wait_head_http.py "$PROJECT" "$generation" --stages 6 --wait-seconds "${OMNI_STAGE_WAIT_SECONDS:-1200}"
+    check_generation startup
+  fi
   compose up -d --no-build --no-recreate --no-deps webui
 }
 
 service=${3:-}
+if [ "$OMNI_NATIVE_ROLE" = worker ]; then
+  case "${2:-}" in
+    config|start|stop|ps) [ "$#" -eq 2 ] || usage ;;
+    logs|pull)
+      [ "$#" -le 3 ] || usage
+      targets=$remote_services
+      if [ -n "$service" ]; then is_remote "$service" || usage; targets=$service; fi
+      check_profile
+      if [ "$2" = logs ]; then compose logs -f $targets; else compose pull $targets; fi
+      exit 0 ;;
+    verify)
+      [ "$#" -eq 2 ] || usage
+      check_profile
+      for target in $remote_services; do
+        compose exec -T "$target" python -m omniduplex_native.remote_stages verify "$target"
+      done
+      exit 0 ;;
+    *) echo "Worker host supports only config, start, verify, ps, logs, pull and stop for $remote_services." >&2; exit 2 ;;
+  esac
+fi
 case "${2:-}" in
   config) compose config ;;
   start)

@@ -138,6 +138,8 @@ class Settings(BaseSettings):
     api_asr_resolve_token: SecretStr = SecretStr('')
     api_tts_resolve_token: SecretStr = SecretStr('')
     e2e_upstream: str | None = None
+    cluster_cascade_key: SecretStr = SecretStr("")
+    cluster_e2e_key: SecretStr = SecretStr("")
     e2e_max_sessions: int = Field(default=1, ge=1, le=65535)
     mcp_executor_enabled: bool = True
     provider_key_dir: str = "keys"
@@ -205,6 +207,23 @@ class Settings(BaseSettings):
             "OD_API_ASR_RESOLVE_TOKEN": self.api_asr_resolve_token.get_secret_value(),
             "OD_API_TTS_RESOLVE_TOKEN": self.api_tts_resolve_token.get_secret_value(),
         }
+        cluster_keys = {PUBLIC_MODEL: self.cluster_cascade_key.get_secret_value(),
+                        E2E_MODEL: self.cluster_e2e_key.get_secret_value()}
+        used_keys = {key, *resolver_tokens.values()}
+        for pipeline, admission_key in cluster_keys.items():
+            if not admission_key:
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", admission_key) or admission_key in used_keys:
+                raise ValueError("Use independent 32–256 character cluster admission keys")
+            used_keys.add(admission_key)
+            upstream = self.upstream_for(pipeline)
+            if not upstream or pipeline in self.gateway_route_pools:
+                raise ValueError("A cluster requires one dedicated Native Head")
+            target = urlsplit(upstream)
+            if target.scheme != "wss" and target.hostname not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Cluster Gateway connections require TLS outside loopback")
+            if pipeline == PUBLIC_MODEL and self.cascade_managed_upstream and not self.shared_cascade:
+                raise ValueError("A managed cluster requires shared Cascade")
         if self.shared_cascade:
             if (not self.cascade_upstream or self.cascade_managed_upstream != self.cascade_upstream
                     or PUBLIC_MODEL in self.gateway_route_pools):

@@ -15,3 +15,5 @@
 
 !scripts/host_resources.py
 !scripts/host_network.py
+!scripts/cluster_agent.py
+!plugins/omniduplex_native/cluster_config.py

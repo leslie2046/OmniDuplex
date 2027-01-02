@@ -11,7 +11,7 @@ from pathlib import Path
 import secrets
 import threading
 
-from omniduplex_native import inference_capacity as cap
+from omniduplex_native import inference_capacity as cap, remote_stages
 
 REPORT = Path("/run/omniduplex-stage-capacity-contract.json")
 PROFILE = ("cascade_shared", "cascade_judge_9b")
@@ -29,6 +29,9 @@ _remote_budget = None
 
 
 def install_head_worker_budget(master, plans):
+    from omniduplex_native import cluster_config, cluster_registry
+    if cluster_config.enabled():
+        return cluster_registry.start_master(master, plans)
     project, profile = os.getenv("OMNI_CAPACITY_PROJECT"), os.getenv("OMNI_CAPACITY_PROFILE")
     if os.getenv("OMNI_CAPACITY_SERVICE") != "head" or not project or profile not in PROFILE:
         return
@@ -47,11 +50,12 @@ def deployment_query_response(master):
     budget = getattr(master, "_od_worker_budget", None)
     if budget is not None:
         result[_HEAD_QUERY_FIELD] = budget
-    return result
+    return remote_stages.advertise(result)
 
 
 def remember_head_worker_budget(response):
     global _remote_budget
+    remote_stages.check_master(response)
     _remote_budget = (response.get("deployment_id"), response.get(_HEAD_QUERY_FIELD)) if isinstance(response, dict) else None
 
 

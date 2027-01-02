@@ -44,7 +44,7 @@ class FixedTarget(connect):
         return exc
 
 
-def gateway_target(args, environ=None):
+def gateway_target(args, environ=None, *, model="minicpm-o"):
     source = os.environ if environ is None else environ
     file_values = read_literal_file(ROOT / ".env.test")
     values = {**file_values, **source}
@@ -59,15 +59,18 @@ def gateway_target(args, environ=None):
             or p.scheme not in ("ws","wss") or p.scheme=="ws" and p.hostname not in ("127.0.0.1","::1")
             or any(c.isspace() or ord(c)<32 for c in url)):
         raise ValueError("Invalid or insecure Gateway endpoint")
-    key = values.get(E2E_KEY,"")
+    field = {"minicpm-o": E2E_KEY, "cascade": "OD_PERF_LOCAL_KEY"}[model]
+    key = values.get(field, "")
     if not re.fullmatch(r"od_sk_[A-Za-z0-9_-]{4,512}",key):
-        raise ValueError("Missing dedicated end-to-end App API Key")
-    return urlunsplit((p.scheme,p.netloc,p.path,urlencode({"model":"minicpm-o","protocol":"od-v2"}),"")), {"Authorization":"Bearer "+key}
+        raise ValueError("Missing dedicated App API Key")
+    return urlunsplit((p.scheme,p.netloc,p.path,urlencode({"model":model,"protocol":"od-v2"}),"")), {"Authorization":"Bearer "+key}
 
 
-async def run(args):
+async def run(args, *, probe=None):
     if args.gateway:
         url, headers = gateway_target(args)
+        if probe:
+            headers["X-OmniDuplex-Probe"] = probe
         model = "minicpm-o"
     else:
         url = (args.url or "ws://127.0.0.1:8090/v1/realtime") + "?" + urlencode({"duplex":1,"autostart":0,"model":MODEL})
@@ -109,6 +112,7 @@ async def run(args):
         closed = asyncio.Event()
         async def read_events():
             durations = {}
+            audible = set()
             while True:
                 event = await receive()
                 kind = event.get("type")
@@ -125,11 +129,16 @@ async def run(args):
                         raise RuntimeError("Invalid PCM delta")
                     if rid not in durations and len(durations)>=32:
                         raise RuntimeError("Too many active responses")
+                    if probe and any(raw):
+                        audible.add(rid)
                     durations[rid] = durations.get(rid, Fraction(0)) + Fraction(len(raw)*500,rate)
                     cursor = int(durations[rid])
                     await send("playback.ack", response_id=rid, item_id=event.get("item_id"),
                                played_ms=cursor, committed_ms=cursor)
                 elif kind == "response.done" and rid and durations.get(rid, 0) > 0:
+                    if probe and rid not in audible:
+                        raise RuntimeError("Silent generation probe")
+                    audible.discard(rid)
                     status = (event.get("response") or {}).get("status")
                     if status != "completed":
                         raise RuntimeError("Audio response did not complete: " + str(status))
@@ -165,7 +174,7 @@ async def run(args):
                         rid, duration = responses.get_nowait()
                         if rid not in seen:
                             seen.add(rid)
-                            print(f"Round {index}: {rid}, audio={duration}ms, elapsed={time.monotonic()-started:.2f}s", flush=True)
+                            print(f"Round {index} audio={duration}ms elapsed={time.monotonic()-started:.2f}s", flush=True)
                             break
                     await append(SILENCE)
             await send("session.close")

@@ -68,6 +68,31 @@ BUDGET_REPLACEMENTS = (
 )
 
 
+PLACEMENT_REPLACEMENTS = (
+ ('vllm_omni.engine.stage_engine_startup',
+    '        frames = reg_socket.recv_multipart()\n',
+    '        from omniduplex_native import remote_stages\n'
+    '        frames, peer = remote_stages.receive(reg_socket)\n'),
+ ('vllm_omni.engine.stage_engine_startup',
+    '        stage_id_raw = msg.get("stage_id")\n',
+    '        if not remote_stages.permit(self, msg, peer):\n'
+    '            logger.warning("Rejected native registration: unexpected native Stage placement or generation")\n'
+    '            reg_socket.send_multipart([identity, msgspec.msgpack.encode({"error": "placement_rejected"})])\n'
+    '            return None\n'
+    '        stage_id_raw = msg.get("stage_id")\n'),
+ ('vllm_omni.engine.stage_engine_startup',
+    '            reg_sock.send(msgspec.msgpack.encode(payload))\n',
+    '            from omniduplex_native import remote_stages\n'
+    '            remote_stages.stamp(payload)\n'
+    '            reg_sock.send(msgspec.msgpack.encode(payload))\n'),
+ ('vllm_omni.engine.stage_engine_startup',
+    '            handshake_address: str = response_msg["handshake_address"]\n',
+    '            if response_msg.get("error") == "placement_rejected":\n'
+    '                raise RuntimeError("Head rejected native registration: check native Stage placement and generation")\n'
+    '            handshake_address: str = response_msg["handshake_address"]\n'),
+)
+
+
 def patch():
     for module, (anchor, hook) in HOOKS.items():
         spec = importlib.util.find_spec(module)
@@ -93,7 +118,7 @@ def patch():
             source = source.replace(anchor, hook + anchor)
         compile(source, str(path), 'exec')
         path.write_text(source)
-    for module, anchor, replacement in (*((m, a, r) for m, (a, r) in REPLACEMENTS.items()), *BUDGET_REPLACEMENTS):
+    for module, anchor, replacement in (*((m, a, r) for m, (a, r) in REPLACEMENTS.items()), *BUDGET_REPLACEMENTS, *PLACEMENT_REPLACEMENTS):
         spec = importlib.util.find_spec(module)
         if spec is None or spec.origin is None:
             raise RuntimeError('Unsupported upstream capacity contract hook')

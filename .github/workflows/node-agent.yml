@@ -10,6 +10,15 @@ on:
       - 'deploy/native/node-agent.yaml'
       - 'tests/test_node_agent.py'
       - 'tests/test_host_network.py'
+      - 'tests/test_remote_stages.py'
+      - 'tests/test_cluster*.py'
+      - 'tests/test-cluster-agent.sh'
+      - 'plugins/omniduplex_native/*cluster*.py'
+      - 'deploy/native/cluster-example/**'
+      - 'deploy/native/node-agent-cluster.example.yaml'
+      - 'docker-compose.remote-stages.yml'
+      - 'plugins/omniduplex_native/remote_stages.py'
+      - 'plugins/omniduplex_native/patch_inference_capacity.py'
       - 'tests/test_stage_capacity_contract.py'
       - 'plugins/omniduplex_native/inference_capacity.py'
       - 'plugins/omniduplex_native/stage_capacity_contract.py'
@@ -53,6 +62,10 @@ jobs:
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
           python -m unittest discover -s tests -p test_stage_control.py -v
           python -m unittest discover -s tests -p test_wait_head_http.py -v
+          python -m unittest discover -s tests -p test_remote_stages.py -v
+          python -m pip install 'PyYAML==6.0.5'
+          python -m unittest discover -s tests -p test_cluster.py -v
+          python -m unittest discover -s tests -p test_cluster_control.py -v
           python -m unittest discover -s tests -p test_build_all.py -v
           python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh
@@ -66,12 +79,13 @@ jobs:
           CONTROL_RELEASE_DIR="$PWD" CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.pipeline -f docker-compose.node-agent.yml -f docker-compose.node-agent-release.yml config --quiet
           docker build -f Dockerfile.node-agent -t node-agent-ci .
           docker run --rm --entrypoint docker node-agent-ci compose version
-      - name: CPU-only container smoke test
+      - name: CPU-only container smoke tests for single and shared hosts
         if: steps.scope.outputs.run_agent != 'false'
         run: |
           docker run -d --name node-agent-ci --read-only --cap-drop ALL --security-opt no-new-privileges -v node-agent-ci:/state -v "$PWD/deploy/native/node-agent.yaml:/etc/omniduplex/node-agent.yaml:ro" node-agent-ci
           docker exec node-agent-ci python -c 'import time; time.sleep(2)'
           docker exec node-agent-ci python -c 'import urllib.request; from pathlib import Path; token=Path("/state/omniduplex-stages/control/token").read_text().strip(); req=urllib.request.Request("http://127.0.0.1:8187/projects/omniduplex-stages/v1/control/health",headers={"Authorization":"Bearer "+token}); assert urllib.request.urlopen(req,timeout=5).status==200'
+          sh tests/test-cluster-agent.sh node-agent-ci
       - name: Verify host network namespace and read-only binds
         if: steps.scope.outputs.run_agent != 'false'
         run: |

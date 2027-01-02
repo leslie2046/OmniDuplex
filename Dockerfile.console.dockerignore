@@ -40,3 +40,5 @@
 !plugins/omniduplex_native/qianwen_api.py
 !plugins/omniduplex_native/asr_model_profiles.py
 !plugins/omniduplex_native/llm_thinking_profiles.py
+!plugins/omniduplex_native/cluster_config.py
+!plugins/omniduplex_native/cluster_routes.py

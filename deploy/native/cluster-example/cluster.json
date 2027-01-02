@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "cluster": "voice",
+  "nodes": {
+    "a": {"address": "10.78.0.1", "gpus": {"0": 4, "1": 2}},
+    "b": {"address": "10.78.0.2", "gpus": {"0": 4, "1": 2}},
+    "c": {"address": "10.78.0.3", "gpus": {"0": 2, "1": 2}}
+  },
+  "pipelines": {
+    "cascade": {
+      "head": "a",
+      "master_port": 29580,
+      "http_port": 8090,
+      "max_sessions": 4,
+      "limits": {"asr": 2, "judge": 2, "llm": 1, "talker": 1, "code2wav": 1},
+      "api": false,
+      "workers": {
+        "ear": {"unit": "asr", "node": "b", "gpus": ["0"]},
+        "gate": {"unit": "judge", "node": "a", "gpus": ["0"]},
+        "chat": {"unit": "llm", "node": "c", "gpus": ["0"]},
+        "voice": {"unit": "speech", "node": "a", "gpus": ["1", "1"]}
+      }
+    },
+    "minicpm-o": {
+      "head": "a",
+      "master_port": 29581,
+      "http_port": 8091,
+      "max_sessions": 2,
+      "limits": {"thinker": 1, "tts": 1, "token2wav": 1},
+      "api": false,
+      "workers": {
+        "brain": {"unit": "thinker", "node": "b", "gpus": ["1"]},
+        "voice": {"unit": "speech", "node": "c", "gpus": ["1", "1"]}
+      }
+    }
+  }
+}

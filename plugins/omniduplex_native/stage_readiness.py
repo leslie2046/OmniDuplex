@@ -45,6 +45,11 @@ def install(app):
     from omniduplex_native.stage_otel import report_routable
     from omniduplex_native.local_models import public_models
 
+    from omniduplex_native.cluster_config import enabled as clustered
+    if clustered():
+        from omniduplex_native.cluster_http import install as install_cluster
+        install_cluster(app)
+
     observed_routable = set()
 
     @app.get("/internal/omniduplex/stage-readiness", include_in_schema=False)

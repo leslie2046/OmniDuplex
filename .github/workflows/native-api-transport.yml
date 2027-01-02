@@ -100,6 +100,7 @@ on:
       - 'plugins/omniduplex_native/stage_readiness.py'
       - 'plugins/omniduplex_native/patch_stage_readiness.py'
       - 'plugins/omniduplex_native/patch_inference_capacity.py'
+      - 'plugins/omniduplex_native/patch_cluster.py'
       - 'plugins/omniduplex_native/inference_capacity.py'
       - 'plugins/omniduplex_native/stage_capacity_contract.py'
       - 'tests/test_stage_capacity_contract.py'
@@ -150,7 +151,8 @@ jobs:
           pin=$(sed -n 's/^ARG OMNI_RELEASE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           root=$(mktemp -d)
-          python .github/ci/materialize-native-pin.py "$pin" "$root" "$RUNNER_TEMP/od-native-pin-packs" engine/duplex_orchestrator.py engine/duplex/session/runner.py engine/duplex/session/helpers.py engine/duplex/session/control.py engine/duplex/session/engine_session.py engine/duplex/session/emitter.py engine/duplex/turn_detection.py engine/duplex/vad.py engine/duplex/smart_turn.py engine/duplex/vad_batcher.py engine/duplex/realtime_events.py engine/duplex/events.py engine/duplex/delivery.py engine/duplex/pcm_reservation.py engine/duplex/session/append_task.py protocol/realtime/events.py protocol/realtime/items.py protocol/duplex/events.py engine/duplex/session/model_channel.py errors.py core/sched/omni_ar_scheduler.py engine/stage_engine_core_proc.py engine/stage_engine_core_client.py engine/stage_pool.py engine/stage_engine_startup.py engine/stage_runtime.py engine/membership_controller.py entrypoints/cli/serve.py entrypoints/duplex/serving.py protocol/realtime/audio.py utils/audio_resample.py
+          mapfile -t sources < .github/ci/native-upstream-paths.txt
+          python .github/ci/materialize-native-pin.py "$pin" "$root" "$RUNNER_TEMP/od-native-pin-packs" "${sources[@]}"
           touch "$root/vllm_omni/__init__.py"
           export PYTHONPATH="plugins:$root"
           OMNI_LLM_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_api_llm_head_timing.py -v
@@ -187,6 +189,9 @@ jobs:
           OMNI_BARGE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_barge_gate.py -v
           OMNI_TTS_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_tts_stream.py -v
           OMNI_CONSOLE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_console_output_modes.py -v
+          # Exercise all distributed runtime hooks on the same release and check idempotence.
+          python -m omniduplex_native.patch_cluster
+          python -m omniduplex_native.patch_cluster
       - run: python -m unittest discover -s tests -p test_input_idle.py -v
         env:
           PYTHONPATH: plugins
