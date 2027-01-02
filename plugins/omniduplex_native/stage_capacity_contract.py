@@ -29,6 +29,9 @@ _remote_budget = None
 
 
 def install_head_worker_budget(master, plans):
+    from omniduplex_native import cluster_config, cluster_registry
+    if cluster_config.enabled():
+        return cluster_registry.start_master(master, plans)
     project, profile = os.getenv("OMNI_CAPACITY_PROJECT"), os.getenv("OMNI_CAPACITY_PROFILE")
     if os.getenv("OMNI_CAPACITY_SERVICE") != "head" or not project or profile not in PROFILE:
         return

@@ -8,6 +8,7 @@
 | 系统架构 | [ARCHITECTURE](ARCHITECTURE.md) |
 | 实施计划、状态和验收 | [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)、[Project 导航](ROADMAP.md)、[验收矩阵](VALIDATION.md#20-验证矩阵) |
 | 构建、部署与运维 | [DEPLOYMENT](DEPLOYMENT.md)、[原生构建补充](../deploy/native/README.md) |
+| 原生流水线跨主机部署 | [多节点配置、扩缩容、故障恢复与实机验收](NATIVE_CLUSTER.md) |
 | 应用密钥接入 | 控制台「API 文档」 `/guide` · [Realtime API 正文](../console/src/realtime-api.md) |
 | 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md) |
 | 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API Provider 接入通用规范](API_PROVIDER.md)、[API ASR](API_ASR.md)、[API LLM](API_LLM.md)、[API TTS](API_TTS.md)、[端到端](END_TO_END.md) |

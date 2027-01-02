@@ -1,0 +1,4 @@
+{
+  "od-voice-cascade": {"profile": "cluster_cascade", "node": "b"},
+  "od-voice-minicpm-o": {"profile": "cluster_e2e", "node": "b"}
+}

@@ -176,7 +176,26 @@ class SharedClient:
         self.local.shutdown()
 
 
+class ClusterGPUClient:
+    """In cluster mode the API client has a separate, pinned pool entry."""
+    def __init__(self, local, api):
+        self.local = local
+        self.cluster_api = api
+
+    def __getattr__(self, name):
+        return getattr(self.local, name)
+
+    async def add_request_async(self, request):
+        if remote(request):
+            raise ValueError("API LLM request cannot run on a GPU worker")
+        return await self.local.add_request_async(request)
+
+
 def wrap_client(client, metadata, config, replica_id):
     from omniduplex_native.api_native_stage import NativeApiStageClient
     plan = SimpleNamespace(metadata=metadata, replica_id=replica_id, stage_vllm_config=config)
+    from omniduplex_native.cluster_config import enabled
+    if enabled():
+        plan.replica_id = 1
+        return ClusterGPUClient(client, NativeApiStageClient(plan) if replica_id == 0 else None)
     return SharedClient(client, NativeApiStageClient(plan))

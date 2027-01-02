@@ -26,7 +26,9 @@ class NativeRegistration(unittest.TestCase):
             master = startup.OmniMasterServer(HEAD, port, [0, 2])
             master.start()
             try:
-                subprocess.run([sys.executable, __file__, str(port)], check=True, timeout=90,
+                # The fresh process imports torch and vLLM before it connects.
+                # Bound cold startup separately from the 5 s registration deadlines.
+                subprocess.run([sys.executable, __file__, str(port)], check=True, timeout=180,
                                env={**os.environ, "OMNI_NATIVE_ROLE": "worker"})
                 for sid in (0, 2):
                     self.assertEqual(master.get_replica_host(sid), WORKER)

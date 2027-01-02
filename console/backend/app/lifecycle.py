@@ -1,7 +1,8 @@
 """Shared PostgreSQL leases and bounded issuer-scoped retention.
 
 Admission and renewal serialize on the existing access transaction lock.
-A lease measures gateway connections, not GPU execution or upstream capacity.
+A lease counts one Gateway connection. Native clusters also persist its
+physical assignment while API workers meter individual in-flight requests.
 """
 import asyncio
 import logging
@@ -46,12 +47,19 @@ def reserve(db, cfg):
 
 
 def renew(engine, grant):
+    values = {}
+    channel = getattr(grant, "cluster_channel", None)
+    if channel and channel.receipt:
+        # Record the last confirmed output evidence on the next renewal,
+        # even when a later transport failure prevents clean shutdown.
+        from .cluster_gateway import audit
+        values["native_allocation"] = audit(grant)
     with Session(engine) as db, db.begin():
         lock_access(db)
         stamp = db.scalar(select(func.clock_timestamp()))
         changed = db.execute(update(RealtimeSession).where(
             RealtimeSession.id == grant.id, RealtimeSession.ended_at.is_(None),
-            RealtimeSession.lease_until > stamp).values(lease_until=stamp + timedelta(seconds=LEASE_SECONDS)))
+            RealtimeSession.lease_until > stamp).values(lease_until=stamp + timedelta(seconds=LEASE_SECONDS), **values))
         return changed.rowcount == 1
 
 

@@ -45,3 +45,45 @@ docker run --rm --network none --add-host omni:127.0.0.1 \
 docker run --rm --network none \
   -v "$PWD/deploy/nginx-pipecat.conf:/etc/nginx/conf.d/default.conf:ro" \
   "$image" nginx -t
+
+# One private listener per logical Head. Keep credentials confined to
+# their individual hops, and never forward operator routes to loopback.
+docker run --rm --network none \
+  -v "$PWD/deploy/native/nginx-cluster.conf:/etc/nginx/cluster.inc:ro" \
+  --entrypoint sh "$image" -ec '
+    cat >/etc/nginx/conf.d/default.conf <<EOF
+server {
+  listen 127.0.0.1:18180;
+  set \$od_head_port 8090;
+  include /etc/nginx/cluster.inc;
+}
+server {
+  listen 127.0.0.1:8090;
+  location = /v1/realtime {
+    return 200 "\$arg_duplex|\$http_upgrade|\$http_x_omniduplex_admission|\$http_authorization|\$http_cookie";
+  }
+  location / {
+    return 200 "\$uri|\$http_authorization|\$http_x_omniduplex_admission|\$http_cookie";
+  }
+}
+EOF
+    nginx -t
+    nginx
+    trap "nginx -s stop" 0
+    base=http://127.0.0.1:18180
+    cluster=$base/internal/omniduplex/cluster
+    request() {
+      wget -q -O - --header="Cookie: private=true" --header="Authorization: Bearer service" \
+        --header="X-OmniDuplex-Admission: single-use" "$@"
+    }
+    [ "$(request --header="Upgrade: websocket" "$base/v1/realtime?duplex=1")" = "1|websocket|single-use||" ]
+    if request "$base/v1/realtime"; then exit 1; fi
+    for op in offer prepare renew cancel; do
+      [ "$(request --post-data="{}" "$cluster/$op")" = "/internal/omniduplex/cluster/$op|Bearer service||" ]
+      if request "$cluster/$op"; then exit 1; fi
+    done
+    for path in "$cluster/status" "$cluster/drain" "$cluster/seal" "$cluster/resume" "$cluster/probe" \
+                "$base/metrics" "$base/v1/chat/completions"; do
+      if request --post-data="{}" "$path"; then exit 1; fi
+    done
+  '

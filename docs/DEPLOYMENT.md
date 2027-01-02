@@ -127,6 +127,8 @@ python3 scripts/console.py deploy
 
 ## 原生 Stage 解耦部署
 
+全级联和端到端的多主机、多副本部署见[原生流水线跨主机部署](NATIVE_CLUSTER.md)。以下介绍原有的单机和双机固定拆分入口。
+
 与单容器部署并存。采用 vLLM-Omni 原生 `--stage-id none`（API + Orchestrator + OmniMaster）和 `--headless --stage-id N`，不使用自定义 HTTP Stage 协议。
 
 ![独立 Stage 容器架构](architecture-stages.svg)
@@ -166,7 +168,7 @@ sh scripts/pipeline.sh cascade_judge_9b verify
 
 ### 全级联跨主机 ASR 和 LLM（实验性）
 
-仅支持 `sh scripts/pipeline.sh cascade`。A 始终运行唯一的 Head、Judge、Talker、Code2Wav、三个 API Worker 和 WebUI。两端通过 `OMNI_REMOTE_STAGES` 指定移到 B 的本地模型 Worker。应用仍按原来的绑定接入 A。Talker 和 Code2Wav 依赖共享内存，必须留在一起。
+本节的双机固定拆分仅支持 `sh scripts/pipeline.sh cascade`。A 始终运行唯一的 Head、Judge、Talker、Code2Wav、三个 API Worker 和 WebUI。两端通过 `OMNI_REMOTE_STAGES` 指定移到 B 的本地模型 Worker。应用仍按原来的绑定接入 A。Talker 和 Code2Wav 依赖共享内存，必须留在一起。
 
 | 两端的 `OMNI_REMOTE_STAGES` | A 另外运行 | B 运行 |
 | --- | --- | --- |
@@ -212,7 +214,7 @@ sh scripts/pipeline.sh cascade verify
 
 B 的 `start` 只拉起所选容器，`verify` 逐个核对调度器进程、阶段身份和当前 Head 代次。B 的 `logs` 和 `pull` 默认覆盖所有选中阶段，也可追加本机的服务名。A 在同一代次的六个阶段都可路由并完成预热后启动 WebUI。经 Gateway 使用绑定本地 ASR 和 LLM 的应用完成文本、两轮语音、打断及下一轮恢复。结合两端 GPU 进程、同一请求的脱敏执行记录和客户端结果，逐项核实 B 执行了选定的识别或生成任务。不要直接相减两台主机上的单调时钟读数。
 
-**故障和回退。** 隔离测试时停止 B，等心跳过期后，A 的 `verify` 应失败，本地请求不能静默切到 API 模型。当前本地 LLM 不可用时，同一 Stage 的 API 路径也可能受影响。B 缺席时 A 启动超时，已启动的容器保留供排查。每个 Head 代次对每个远端阶段只接受一次注册，已注册的 B 退出、升级或更改放置时，先暂停接入并排空，依次在 B、A 用原配置运行 `sh scripts/pipeline.sh cascade stop`，再按上述顺序重建。回退单机时保持 B 停止，A 删除 `OMNI_NATIVE_ROLE`、`OMNI_NATIVE_HEAD_IP`、`OMNI_NATIVE_WORKER_IP` 和 `OMNI_REMOTE_STAGES`（旧写法删除原三项），确认 A 的模型缓存和显存足够，再执行 `sh scripts/pipeline.sh cascade start` 和 `sh scripts/pipeline.sh cascade verify` 并复测语音。跨机部署暂不支持单独重启远端阶段、原地升级、同机一键脚本或通过 Agent 管理远端 Worker。
+**故障和回退。** 隔离测试时停止 B，等心跳过期后，A 的 `verify` 应失败，本地请求不能静默切到 API 模型。当前本地 LLM 不可用时，同一 Stage 的 API 路径也可能受影响。B 缺席时 A 启动超时，已启动的容器保留供排查。每个 Head 代次对每个远端阶段只接受一次注册，已注册的 B 退出、升级或更改放置时，先暂停接入并排空，依次在 B、A 用原配置运行 `sh scripts/pipeline.sh cascade stop`，再按上述顺序重建。回退单机时保持 B 停止，A 删除 `OMNI_NATIVE_ROLE`、`OMNI_NATIVE_HEAD_IP`、`OMNI_NATIVE_WORKER_IP` 和 `OMNI_REMOTE_STAGES`（旧写法删除原三项），确认 A 的模型缓存和显存足够，再执行 `sh scripts/pipeline.sh cascade start` 和 `sh scripts/pipeline.sh cascade verify` 并复测语音。此双机固定拆分不支持单独重启远端阶段、原地升级、同机一键脚本或通过 Agent 管理远端 Worker。
 
 ### 单独更新 Stage
 
@@ -450,6 +452,8 @@ Agent Compose 挂载宿主机 /proc/1/net/dev 和 /sys/class/net 只读 bind mou
 <a id="cascade_shared"></a>
 
 ## 共享全级联
+
+本节的启动和单槽位限制适用于原有部署。使用 [cluster 入口](NATIVE_CLUSTER.md) 时，API LLM 有独立槽位，按集群流程扩缩和探测。
 
 已有共享部署更新脚本后可直接使用 `sh scripts/pipeline.sh cascade pull`，沿用现有 Compose 项目和实例配置。
 

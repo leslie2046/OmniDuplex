@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+
 PRIVATE = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 REPORT = Path("/run/omniduplex-remote-stage.json")
 
@@ -60,6 +61,9 @@ def configure(argv):
 
 
 def prepare_stages(config):
+    if os.getenv("_OD_CLUSTER_PIPELINE"):
+        from omniduplex_native import cluster_registry
+        return cluster_registry.prepare(config)
     if os.getenv("OMNI_NATIVE_ROLE") not in ("head", "worker"):
         return False
     profiles = {}
@@ -86,12 +90,19 @@ def identity(name):
 
 
 def advertise(response):
+    if os.getenv("_OD_CLUSTER_PIPELINE"):
+        from omniduplex_native.cluster_registry import registry
+        response["cluster_profile"] = os.environ["_OD_CLUSTER_PROFILE"]
+        return registry().advertise(response)
     if os.getenv("OMNI_NATIVE_ROLE") == "head":
         response["remote_stages"] = {name: identity(name) for name in placement()}
     return response
 
 
 def check_master(response):
+    if os.getenv("_OD_CLUSTER_PIPELINE"):
+        from omniduplex_native import cluster_registry
+        return cluster_registry.check_master(response)
     if os.getenv("OMNI_NATIVE_ROLE") == "worker":
         name = os.environ["OMNI_CAPACITY_SERVICE"]
         if name not in placement() or response.get("remote_stages", {}).get(name) != identity(name):
@@ -100,6 +111,9 @@ def check_master(response):
 
 
 def stamp(payload):
+    if os.getenv("_OD_CLUSTER_PIPELINE"):
+        from omniduplex_native import cluster_registry
+        return cluster_registry.stamp(payload)
     if os.getenv("OMNI_NATIVE_ROLE") == "worker":
         name = os.environ["OMNI_CAPACITY_SERVICE"]
         if placement()[name] != payload["stage_id"]:
@@ -109,7 +123,7 @@ def stamp(payload):
 
 
 def receive(sock):
-    if os.getenv("OMNI_NATIVE_ROLE") != "head":
+    if not os.getenv("_OD_CLUSTER_PIPELINE") and os.getenv("OMNI_NATIVE_ROLE") != "head":
         return sock.recv_multipart(), None
     frames = sock.recv_multipart(copy=False)
     try:
@@ -120,6 +134,11 @@ def receive(sock):
 
 
 def permit(master, msg, peer):
+    if os.getenv("_OD_CLUSTER_PIPELINE"):
+        from omniduplex_native import cluster_registry
+        return cluster_registry.registry().permit(msg, peer)
+    if "cluster_worker" in msg:
+        return False
     if os.getenv("OMNI_NATIVE_ROLE") != "head":
         return "remote_stage" not in msg and "remote_asr" not in msg
     head, worker = addresses()

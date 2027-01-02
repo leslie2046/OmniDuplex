@@ -17,7 +17,7 @@ from stage_release import Release
 from stage_capacity import CapacityStore
 import host_resources
 import host_network
-from pipeline_config import load_instances
+from pipeline_config import CLUSTERS, load_instances
 
 monitor = runpy.run_path(str(Path(__file__).with_name("inference-monitor.py")))
 ROOT = Path("/state")
@@ -120,18 +120,29 @@ def main():
             samplers.append(host)
             network = host_network.HostNetworkSampler(host.host_ref)
             samplers.append(network)
+        cluster_projects = {key: value for key, value in instances.items() if value["profile"] in CLUSTERS}
+        if cluster_projects:
+            import cluster_agent
+            cluster_sampler = cluster_agent.Collector(cluster_projects, getattr(host, "host_ref", None), interval,
+                                              monitor["sample_gpus"])
+            samplers.append(cluster_sampler)
         for project, profile in projects.items():
             shared = profile == "cascade_shared"
             if shared:
                 # Shared mode keeps the native five-stage inventory and labels.
                 profile = "cascade_judge_9b"
             read = credential(ROOT, project, "monitor")
-            sampler = monitor["Sampler"](project, profile, interval, readiness=True, stage_memory=True)
-            samplers.append(sampler)
-            routes[project, "monitor"] = monitor["handler_for"](sampler, read)
             if host is not None:
                 routes[project, "host"] = host_resources.handler_for(host, read)
                 routes[project, "network"] = host_resources.handler_for(network, read, host_network.ENDPOINT)
+            if profile in CLUSTERS:
+                routes[project, "monitor"] = monitor["handler_for"](cluster_sampler.views[project], read)
+                routes[project, "control"] = cluster_agent.handler(
+                    project, instances[project], credential(ROOT, project, "control"))
+                continue
+            local_sampler = monitor["Sampler"](project, profile, interval, readiness=True, stage_memory=True)
+            samplers.append(local_sampler)
+            routes[project, "monitor"] = monitor["handler_for"](local_sampler, read)
             if profile not in control.control.PROFILES:
                 continue
             write = credential(ROOT, project, "control")

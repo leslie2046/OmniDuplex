@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
+  echo 'Usage: sh scripts/pipeline.sh {cascade|e2e} cluster NODE {config|pull|start|ps|logs|status|probe|verify|drain|seal|stop|resume} [SLOT] [--inventory PATH] [--wav WARMUP QUESTION]' >&2
   echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|upgrade|restart|down|prepare-capacity|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e} {config|start|stop|ps|logs [service]|pull [service]|upgrade|verify|restart service}' >&2
   exit 2
 }
@@ -30,6 +31,10 @@ fi
 [ "$#" -ge 2 ] || usage
 profile=$1
 shift
+if [ "$1" = cluster ]; then
+  shift
+  exec python3 scripts/cluster.py "$profile" "$@"
+fi
 case "$profile" in
   cascade|cascade_judge_9b)
     if [ "$1" = upgrade ]; then

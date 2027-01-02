@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, Index, DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, DateTime, ForeignKey, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -106,6 +106,8 @@ class RealtimeTicket(Base):
 class RealtimeSession(Base):
     __tablename__ = "realtime_sessions"
     __table_args__ = (
+        Index("ix_native_active_lease", "lease_until",
+              postgresql_where=text("native_allocation IS NOT NULL AND ended_at IS NULL")),
         CheckConstraint("(source = 'browser' AND key_id IS NULL) OR "
                         "(source = 'sdk' AND key_id IS NOT NULL)"),
         CheckConstraint("browser_user_id IS NULL OR source = 'browser'", name="ck_realtime_browser_identity"),
@@ -138,6 +140,7 @@ class RealtimeSession(Base):
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
     route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
     connection_parameters: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    native_allocation: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class RealtimeMessage(Base):

@@ -182,6 +182,10 @@ def report_loaded(value, kind):
     """Called only after actual runtime admission/scheduler construction."""
     project, profile = os.getenv('OMNI_CAPACITY_PROJECT'), os.getenv('OMNI_CAPACITY_PROFILE')
     service = os.getenv('OMNI_CAPACITY_SERVICE')
+    if kind == 'stage' and os.getenv('_OD_CLUSTER_PIPELINE'):
+        from omniduplex_native.cluster_ops import scheduler_loaded
+        scheduler_loaded(value)
+        return
     if kind == 'stage' and os.getenv('OMNI_NATIVE_ROLE') == 'worker':
         from omniduplex_native.remote_stages import scheduler_loaded
         scheduler_loaded()
